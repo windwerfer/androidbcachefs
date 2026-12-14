@@ -1,0 +1,1 @@
+- 2026-12-14: android-compile-1: engine (11c35f7 + 3 patches) checks, builds and links for aarch64-linux-android API 29; host check passes; gate script not yet run as a whole; README, AGENTS, findings open. Stopped by the usage limit.
