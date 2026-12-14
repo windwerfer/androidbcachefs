@@ -1,0 +1,6 @@
+# Pinned upstream for the patch series in patches/.
+# scripts/apply-patches.sh checks this commit out into bcachefs-tools/ and applies patches/*.patch.
+sha=11c35f7035c6becab6132aaeb0d829ade1ce0101
+short=11c35f7
+date=2026-12-04
+url=https://github.com/koverstreet/bcachefs-tools.git
