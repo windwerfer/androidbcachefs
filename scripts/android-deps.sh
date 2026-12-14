@@ -41,7 +41,7 @@ if ! have liburcu "$URCU"; then
     26687ec84e3e114759454c884a08abeaf79dec09b041895ddf4c45ec150acb6d
   (
     cd "$SRC"
-    ./configure -q --host=aarch64-linux-android --prefix="$SYSROOT" --disable-shared \
+    ./configure -q --host=aarch64-linux-android --prefix="$SYSROOT" --disable-shared --with-pic \
       CC="$CC" AR="$AR" RANLIB="$RANLIB"
     make -s -j"$(nproc)" -C src
     make -s -C include install >/dev/null
@@ -52,14 +52,15 @@ fi
 if ! have liblz4 "$LZ4"; then
   unpack "https://github.com/lz4/lz4/releases/download/v$LZ4/lz4-$LZ4.tar.gz" \
     537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
-  make -s -C "$SRC/lib" install PREFIX="$SYSROOT" TARGET_OS=Android BUILD_SHARED=no CC="$CC" AR="$AR"
+  make -s -C "$SRC/lib" install PREFIX="$SYSROOT" TARGET_OS=Android BUILD_SHARED=no MOREFLAGS=-fPIC \
+    CC="$CC" AR="$AR"
 fi
 
 if ! have libzstd "$ZSTD"; then
   unpack "https://github.com/facebook/zstd/releases/download/v$ZSTD/zstd-$ZSTD.tar.gz" \
     eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
   make -s -j"$(nproc)" -C "$SRC/lib" install-static install-includes install-pc \
-    PREFIX="$SYSROOT" CC="$CC" AR="$AR"
+    PREFIX="$SYSROOT" MOREFLAGS=-fPIC CC="$CC" AR="$AR"
 fi
 
 cat >"$SYSROOT/lib/pkgconfig/zlib.pc" <<EOF
