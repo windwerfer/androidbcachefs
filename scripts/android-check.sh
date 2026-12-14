@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# The gate: the engine crate type-checks for aarch64-linux-android.
+# usage: scripts/android-check.sh [cargo check options]
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/android-env.sh
+. "$ROOT/scripts/android-env.sh"
+
+"$ROOT/scripts/android-deps.sh"
+"$ROOT/scripts/apply-patches.sh"
+cd "$ROOT/bcachefs-tools"
+cargo check --locked --target aarch64-linux-android -p bcachefs-kernel "$@"
