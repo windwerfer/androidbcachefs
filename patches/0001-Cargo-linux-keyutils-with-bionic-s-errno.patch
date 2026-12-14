@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Mon, 14 Dec 2026 19:06:40 +0100
+Subject: [PATCH] Cargo: linux-keyutils with bionic's errno
+
+linux-keyutils calls libc::__errno_location(), which bionic names
+__errno(), so nothing that depends on it builds for Android. Use a copy of
+the locked version with that one line fixed until a release has it.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ Cargo.lock | 2 --
+ Cargo.toml | 2 ++
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 81a4a2a06cbc9707b1f487cc5306d1521e423470..4b48ee20303bf26ef79a47085490763c397e44eb 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -883,8 +883,6 @@ dependencies = [
+ [[package]]
+ name = "linux-keyutils"
+ version = "0.2.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "83270a18e9f90d0707c41e9f35efada77b64c0e6f3f1810e71c8368a864d5590"
+ dependencies = [
+  "bitflags",
+  "libc",
+diff --git a/Cargo.toml b/Cargo.toml
+index 8b5dada329d4f3c3fc8ab21e2d19799fc1100024..e613ec9ac7a9f8f93cbadb197031dd9ae6ba53f5 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -61,3 +61,5 @@ platforms = ["*-linux-*"]
+ fuser = { git = "https://github.com/koverstreet/fuser", branch = "destroy-before-reply" }
+ # fs/'s fork: one copy, chrono's too.
+ num-traits = { git = "https://github.com/koverstreet/num-traits.git", rev = "34eeca40d5e25d564244cb43c0d32753422d3520" }
++# 0.2.5 with bionic's name for errno: drop this once a release has it.
++linux-keyutils = { path = "../third_party/linux-keyutils" }

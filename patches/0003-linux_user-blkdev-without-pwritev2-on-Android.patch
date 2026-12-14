@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Mon, 14 Dec 2026 19:06:41 +0100
+Subject: [PATCH] linux_user: blkdev without pwritev2() on Android
+
+bionic has pwritev2() from API 33 only. submit_sync() already does an
+fdatasync() after a FUA write, so there a plain pwritev() is enough.
+
+rustix has no ReadWriteFlags for Android: use libc's RWF_SYNC in
+submit_ring() too, as submit_sync() does. The value's the same.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ os/linux_user/blkdev.rs | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/os/linux_user/blkdev.rs b/os/linux_user/blkdev.rs
+index cf20dd60881bb0bfc42b80ab395b5e2457cded9d..ed3a148f9c961fd33b67c11f10be5438782c85c0 100644
+--- a/os/linux_user/blkdev.rs
++++ b/os/linux_user/blkdev.rs
+@@ -320,7 +320,7 @@ unsafe fn submit_ring(r: &Ring, bio: *mut c::bio) {
+         c::req_op_REQ_OP_WRITE =>
+             opcode::Writev::new(fd, iov.as_ptr(), iov.len() as u32)
+                 .offset(offset)
+-                .rw_flags(if b.bi_opf & c::REQ_FUA != 0 { rustix::io::ReadWriteFlags::SYNC.bits() as i32 } else { 0 })
++                .rw_flags(if b.bi_opf & c::REQ_FUA != 0 { libc::RWF_SYNC } else { 0 })
+                 .build(),
+         c::req_op_REQ_OP_FLUSH => opcode::Fsync::new(fd).build(),
+         c::req_op_REQ_OP_DISCARD =>
+@@ -378,6 +378,21 @@ unsafe fn submit_ring(r: &Ring, bio: *mut c::bio) {
+     }
+ }
+ 
++#[cfg(not(target_os = "android"))]
++unsafe fn pwritev(fd: BorrowedFd<'_>, iov: &[libc::iovec], offset: u64, fua: bool) -> isize {
++    unsafe {
++        libc::pwritev2(fd.as_raw_fd(), iov.as_ptr(), iov.len() as i32, offset as i64,
++                       if fua { libc::RWF_SYNC } else { 0 })
++    }
++}
++
++/// bionic has no pwritev2() before API 33: submit_sync()'s fdatasync() after a
++/// FUA write is what makes it durable.
++#[cfg(target_os = "android")]
++unsafe fn pwritev(fd: BorrowedFd<'_>, iov: &[libc::iovec], offset: u64, _fua: bool) -> isize {
++    unsafe { libc::pwritev(fd.as_raw_fd(), iov.as_ptr(), iov.len() as i32, offset as i64) }
++}
++
+ unsafe fn submit_sync(bio: *mut c::bio) {
+     let b = unsafe { &mut *bio };
+     let fd = unsafe { bio_bdev(b) }.expect("a bio submitted with no device").fd();
+@@ -399,8 +414,7 @@ unsafe fn submit_sync(bio: *mut c::bio) {
+                 if op == c::req_op_REQ_OP_READ {
+                     libc::preadv(fd.as_raw_fd(), iov.as_ptr(), iov.len() as i32, offset as i64)
+                 } else {
+-                    libc::pwritev2(fd.as_raw_fd(), iov.as_ptr(), iov.len() as i32, offset as i64,
+-                                   if b.bi_opf & c::REQ_FUA != 0 { libc::RWF_SYNC } else { 0 })
++                    pwritev(fd, &iov, offset, b.bi_opf & c::REQ_FUA != 0)
+                 }
+             };
+ 

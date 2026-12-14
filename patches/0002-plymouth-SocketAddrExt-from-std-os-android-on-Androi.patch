@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Mon, 14 Dec 2026 19:06:41 +0100
+Subject: [PATCH] plymouth: SocketAddrExt from std::os::android on Android
+
+Abstract socket addresses are the same there, but std has the trait under
+the target's own name.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ fs/util/plymouth.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/fs/util/plymouth.rs b/fs/util/plymouth.rs
+index 5e8d152ec254db6489299a77d5d63fdf225dd5fa..c9351361d3697b5f49684eb2fe7eaaae680256f6 100644
+--- a/fs/util/plymouth.rs
++++ b/fs/util/plymouth.rs
+@@ -13,6 +13,9 @@
+ //! callers truncate before asking rather than after being told.
+ 
+ use std::io::{self, Write};
++#[cfg(target_os = "android")]
++use std::os::android::net::SocketAddrExt;
++#[cfg(target_os = "linux")]
+ use std::os::linux::net::SocketAddrExt;
+ use std::os::unix::net::{SocketAddr, UnixStream};
+ 
