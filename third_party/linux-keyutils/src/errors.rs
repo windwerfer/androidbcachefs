@@ -80,7 +80,12 @@ impl Error for KeyError {}
 impl KeyError {
     /// Obtain the KeyError derived from checking errno
     pub fn from_errno() -> KeyError {
-        match unsafe { *libc::__errno_location() } {
+        #[cfg(not(target_os = "android"))]
+        use libc::__errno_location as errno_location;
+        #[cfg(target_os = "android")]
+        use libc::__errno as errno_location;
+
+        match unsafe { *errno_location() } {
             // Create Errors
             libc::ENOENT => KeyError::MissingFileOrDirectory,
             libc::EPERM => KeyError::PermissionDenied,
