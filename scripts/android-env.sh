@@ -1,0 +1,13 @@
+# shellcheck shell=bash
+# SPDX-License-Identifier: GPL-2.0
+# Environment to build for aarch64-linux-android; source it. The variables are
+# per target, so host builds in the same shell are unaffected.
+
+ABFS=${ABFS:-/var/tmp/abfs}
+# shellcheck source=/dev/null
+. "$ABFS/env.sh"
+
+SYSROOT=$ABFS/sysroot
+export PKG_CONFIG_ALLOW_CROSS_aarch64_linux_android=1
+export PKG_CONFIG_LIBDIR_aarch64_linux_android=$SYSROOT/lib/pkgconfig
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
