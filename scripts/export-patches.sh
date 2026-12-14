@@ -18,5 +18,5 @@ git -C "$DIR" merge-base --is-ancestor "$SHA" HEAD || { echo "export-patches: HE
 
 mkdir -p patches
 rm -f patches/*.patch
-format_series "$SHA" -o "$ROOT/patches"
+format_series "$SHA" "$ROOT/patches"
 echo "export-patches: $(git -C "$DIR" rev-list --count "$SHA..HEAD") patch(es) in patches/"

@@ -19,10 +19,8 @@ export_identity() {
   export GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-$name} GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-$email}
 }
 
-# format_series SHA [format-patch options]: the clone's commits above SHA. The output
+# format_series SHA DIR: the clone's commits above SHA as patches in DIR. The output
 # depends on their content only, so it can be compared with patches/.
 format_series() {
-  local sha=$1
-  shift
-  git -C "$ROOT/bcachefs-tools" format-patch -q --no-signature --zero-commit --full-index -N "$@" "$sha..HEAD"
+  git -C "$ROOT/bcachefs-tools" format-patch -q --no-signature --zero-commit --full-index -N -o "$2" "$1..HEAD"
 }

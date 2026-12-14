@@ -33,8 +33,10 @@ shopt -s nullglob
 PATCHES=(patches/*.patch)
 
 if [ "$(git -C "$DIR" rev-parse HEAD)" != "$SHA" ]; then
+  series=$(mktemp -d)
+  trap 'rm -rf "$series"' EXIT
   if git -C "$DIR" merge-base --is-ancestor "$SHA" HEAD &&
-    cmp -s <(format_series "$SHA" --stdout) <(cat /dev/null "${PATCHES[@]}"); then
+    format_series "$SHA" "$series" && diff -rq "$series" patches >/dev/null; then
     echo "apply-patches: $DIR already has the ${#PATCHES[@]} patch(es) on $SHA"
     exit 0
   fi
