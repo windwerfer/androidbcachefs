@@ -1,4 +1,25 @@
-# HANDOFF: repo skeleton and first Android compile (2026-12-14)
+# HANDOFF: seccomp probe on the tablet (2026-12-14)
+
+Brief: `prompts/seccomp-probe-1.md` (gap G1). Finished; all five steps done. Results: `docs/probes/seccomp.md`.
+
+## Done
+- `tools/seccomp-probe/probe.c`, `scripts/seccomp-probe.sh`: run as the shell user, which has no seccomp filter at all.
+- `tools/seccomp-probe/app/`, `scripts/seccomp-probe-app.sh`: the same tests in an app (no Java code, targetSdk 36).
+
+## State
+- In an app, all io_uring syscalls and `keyctl`, `add_key`, `request_key` kill the process with SIGSYS. No errno, so the
+  engine's fallbacks to synchronous IO and to the passphrase are never reached.
+- membarrier, futex, preadv2, pwritev2, fallocate, sched_setaffinity, clone3 and O_DIRECT work in an app.
+- The probe is removed from the tablet. The engine is unchanged, and still has not run on a device. Nothing is pushed.
+
+## Next step
+A patch to the engine for `target_os = "android"`: `init()` in `os/linux_user/blkdev.rs` takes synchronous IO without
+calling `IoUring::new()`, and `request_key()` in `os/linux_user/keyring.rs` returns ENOKEY without calling `keyctl`
+(also look at `revoke_key()` in `fs/data/checksum.rs`). Then the open items below.
+
+---
+
+# Earlier: repo skeleton and first Android compile (2026-12-14)
 
 Brief: `prompts/android-compile-1.md`. Stopped by the usage limit before the documents were written.
 
@@ -25,40 +46,25 @@ Open:
 | `cargo check --target aarch64-linux-android -p bcachefs-kernel` | exit 0, run by hand |
 | `scripts/android-check.sh` | **not run as a whole**; its three steps each passed separately, the check before the libraries were rebuilt as PIC and without `--locked` |
 | Host `cargo check --locked -p bcachefs-kernel` (x86_64, patched tree) | exit 0 |
-| `git status` clean | yes, after this commit |
 
-Beyond the brief: `cargo build` for Android passed, and so did linking the crate as a shared library with
-`-C link-dead-code=yes -Wl,-z,defs` against API 29, so no C function is missing there. It needs only
-libz, libdl and libc.
+`cargo build` for Android and linking the crate as a shared library (API 29, `-z defs`) passed too.
 
 ## Decisions
-- keyutils: a fixed copy through `[patch.crates-io]`, not a cfg that makes it optional. The bug is the crate's, the fix
-  is small and can go to its upstream, and the engine's code stays as it is. 0.2.6 and its main branch
-  still have the bug. The licence files come from the crate's repository (main), as the 0.2.5 package has none.
-- `pwritev2()`: bionic has it from API 33 only. `submit_sync()` already does an `fdatasync()` after a FUA write, so
-  Android uses `pwritev()`. In `submit_ring()` the flag is now `libc::RWF_SYNC` on every target, the same value as before.
-- The static libraries are PIC: without it liburcu's thread-locals do not link into a shared library, which an app needs.
+- keyutils: a fixed copy (bionic's errno) through `[patch.crates-io]`; upstream still has the bug in 0.2.6 and main.
+- `pwritev2()`: bionic has it from API 33 only; `submit_sync()` does an `fdatasync()` after a FUA write anyway.
+- The static libraries are PIC: without it liburcu's thread-locals do not link into a shared library.
 
 ## Notes for docs/findings.md
 Read in the code, not tested on a device:
 - `os/linux_user/blkdev.rs`: `open_flags()` uses O_DIRECT unless BLK_OPEN_BUFFERED; sizes come from st_size for a file and
   BLKGETSIZE64 for a device; also BLKSSZGET and BLKROTATIONAL.
-- io_uring: `init()` falls back to synchronous IO when `IoUring::new()` returns an error. Whether Android's seccomp filter
-  returns an error or kills the process is unchecked; the same question holds for `keyctl`.
-- `os/linux_user/keyring.rs`: a key not found leads to the passphrase prompt (`fs/data/checksum.rs`, `request_key()`).
+- io_uring, `keyctl` and the key lookup: see `docs/probes/seccomp.md`.
 - sysfs/debugfs: the brief lists them as blockers, but `kobject.rs` and `debugfs.rs` in `os/linux_user` keep in-process
   trees of their own, not `/sys`. Other uses of `/sys`, `/proc` and `/dev` in `fs/` were not searched yet.
 - CLI: `rsblkid` and `fuser` are dependencies of `bcachefs-tools`, not of the engine. The CLI check for Android was
   not run, so its errors are only known from the brief.
 
-## Flakes
-None seen. A cold Android check takes about 5 minutes, more than a 2 minute command timeout.
-
-## Commits
-a07e44b, 7bf3b1a, 2d82f8d, 0090998, 6e74175, 4ffa57e, ff1c190, 0463ae6, 6505ffe, and this HANDOFF/devlog commit.
-Not pushed. No uncommitted files, here or in `bcachefs-tools/`.
-
-## Next step
+## Open from that session
 Run `scripts/android-check.sh` as a whole and record the result. Then write `docs/findings.md` from the notes above (first
 search `fs/` and `os/linux_user` for `/sys`, `/proc`, `/dev`), then `README.md` and `AGENTS.md`/`CLAUDE.md`. The brief puts the
 devlog in `docs/agents/devlog.md`, the wrap-up request in `log/devlog.md`: pick one.
