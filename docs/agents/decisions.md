@@ -24,8 +24,8 @@ the tablet reading an image file), not in a separate test.
 ## 2026-12-15: quota rule, own Claude account
 
 androidbcachefs runs on its own Claude account (wasserkraftwerk, the default login); winbcachefs
-stays on the old account, so the two no longer share a limit. This project uses up to 70% of the five-hour window and 20% of the weekly
-quota: a session starts below five_hour 0.60, stops at 0.65, wraps up by 0.70; weekly cap 0.20.
+stays on the old account, so the two no longer share a limit. This project uses up to 70% of the
+five-hour window and 20% of the weekly quota: a session starts below five_hour 0.60, stops at 0.65, wraps up by 0.70; weekly cap 0.20.
 How that maps to `scripts/run-gated.sh`: [claude-loop](claude-loop.md#quota).
 
 ## 2026-12-15: licence and distribution

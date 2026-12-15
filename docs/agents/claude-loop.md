@@ -14,7 +14,8 @@ owner (Thomas) sets the quota and pushes. Claude implements and never pushes.
    HANDOFF.md current, adds one devlog entry, and ends. If it needs a decision only the owner can
    make, it writes `NEED_MANAGER` at the top of HANDOFF.md and stops.
 4. **The manager verifies every gate independently**: reruns each gate command of the brief
-   itself, reads the commits (identity, both `Assisted-by` lines, paths), checks that nothing was
+   itself, reads the commits (identity, both `Assisted-by` lines, paths; `scripts/docs-check.sh`
+   checks the trailers, not the identity), checks that nothing was
    pushed and no device was written, and adds the row to *Measured sessions* in
    [ROADMAP.md](../../ROADMAP.md#measured-sessions) from the gated log.
 5. **Flakes are recorded, with numbers.** A gate that fails and then passes is written down (which
