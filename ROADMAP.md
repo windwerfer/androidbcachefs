@@ -12,7 +12,7 @@ long shots. No time estimates.
   one by one on 2026-12-14 ([works](docs/works.md)).
 
 ### Before goal 2: CI and an upstream canary
-- [ ] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates) on every push.
+- [ ] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates).
 - [ ] A canary builds against upstream's newest commit and warns; it does not fail the build
   ([gaps](docs/gaps.md) G9).
 
