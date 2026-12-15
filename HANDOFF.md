@@ -6,7 +6,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## In progress: smoke-android-1 (2026-12-15), goal 3
 - Done: G1 patches 0004 (no `IoUring::new` on Android) and 0005 (`request_key` without the
   keyring on Android); `scripts/android-check.sh` exit 0 and host `cargo check` exit 0 with them.
-- Next: linux-keyutils 0.2.6, then the test app and `scripts/android-smoke.sh`.
+- Done: linux-keyutils 0.2.5 -> 0.2.6 (third_party, PROVENANCE, keyutils-check, patch 0001).
+- Next: the test app and `scripts/android-smoke.sh`.
 
 ## Last session: smoke-host-1 (2026-12-15), finished
 

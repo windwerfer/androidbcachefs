@@ -27,8 +27,9 @@ Items marked *needs owner* wait for a decision only the owner can make.
 
 ## G2: linux-keyutils upstream fix for bionic's errno
 - **Status:** open, needs owner.
-- `third_party/linux-keyutils` is 0.2.5 with one change in `src/errors.rs` (`__errno` on Android,
-  see [pitfalls](pitfalls.md)). Drop `third_party/` and patch 0001 once a release has the fix.
+- `third_party/linux-keyutils` is 0.2.6 (since 2026-12-15; was 0.2.5) with one change in
+  `src/errors.rs` (`__errno` on Android, see [pitfalls](pitfalls.md)). Drop `third_party/` and
+  patch 0001 once a release has the fix.
 - Needs: the owner decides whether and when the fix is offered upstream. Sessions do not file it.
 
 ## G3: the NDK setup lives only in /var/tmp/abfs/env.sh

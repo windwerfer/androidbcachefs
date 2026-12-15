@@ -14,8 +14,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 
 ## bionic has `__errno`, not `__errno_location` (linux-keyutils)
 - **Seen:** 2026-12-14, the first `cargo check` for `aarch64-linux-android`.
-- **Cause:** linux-keyutils 0.2.5 reads errno through `libc::__errno_location()`, which is glibc's
-  and musl's name; bionic's is `libc::__errno()`. Still so in 0.2.6 and main.
+- **Cause:** linux-keyutils reads errno through `libc::__errno_location()`, which is glibc's
+  and musl's name; bionic's is `libc::__errno()`. So in 0.2.5 and 0.2.6 (2026-11-30) and main.
 - **Fix:** a copy in `third_party/linux-keyutils` with a `cfg(target_os = "android")` choice in
   `src/errors.rs`, used through patch 0001 (`[patch.crates-io]`). See
   `third_party/linux-keyutils/PROVENANCE` and gap G2.

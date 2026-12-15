@@ -60,23 +60,31 @@ impl Key {
 
     /// Read the payload data of a key into a provided mutable slice.
     ///
-    /// The returned usize is the number of bytes read into the slice.
+    /// The returned usize is the full size of the key's payload in bytes, which can be
+    /// larger than the buffer. Only when it is no larger than `buffer.len()` does the
+    /// buffer hold the payload (in its first `len` bytes). If the buffer is too small,
+    /// its contents are unspecified: current kernels leave it untouched, some older ones
+    /// filled it partially. Pass an empty buffer to learn the size.
     ///
     /// The key must either grant the caller read permission, or grant
     /// the caller search permission when searched for from the process
     /// keyrings (i.e., the key is possessed).
-    pub fn read<T: AsMut<[u8]>>(&self, buffer: &mut T) -> Result<usize, KeyError> {
+    pub fn read<T: AsMut<[u8]> + ?Sized>(&self, buffer: &mut T) -> Result<usize, KeyError> {
+        let buffer = buffer.as_mut();
         // TODO: alternate key types? Currenlty we don't support KeyType::BigKey
         let len = ffi::keyctl!(
             KeyCtlOperation::Read,
             self.0.as_raw_id() as libc::c_ulong,
-            buffer.as_mut().as_mut_ptr() as _,
-            buffer.as_mut().len() as _
+            buffer.as_mut_ptr() as _,
+            buffer.len() as _
         )? as usize;
         Ok(len)
     }
 
     /// Read the payload data of a key, returning a newly allocated vector.
+    ///
+    /// Payloads larger than 64 KiB return [KeyError::BufferTooSmall]; use
+    /// [Key::read] with a larger buffer for those.
     ///
     /// The key must either grant the caller read permission, or grant
     /// the caller search permission when searched for from the process
@@ -93,6 +101,12 @@ impl Key {
             buffer.capacity() as _
         )? as usize;
 
+        // The kernel returns the payload's full size and copies nothing when
+        // it doesn't fit (a big_key or a large keyring).
+        if len > buffer.capacity() {
+            return Err(KeyError::BufferTooSmall);
+        }
+
         // Update length
         unsafe {
             buffer.set_len(len);
@@ -108,11 +122,12 @@ impl Key {
     /// A negatively instantiated key (see the description of [Key::reject])
     /// can be positively instantiated with this operation.
     pub fn update<T: AsRef<[u8]>>(&self, update: &T) -> Result<(), KeyError> {
+        let update = update.as_ref();
         _ = ffi::keyctl!(
             KeyCtlOperation::Update,
             self.0.as_raw_id() as libc::c_ulong,
-            update.as_ref().as_ptr() as _,
-            update.as_ref().len() as _
+            update.as_ptr() as _,
+            update.len() as _
         )?;
         Ok(())
     }
@@ -168,7 +183,13 @@ impl Key {
     ///
     /// This operation cannot be used to set timeouts on revoked, expired, or
     /// negatively instantiated keys.
+    ///
+    /// The kernel takes the timeout as a 32-bit value, so `seconds` larger than
+    /// `u32::MAX` return [KeyError::InvalidArguments].
     pub fn set_timeout(&self, seconds: usize) -> Result<(), KeyError> {
+        if seconds > u32::MAX as usize {
+            return Err(KeyError::InvalidArguments);
+        }
         _ = ffi::keyctl!(
             KeyCtlOperation::SetTimeout,
             self.0.as_raw_id() as libc::c_ulong,
@@ -195,7 +216,13 @@ impl Key {
     /// will receive a `EKEYREJECTED` error when performing the search.
     ///
     /// Similar to [Key::revoke] but with a timeout.
+    ///
+    /// The kernel takes the timeout as a 32-bit value, so `seconds` larger than
+    /// `u32::MAX` return [KeyError::InvalidArguments].
     pub fn reject(&self, seconds: usize) -> Result<(), KeyError> {
+        if seconds > u32::MAX as usize {
+            return Err(KeyError::InvalidArguments);
+        }
         _ = ffi::keyctl!(
             KeyCtlOperation::Reject,
             self.0.as_raw_id() as libc::c_ulong,
@@ -355,5 +382,52 @@ mod tests {
         let len = key.read(&mut buf).unwrap();
         assert_eq!("wow".as_bytes(), &buf[..len]);
         key.invalidate().unwrap()
+    }
+
+    #[test]
+    fn test_buffer_sizing() {
+        let secret = "Test Data";
+
+        // Obtain the Process keyring, create for the test process if necessary.
+        let ring = KeyRing::from_special_id(KeyRingIdentifier::Process, true).unwrap();
+
+        // Create the key
+        let key = ring.add_key("my-super-secret-test-key", secret).unwrap();
+
+        let apparent_len = key.read(&mut []).unwrap();
+        assert_eq!(apparent_len, secret.len());
+
+        // A buffer that is ensured to be zeroed when
+        // out of scope
+        let mut buf = Zeroizing::new([0u8; 4096]);
+        let len = key.read(&mut buf).unwrap();
+        assert_eq!(len, secret.len());
+    }
+
+    // Only 64-bit targets can pass a usize larger than u32::MAX.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn test_timeout_out_of_range() {
+        let ring = KeyRing::from_special_id(KeyRingIdentifier::Thread, true).unwrap();
+        let key = ring.add_key("timeout_range", b"x").unwrap();
+
+        // The kernel's timeout is 32 bits; larger values used to wrap, so
+        // 2^32 + 1 seconds became 1 second.
+        let too_big = u32::MAX as usize + 2;
+        assert_eq!(key.set_timeout(too_big), Err(KeyError::InvalidArguments));
+        assert_eq!(key.reject(too_big), Err(KeyError::InvalidArguments));
+
+        // The largest value still fits, and the key is untouched.
+        key.set_timeout(u32::MAX as usize).unwrap();
+        assert_eq!(key.read_to_vec().unwrap(), b"x");
+    }
+
+    #[test]
+    fn test_description_with_semicolons() {
+        let ring = KeyRing::from_special_id(KeyRingIdentifier::Thread, true).unwrap();
+        let key = ring.add_key("app;user=alice;x", b"x").unwrap();
+        let info = key.metadata().unwrap();
+        assert_eq!(info.get_description(), "app;user=alice;x");
+        assert_eq!(info.get_type(), KeyType::User);
     }
 }
