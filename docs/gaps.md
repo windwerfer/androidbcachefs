@@ -51,7 +51,7 @@ Items marked *needs owner* wait for a decision only the owner can make.
   used too. The probe shows O_DIRECT works in an app on `/data` (f2fs); a file elsewhere and the
   ioctls are untested. The USB backend will not be a block device at all ([block-source](contracts/block-source.md)).
 
-## G8: run-gated.sh's wrap-up prompt names log/devlog.md
+## G8: withdrawn
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
