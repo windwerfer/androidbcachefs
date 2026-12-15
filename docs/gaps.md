@@ -16,6 +16,14 @@ Items marked *needs owner* wait for a decision only the owner can make.
   `IoUring::new`; `request_key` in `os/linux_user/keyring.rs` returns ENOKEY without `keyctl`
   (`revoke_key` in `fs/data/checksum.rs` touches the keyring too); the app passes keys directly.
   No SIGSYS handler (decision 2026-12-15). Proven in the Android smoke test, not separately.
+- **Seen in the host smoke test** (2026-12-15, read in the code, not traced, see G13):
+  `IoUring::new` is reached at start-up, before any filesystem is opened:
+  `os::shrinker::linux_shrinkers_init()` calls `blkdev::init()`. The harness and the CLI both call
+  it first, so on Android the app would die there. In the dev container `io_uring_setup` returns
+  ENOSYS (the container has its own seccomp filter) and the engine runs synchronous IO, the path
+  goal 3 will take. `request_key` is reached only from `fs/data/checksum.rs` when the superblock key
+  is passphrase-encrypted and no key was passed; the test image is unencrypted (no crypt field;
+  crc32c checksums, no compression, block size 512, version 1.40), so it is not reached there.
 
 ## G2: linux-keyutils upstream fix for bionic's errno
 - **Status:** open, needs owner.
@@ -94,3 +102,22 @@ Withdrawn: it concerned tooling outside this repository.
   engine. The CLI was never checked for Android; its errors are known only from the first brief.
   The app needs the engine; whether it needs any CLI code (for example `bcachefs format` to make
   test images on the tablet) is open.
+
+## G13: the read path's syscalls are not traced
+- **Status:** open.
+- `strace -f -c` on the host smoke test fails in the dev container:
+  `strace: test_ptrace_get_syscall_info: PTRACE_TRACEME: Operation not permitted` (2026-12-15).
+  So which syscalls the read path issues (to compare with [probes/seccomp.md](probes/seccomp.md)) is
+  read in the code only (G1), not measured. What is measured: the image's descriptors are
+  `O_RDONLY` (the harness reads `/proc/self/fdinfo`), and `io_uring_setup` is tried (the engine
+  prints `no io_uring (Function not implemented (os error 38))`). Needs a host where ptrace is
+  allowed, or the Android smoke test itself, where a killed call shows as SIGSYS.
+
+## G14: hostile images are tested thinly
+- **Status:** open.
+- `scripts/host-smoke.sh` has three hostile copies. Both truncations stop at a size check before
+  any metadata is read (`device_size_too_small at init/dev.rs:985`); garbage over the primary
+  superblock is read from the backup (`successful read from backup`) and gives the right tree, and
+  the copy stays unchanged. Corrupt btree nodes, extents, dirents or a short read in the middle of
+  the image are not tested. Needs cases that reach those (for example garbage over a btree node
+  found with `bcachefs list`), each expected to give an error, not a crash.
