@@ -47,6 +47,8 @@ put("nested/level1/level2/deep.txt", b"three levels down\n")
 put("nested/level1/level2/odd-4097.bin", noise("odd-4097", 4097))
 put("grüße-日本.txt", "Grüße, 日本\n".encode())
 os.symlink("hello.txt", os.path.join(tree, "link-to-hello"))
+# Every bcachefs has an empty lost+found from format; copying skips the source's.
+os.mkdir(os.path.join(tree, "lost+found"))
 EOF
 
 truncate -s "${IMAGE_MIB}M" "$OUT/smoke.img"

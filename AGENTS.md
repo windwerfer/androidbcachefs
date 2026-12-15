@@ -69,6 +69,7 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
 | Documents and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
+| Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
 
 There are **no Kotlin gates yet**: the pins for AGP, Gradle, Kotlin and uniffi, and minSdk 29, come
 when the Android layer starts.

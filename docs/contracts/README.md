@@ -12,7 +12,7 @@ ask the owner for a change; never a reason to edit the contract on the side.
 | [block-source](block-source.md) | the backend trait: image file and USB; read-only; error model | host smoke test (goal 2), Android smoke test (goal 3) |
 | [jni-boundary](jni-boundary.md) | what crosses between Rust and Kotlin, threading, errors, no panics across | not yet: comes with the Android layer |
 | [documents-provider](documents-provider.md) | what other apps see; read-only behaviour | not yet: comes with goal 5 |
-| [test-images](test-images.md) | images are built in files, never on real devices without the owner | review; the image scripts, once they exist |
+| [test-images](test-images.md) | images are built in files, never on real devices without the owner | review; `scripts/make-test-image.sh` and `scripts/host-smoke.sh` |
 
 ## Rules
 

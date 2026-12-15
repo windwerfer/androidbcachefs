@@ -11,9 +11,9 @@
    real disk, a USB stick, a phone's storage or any `/dev` node. This holds until the owner opens a
    named device for a named task, by an entry in [decisions.md](../agents/decisions.md); none is
    open today. Reading `/proc/partitions` or `lsblk` is fine; a write is not.
-3. **No privileges.** Images are made without root, sudo, loop devices or a mount. How files get
-   into an image without a mount is settled with the first image script; until then an image may
-   hold only what the tools can put in without one.
+3. **No privileges.** Images are made without root, sudo, loop devices or a mount. Files get into
+   an image at format time, by `bcachefs format --source=DIR` on the image file (upstream
+   `src/commands/format.rs` and `src/copy_fs.rs` at 11c35f7), as `scripts/make-test-image.sh` does.
 4. **An image is made by a script** in `scripts/`, from pinned tools, so that anyone can make it
    again. The script records what the image contains (names, sizes, a hash of each file), and that
    record is what a test compares against.
@@ -36,4 +36,5 @@
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-15 | none in decisions.md: rule 3 settled as it foresaw | Rule 3: files go in with `bcachefs format --source` |
 | 2026-12-15 | "the contracts, first version" | First version |
