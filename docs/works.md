@@ -14,15 +14,30 @@ been run is a gap ([gaps](gaps.md)), not a line here. Remove a line when it stop
 | The clone is the pin plus the 5 patches (`apply-patches: bcachefs-tools already has the 5 patch(es) on 11c35f7...`) | `scripts/apply-patches.sh` | dev container, 2026-12-15 (inside android-check.sh) |
 | `third_party/linux-keyutils` is the 0.2.6 crate from crates.io (sha256 in PROVENANCE) with only bionic's errno changed in `src/errors.rs`; a further change there fails the check | `scripts/keyutils-check.sh` (exit 0; exit 1 with a changed line, once) | dev container, 2026-12-15 |
 
-Compile only: the engine has not run on a phone yet.
+It runs in an app on one tablet: see [Android smoke test](#android-smoke-test).
 
 ## Android build
 
 | Fact | Command | Where, when |
 |---|---|---|
-| The smoke-test app builds: the native library for aarch64-linux-android (`libabfs_android_smoke.so`, exporting `Java_org_androidbcachefs_smoke_Engine_readTree`, needing only libz, libdl and libc) and the debug APK with it, from the pinned toolchain ([android-build](android-build.md)) | the build steps of `scripts/android-smoke.sh` (it then stopped: no device on adb) | dev container, 2026-12-15, at 6430b14 and 561fa29 |
+| The smoke-test app builds: the native library for aarch64-linux-android (`libabfs_android_smoke.so`, exporting `Java_org_androidbcachefs_smoke_Engine_readTree`, needing only libz, libdl and libc) and the debug APK with it, from the pinned toolchain ([android-build](android-build.md)) | the build steps of `scripts/android-smoke.sh` | dev container, 2026-12-15, at 6430b14 and 561fa29; again at d04a178 |
 
-Not run on the tablet yet.
+## Android smoke test
+
+Lenovo TB336FU (HA2A7MWP), Android 16 (API 36), ABI arm64-v8a, kernel 5.15.197-android13-8, build
+`BP2A.250605.031.A3` (getprop, uname), over adb from the dev container. 2026-12-15 23:10 to 23:13
+UTC, at commit d04a178: `scripts/android-smoke.sh` exited 0 twice in a row (logs
+`/var/tmp/abfs/logs/android-smoke-run{3,4}.log`). One tablet, one Android version, one image.
+
+| Fact | Proved by |
+|---|---|
+| A normal app (`org.androidbcachefs.smoke`, debug, no root) runs the engine with patches 0004 and 0005 and is not killed by the seccomp filter: no SIGSYS, nothing in the crash buffer, still alive 10 s after its result (gap G1) | android-smoke.sh |
+| The engine opens the image file from the app's files directory (Kotlin opens it read-only, the engine reopens `/proc/self/fd/N`) and reads all 14 entries with the right type, size and sha256, the same manifest as on the host | the manifest comparison in android-smoke.sh |
+| The image's sha256 on the tablet is the same before and after the read | android-smoke.sh |
+| A wrong hash in the expected manifest makes it fail (exit 1, the line shown in the diff) | `scripts/android-smoke.sh --expect` with one changed hash, once (log `/var/tmp/abfs/logs/android-smoke-negative.log`) |
+
+Not proved on Android: hostile images, encrypted images (the keyring path of 0005 is not reached
+by an unencrypted image), the block-source trait (G10), API 29 to 35.
 
 ## Host smoke test
 

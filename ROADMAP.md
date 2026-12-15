@@ -23,11 +23,14 @@ long shots. No time estimates.
 - [ ] The same through the [block-source](docs/contracts/block-source.md) trait (needs G10).
 
 ### 3. Android smoke test
-- [ ] The same in an app on the owner's tablet over adb, from an image file. No emulator.
-- [ ] It includes the two Android patches of G1: `blkdev.rs` takes synchronous IO without trying
+- [x] The same in an app on the owner's tablet over adb, from an image file. No emulator.
+  `scripts/android-smoke.sh` exits 0, twice in a row, met 2026-12-15 on the Lenovo TB336FU,
+  Android 16 ([works](docs/works.md)).
+- [x] It includes the two Android patches of G1: `blkdev.rs` takes synchronous IO without trying
   `IoUring::new`; `request_key` in `keyring.rs` returns ENOKEY without calling `keyctl` (and
   `revoke_key` in `checksum.rs` is covered); the app passes keys directly. They are proven by
-  this test, not separately.
+  this test, not separately: patches 0004 and 0005 are in the engine that ran, with no SIGSYS.
+  The test image is unencrypted, so 0005's path is built in but not reached.
 
 ### 4. Code-quality review
 - [ ] Only after goals 2 and 3 pass: a dedicated review session against

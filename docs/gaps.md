@@ -6,8 +6,9 @@ be open), *fix planned* (with the roadmap goal that carries it), *closed* (with 
 Items marked *needs owner* wait for a decision only the owner can make.
 
 ## G1: Android's seccomp kills on io_uring and keyring syscalls
-- **Status:** answered 2026-12-14; fix written 2026-12-15 (patches 0004 and 0005), not yet proved:
-  the Android smoke test has not run on the tablet (it was off adb).
+- **Status:** closed 2026-12-15 by patches 0004 and 0005 (commit 05c9753), proved by
+  `scripts/android-smoke.sh` passing twice on the tablet at d04a178 ([works](works.md)): no SIGSYS.
+  The keyring path of 0005 is not reached by the unencrypted test image.
 - **Question was:** does the app's seccomp filter return an error, so the engine's fallbacks run,
   or kill the process?
 - **Answer:** it kills (SIGSYS) on `io_uring_setup`, `io_uring_enter`, `io_uring_register`,
@@ -29,7 +30,7 @@ Items marked *needs owner* wait for a decision only the owner can make.
   IO is synchronous and no ring or completion thread exists; 0005, `keyring::request_key` returns
   ENOKEY on Android without a syscall. `revoke_key` keeps its keyring use: only the CLI's
   `bcachefs set-passphrase` calls it. Non-Android code is unchanged. The proof is
-  `scripts/android-smoke.sh` passing on the tablet, which has not run yet.
+  `scripts/android-smoke.sh` passing on the tablet (2026-12-15, see Status).
 
 ## G2: linux-keyutils upstream fix for bionic's errno
 - **Status:** open, needs owner.
@@ -155,3 +156,13 @@ Withdrawn: it concerned tooling outside this repository.
   the Android layer, so this is the owner's question, not a session's: whether the app is
   GPL-2.0-or-later, carries an exception, or something else. Nothing is distributed meanwhile.
 
+## G18: the app's engine thread exited while registered with RCU
+- **Status:** closed 2026-12-15 by d04a178.
+- **Seen:** the second `scripts/android-smoke.sh` run on the tablet (at 2f457c2) read the right
+  manifest, then the app died: SIGSEGV, null pointer, in liburcu's `call_rcu_thread` ->
+  `urcu_memb_synchronize_rcu` -> `wait_for_readers` (`adb logcat -d -b crash`). Not G1's class.
+- **Cause:** `linux_shrinkers_init()` registers its caller with RCU for the life of the process;
+  the app called it on a Kotlin thread that then ended ([pitfalls](pitfalls.md)).
+- **Fix:** the native library does all engine work on one thread of its own that never exits;
+  the script fails when the app is gone 10 s after its result. The JNI boundary contract has no
+  rule on this yet; the real app (goal 5) needs the same.

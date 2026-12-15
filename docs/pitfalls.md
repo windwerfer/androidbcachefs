@@ -7,8 +7,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Cause:** the app's seccomp filter answers `io_uring_setup`, `io_uring_enter`,
   `io_uring_register`, `keyctl`, `add_key` and `request_key` with SIGSYS, not with an errno. The
   engine's fallbacks (synchronous IO, the passphrase) are reached only after the call that kills it.
-- **Fix:** on Android, do not make those calls (decision 2026-12-15, gap G1); planned for roadmap
-  goal 3. A SIGSYS handler is rejected.
+- **Fix:** on Android, do not make those calls (decision 2026-12-15, gap G1): patches 0004 and
+  0005, proved by the Android smoke test 2026-12-15. A SIGSYS handler is rejected.
 - **Trap:** the adb shell user has no seccomp filter at all, so a test run with `adb shell` proves
   nothing about an app.
 
