@@ -15,8 +15,8 @@ Gates, all run on 2026-12-15 in the dev container:
   HANDOFF over 60 lines and a commit without trailers.
 - `scripts/keyutils-check.sh`: exit 0; an edited README made it fail.
 - Host `cargo check --locked -p bcachefs-kernel` and `scripts/android-check.sh`: exit 0 before and
-  after, same warnings (logs in `/var/tmp/abfs/logs/`). Both runs were warm, so the "about 5
-  minutes cold" for android-check is from the brief, not measured here.
+  after, same warnings (logs in `/var/tmp/abfs/logs/`). android-check was warm both times (0.2 s of
+  cargo), so its "about 5 minutes cold" is from the brief, not measured here.
 
 Choices made in this session, for the manager to check:
 - The keyutils copy is not the crate byte for byte: its Cargo.toml is the crate's Cargo.toml.orig,
