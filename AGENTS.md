@@ -27,7 +27,6 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | [docs/contracts/](docs/contracts/README.md) | code quality, block source, JNI boundary, DocumentsProvider, test images |
 | [docs/agents/decisions.md](docs/agents/decisions.md) | owner decisions; do not reopen them |
 | [docs/pitfalls.md](docs/pitfalls.md) | what broke before, and the fix |
-| [docs/agents/claude-loop.md](docs/agents/claude-loop.md) | how sessions are run and checked |
 | [docs/probes/](docs/probes/) | measurements on the tablet |
 | The code you will touch | read it before you edit |
 
@@ -44,15 +43,14 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 5. **No sudo, no special privileges**, nothing outside `~/androidbcachefs` and `/var/tmp/abfs`
    (and `/tmp`). `/workspaces` is root-owned and other projects there are read-only for us.
 6. **Licences.** The engine is GPL-2.0, so is the app. A new dependency must be compatible; if
-   unsure, `NEED_MANAGER`.
-7. **No secrets** in the repository, the prompts or the logs.
-8. **Do not edit `scripts/run-gated.sh`** ([claude-loop](docs/agents/claude-loop.md)).
+   unsure, ask the owner.
+7. **No secrets** in the repository or the logs.
 
 ## 2. Working rules
 
 - Understand before editing; keep changes narrow; no drive-by refactors.
 - **Commit after every finished item**, small and path-limited (`git commit -- <paths>`, never `-a`
-  or `add -A`). A usage watchdog may stop the session at any moment; keep the top of HANDOFF.md
+  or `add -A`). A session may be stopped at any moment; keep the top of HANDOFF.md
   current as you go (done, state, exact next step). Leave half-done work uncommitted and list it in
   HANDOFF.md; do not stash it.
 - **Report only what ran**, where and when. A flake is recorded with its numbers; never silently
@@ -73,7 +71,7 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
 
 There are **no Kotlin gates yet**: the pins for AGP, Gradle, Kotlin and uniffi, and minSdk 29, come
-when the Android layer starts. The manager reruns every gate independently.
+when the Android layer starts.
 
 ## 4. Git
 
@@ -88,11 +86,10 @@ when the Android layer starts. The manager reruns every gate independently.
 - **Never push**, never rewrite history, never force anything, no tags or releases. The owner pushes.
 - Non-interactive git (`GIT_PAGER=cat`, `GIT_EDITOR=true`).
 
-## 5. Ask the owner first (`NEED_MANAGER`)
+## 5. Ask the owner first
 
-Write `NEED_MANAGER` with the question, the options and your recommendation at the top of
-HANDOFF.md, leave the tree green, end your final message with `NEED_MANAGER`, and stop. Write the
-word in HANDOFF.md only then: `scripts/run-gated.sh` treats it as a stop.
+Write the question, the options and your recommendation at the top of HANDOFF.md, leave the tree
+green, say so in your final message, and stop.
 
 Ask before: any write to a real device; a change to a contract or to decisions.md beyond what the
 brief asks; a new dependency or licence question; contacting upstream; any release; spending money;
@@ -108,7 +105,7 @@ destructive git. Everything else: decide, record the choice in HANDOFF.md, keep 
 
 ## 7. Upstream
 
-Do not contact upstream (bcachefs-tools, or a crate such as linux-keyutils) until the manager asks.
+Do not contact upstream (bcachefs-tools, or a crate such as linux-keyutils) until the owner asks.
 Show up with results, not a proposal.
 
 ## 8. Picking work
