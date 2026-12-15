@@ -1,0 +1,44 @@
+# Pitfalls
+
+Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
+
+## Inside an app, io_uring and keyring syscalls kill the process (SIGSYS)
+- **Seen:** 2026-12-14, seccomp probe on the Lenovo TB336FU, Android 16 ([seccomp](probes/seccomp.md)).
+- **Cause:** the app's seccomp filter answers `io_uring_setup`, `io_uring_enter`,
+  `io_uring_register`, `keyctl`, `add_key` and `request_key` with SIGSYS, not with an errno. The
+  engine's fallbacks (synchronous IO, the passphrase) are reached only after the call that kills it.
+- **Fix:** on Android, do not make those calls (decision 2026-12-15, gap G1); planned for roadmap
+  goal 3. A SIGSYS handler is rejected.
+- **Trap:** the adb shell user has no seccomp filter at all, so a test run with `adb shell` proves
+  nothing about an app.
+
+## bionic has `__errno`, not `__errno_location` (linux-keyutils)
+- **Seen:** 2026-12-14, the first `cargo check` for `aarch64-linux-android`.
+- **Cause:** linux-keyutils 0.2.5 reads errno through `libc::__errno_location()`, which is glibc's
+  and musl's name; bionic's is `libc::__errno()`. Still so in 0.2.6 and main.
+- **Fix:** a copy in `third_party/linux-keyutils` with a `cfg(target_os = "android")` choice in
+  `src/errors.rs`, used through patch 0001 (`[patch.crates-io]`). See
+  `third_party/linux-keyutils/PROVENANCE` and gap G2.
+
+## `SocketAddrExt` is under `std::os::android` on Android (plymouth.rs)
+- **Seen:** 2026-12-14, same check.
+- **Cause:** `fs/util/plymouth.rs` imports `std::os::linux::net::SocketAddrExt`; on Android std
+  has the same trait as `std::os::android::net::SocketAddrExt`.
+- **Fix:** patch 0002, a `cfg` on the import.
+
+## `/workspaces` is owned by root
+- **Seen:** 2026-12-14, setting up the repo.
+- **Cause:** the container's `/workspaces` is root-owned and sessions never use sudo.
+- **Fix:** the repo lives in `~/androidbcachefs` (decision 2026-12-15).
+
+## android-check.sh takes about 5 minutes cold
+- **Seen:** 2026-12-15.
+- **Cause:** it builds the C libraries if their version changed, rebuilds the clone from the pin and
+  `patches/`, and type-checks the whole engine for Android.
+- **Fix:** run it in the background with a log, for example
+  `scripts/android-check.sh > /var/tmp/abfs/logs/android-check.log 2>&1`, and wait for it; do not
+  rerun it because it is slow.
+
+## The bcachefs-tools clone does not build on its own
+- **Cause:** patch 0001 points `[patch.crates-io]` at `../third_party/linux-keyutils`.
+- **Fix:** build only inside this repo, after `scripts/apply-patches.sh`.
