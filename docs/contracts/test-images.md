@@ -1,0 +1,39 @@
+# Test-images contract
+
+> **Status:** draft · **Last updated:** 2026-12-15
+
+## Images are files
+
+1. **A test image is a file**, made with the engine's own tools (`bcachefs format` on a file), in a
+   gitignored directory or under `/var/tmp/abfs/`. Never in the repository if it is larger than a
+   few hundred KiB.
+2. **Never on a real device without the owner.** No session formats, writes to or partitions a
+   real disk, a USB stick, a phone's storage or any `/dev` node. This holds until the owner opens a
+   named device for a named task, by an entry in [decisions.md](../agents/decisions.md); none is
+   open today. Reading `/proc/partitions` or `lsblk` is fine; a write is not.
+3. **No privileges.** Images are made without root, sudo, loop devices or a mount. How files get
+   into an image without a mount is settled with the first image script; until then an image may
+   hold only what the tools can put in without one.
+4. **An image is made by a script** in `scripts/`, from pinned tools, so that anyone can make it
+   again. The script records what the image contains (names, sizes, a hash of each file), and that
+   record is what a test compares against.
+5. **Hostile images are welcome.** A truncated or corrupt image is a test case: the engine must give
+   an error, never crash ([block-source](block-source.md)).
+
+## Images on the tablet
+
+- An image goes to the tablet with `adb push` into a directory the test app can read, and is
+  removed afterwards. The tablet's own storage is never formatted.
+- The adb server runs on the owner's host (`ADB_SERVER_SOCKET=tcp:host.containers.internal:5037`);
+  the owner plugs the tablet in. No emulator.
+
+## Real USB disks (goal 5)
+
+- The app only reads a USB disk ([block-source](block-source.md#read-only)). A disk for a test is
+  one the owner made and named for it; sessions never make one.
+
+## Revision history
+
+| Date | Decision | Summary |
+|---|---|---|
+| 2026-12-15 | "the contracts, first version" | First version |

@@ -4,6 +4,12 @@ Dated owner decisions, with the reason. Newest first, append-only: an entry is n
 entry supersedes it and says so. Only the owner (Thomas), or the manager recording his answer, adds
 an entry. A session may propose one in HANDOFF.md and stop with `NEED_MANAGER`.
 
+## 2026-12-15: the contracts, first version
+
+Asked for by the structure-1 brief: `docs/contracts/` with code-quality (adapted from winbcachefs,
+plus Kotlin rules), block-source, jni-boundary, documents-provider and test-images, all draft. From
+now on a contract changes only by an entry here (contracts README, rule 1).
+
 ## 2026-12-15: a SIGSYS handler is rejected; the engine does not make the killed calls
 
 Owner decision through the manager, after the probe of 2026-12-14 ([seccomp](../probes/seccomp.md)).

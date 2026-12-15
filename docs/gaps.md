@@ -62,3 +62,15 @@ Items marked `NEED_MANAGER` wait for a decision only the owner or the manager ca
 - **Status:** open; roadmap goal 2 comes after it.
 - No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
   warns, without failing.
+
+## G10: how the engine reads from a block source
+- **Status:** open; needed for roadmap goal 2.
+- The engine opens devices by path in `os/linux_user/blkdev.rs`. How it is made to read through the
+  [block-source](contracts/block-source.md) trait instead (a hook in the patch series, or a source
+  that is a file descriptor) is not designed yet.
+
+## G11: panic = "abort" and the JNI boundary
+- **Status:** open; needed before the Android layer.
+- Upstream's release profile sets `panic = "abort"`, so a panic cannot be caught at the
+  [boundary](contracts/jni-boundary.md) and ends the app. Needs a decision on the profile of the
+  app's library, or a record that a panic ends the app by design.
