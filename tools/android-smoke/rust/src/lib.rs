@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-2.0
+//! The Android smoke test's native library (roadmap goal 3). One JNI call,
+//! `org.androidbcachefs.smoke.Engine.readTree(fd)`: read the bcachefs image open on descriptor `fd`
+//! through the engine (tools/smoke-walk, the walk of tools/host-smoke) and return the tree's
+//! manifest, in the format of scripts/tree-manifest.py. A failure, a panic included, is thrown as
+//! an `EngineException` carrying its message; nothing unwinds into the JVM.
+
+use std::any::Any;
+use std::ffi::CStr;
+use std::os::unix::ffi::OsStrExt;
+use std::panic;
+use std::path::{Path, PathBuf};
+
+use abfs_smoke_walk::{Entry, Result, Visit};
+use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
+use sha2::{Digest, Sha256};
+
+const EXCEPTION_CLASS: &CStr = c"org/androidbcachefs/smoke/EngineException";
+
+/// The manifest's lines, each with its path to sort by.
+#[derive(Default)]
+struct Manifest(Vec<(Vec<u8>, Vec<u8>)>);
+
+fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Visit for Manifest {
+    fn image_fd(&mut self, _fd: &str, _flags: u32) {}
+
+    /// As scripts/tree-manifest.py: type, size, sha256, path and symlink target, tab-separated;
+    /// the size and hash of a symlink are those of its target.
+    fn entry(&mut self, rel: &Path, entry: Entry) -> Result<()> {
+        let path = rel.as_os_str().as_bytes();
+        let (kind, size, sha, target): (&[u8], String, String, &[u8]) = match entry {
+            Entry::Dir => (b"d", "-".into(), "-".into(), b"-"),
+            Entry::File(data) => (b"f", data.len().to_string(), sha256_hex(data), b"-"),
+            Entry::Symlink(t) => (b"l", t.len().to_string(), sha256_hex(t.as_bytes()), t.as_bytes()),
+        };
+        let line = [kind, size.as_bytes(), sha.as_bytes(), path, target].join(&b'\t');
+        self.0.push((path.to_vec(), line));
+        Ok(())
+    }
+}
+
+/// The manifest of the image open on @fd, sorted by path as tree-manifest.py sorts it.
+fn read_tree(fd: jint) -> Result<Vec<u8>> {
+    abfs_smoke_walk::init();
+    // The engine opens a path itself: this one is the file behind @fd, which the engine opens
+    // again, read-only (docs/gaps.md G10).
+    let image = PathBuf::from(format!("/proc/self/fd/{fd}"));
+    let mut manifest = Manifest::default();
+    abfs_smoke_walk::read_image(&image, &mut manifest)?;
+    manifest.0.sort();
+    Ok(manifest.0.into_iter().flat_map(|(_, line)| line.into_iter().chain([b'\n'])).collect())
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload.downcast_ref::<&str>().copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(no message)")
+}
+
+/// A new Java byte array holding @bytes; null with the JVM's exception pending if it has no
+/// memory for it.
+///
+/// # Safety
+/// @env is the JNIEnv of the calling thread, with no exception pending.
+unsafe fn new_byte_array(env: *mut JNIEnv, bytes: &[u8]) -> jbyteArray {
+    let Ok(len) = jsize::try_from(bytes.len()) else {
+        // SAFETY: as this function's.
+        unsafe { throw(env, &format!("a result of {} bytes is too large for a Java array", bytes.len())) };
+        return std::ptr::null_mut();
+    };
+    // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
+    let jni = unsafe { (**env).v1_1 };
+    // SAFETY: a valid env and length.
+    let array = unsafe { (jni.NewByteArray)(env, len) };
+    if !array.is_null() {
+        // SAFETY: @array has @len elements, and @bytes is @len bytes long.
+        unsafe { (jni.SetByteArrayRegion)(env, array, 0, len, bytes.as_ptr().cast()) };
+    }
+    array
+}
+
+/// Throws an `EngineException` with @msg (a NUL in it becomes `?`).
+///
+/// # Safety
+/// As [`new_byte_array`].
+unsafe fn throw(env: *mut JNIEnv, msg: &str) {
+    let msg: Vec<u8> = msg.bytes().map(|b| if b == 0 { b'?' } else { b }).chain([0]).collect();
+    // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
+    let jni = unsafe { (**env).v1_1 };
+    // SAFETY: a valid env and a NUL-terminated class name. If the class is missing, FindClass
+    // leaves NoClassDefFoundError pending, which is thrown instead.
+    let class = unsafe { (jni.FindClass)(env, EXCEPTION_CLASS.as_ptr()) };
+    if !class.is_null() {
+        // SAFETY: a class with a (String) constructor and a NUL-terminated message.
+        unsafe { (jni.ThrowNew)(env, class, msg.as_ptr().cast()) };
+    }
+}
+
+/// `Engine.readTree(fd: Int): ByteArray`. @fd stays the caller's: it is neither kept nor closed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_androidbcachefs_smoke_Engine_readTree(
+    env: *mut JNIEnv,
+    _class: jclass,
+    fd: jint,
+) -> jbyteArray {
+    let result = panic::catch_unwind(|| read_tree(fd))
+        .unwrap_or_else(|p| Err(format!("internal error: panic: {}", panic_message(&*p))));
+    match result {
+        // SAFETY: the JVM passes the calling thread's env, with no exception pending.
+        Ok(bytes) => unsafe { new_byte_array(env, &bytes) },
+        Err(e) => {
+            // SAFETY: as above.
+            unsafe { throw(env, &e) };
+            std::ptr::null_mut()
+        }
+    }
+}

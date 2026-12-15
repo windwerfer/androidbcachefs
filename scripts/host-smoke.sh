@@ -9,6 +9,8 @@
 #        image's own; for showing that a mismatch fails)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/lib.sh
+. "$ROOT/scripts/lib.sh"
 OUT=/var/tmp/abfs/images/smoke
 LOG=/var/tmp/abfs/logs/host-smoke.log
 TIMEOUT_S=300
@@ -29,10 +31,7 @@ IMG=$OUT/smoke.img
 EXPECT=${EXPECT:-$OUT/smoke.manifest}
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/var/tmp/abfs/target}
-# As bcachefs-tools/.cargo/config.toml, which a build of tools/host-smoke does not read: the
-# engine's crates use unstable features, allowed for those crates alone, by name.
-(cd "$ROOT/tools/host-smoke" &&
-  RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs cargo build --locked --release --quiet)
+(cd "$ROOT/tools/host-smoke" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo build --locked --release --quiet)
 SMOKE=$CARGO_TARGET_DIR/release/abfs-host-smoke
 
 fail=0
@@ -56,12 +55,7 @@ if [ "$status" -ne 0 ]; then
   problem "reading $IMG: exit $status"
 else
   python3 -I "$ROOT/scripts/tree-manifest.py" "$OUT/read/tree" > "$OUT/read/manifest"
-  if diff -u "$EXPECT" "$OUT/read/manifest" > "$OUT/read/manifest.diff"; then
-    echo "host-smoke: ok: $(wc -l < "$EXPECT") entries read through the engine match $EXPECT"
-  else
-    sed 's/^/  diff: /' "$OUT/read/manifest.diff"
-    problem "what the engine read differs from $EXPECT"
-  fi
+  compare_manifest host-smoke "$EXPECT" "$OUT/read/manifest" || problem "what the engine read differs from $EXPECT"
 fi
 after=$(sha256sum "$IMG" | cut -d' ' -f1)
 if [ "$before" = "$after" ]; then

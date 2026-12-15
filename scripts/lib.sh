@@ -24,3 +24,18 @@ export_identity() {
 format_series() {
   git -C "$ROOT/bcachefs-tools" format-patch -q --no-signature --zero-commit --full-index -N -o "$2" "$1..HEAD"
 }
+
+# As bcachefs-tools/.cargo/config.toml, which a build in tools/ does not read: the engine's crates
+# use unstable features, allowed for those crates alone, by name.
+ENGINE_RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs
+
+# compare_manifest NAME EXPECT ACTUAL: the manifest of what the engine read (ACTUAL) against
+# EXPECT; the diff goes to ACTUAL.diff and, when they differ, to the log. Fails when they differ.
+compare_manifest() {
+  if diff -u "$2" "$3" > "$3.diff"; then
+    echo "$1: ok: $(wc -l < "$2") entries read through the engine match $2"
+  else
+    sed 's/^/  diff: /' "$3.diff"
+    return 1
+  fi
+}

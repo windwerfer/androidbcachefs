@@ -1,0 +1,11 @@
+# The smoke tests' Rust crates, one workspace: never part of bcachefs-tools.
+# Build through scripts/host-smoke.sh and scripts/android-smoke.sh.
+[workspace]
+resolver = "3"
+members = ["smoke-walk", "host-smoke", "android-smoke/rust"]
+
+# The same overrides as the bcachefs-tools workspace (its Cargo.toml and patch 0001): a path
+# dependency's [patch] does not reach this workspace.
+[patch.crates-io]
+num-traits = { git = "https://github.com/koverstreet/num-traits.git", rev = "34eeca40d5e25d564244cb43c0d32753422d3520" }
+linux-keyutils = { path = "../third_party/linux-keyutils" }
