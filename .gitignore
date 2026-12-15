@@ -8,3 +8,4 @@
 /prompts/*.offset
 /prompts/*.stop-reason
 /.claude/*
+/prompts/*.wrapup.*
