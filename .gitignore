@@ -1,3 +1,6 @@
 /bcachefs-tools/
 /target/
 /.claude/*
+/tools/android-smoke/.gradle/
+/tools/android-smoke/.kotlin/
+/tools/android-smoke/local.properties

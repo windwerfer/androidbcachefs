@@ -122,3 +122,26 @@ Withdrawn: it concerned tooling outside this repository.
   the copy stays unchanged. Corrupt btree nodes, extents, dirents or a short read in the middle of
   the image are not tested. Needs cases that reach those (for example garbage over a btree node
   found with `bcachefs list`), each expected to give an error, not a crash.
+
+## G15: uniffi is not used yet; the smoke test's JNI is written by hand
+- **Status:** open, needs owner (licences).
+- [jni-boundary](contracts/jni-boundary.md) prefers uniffi. The smoke test has one call
+  (`Engine.readTree(fd): ByteArray`) over `jni-sys` (MIT OR Apache-2.0), because uniffi brings a
+  bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
+  compatibility with the GPL-2.0 app the owner has not decided. The errors are one
+  `EngineException` with a message, not the contract's kinds. Needs: the owner's word on those
+  licences, then uniffi for the goal-5 boundary, with the error kinds.
+
+## G16: no Kotlin gates
+- **Status:** open.
+- The pins exist now ([android-build](android-build.md)), but there is no Kotlin formatter or lint
+  gate, and Gradle's own lint is not run. Needs: a pinned formatter (ktlint or ktfmt) and Android
+  lint in a script, as code-quality.md's *Gates* section foresees.
+
+## G17: the APK carries kotlin-stdlib (Apache-2.0)
+- **Status:** open, needs owner.
+- Any Kotlin APK bundles the Kotlin standard library, Apache-2.0. The FSF holds Apache-2.0 to be
+  incompatible with GPL-2.0-only; the engine is GPL-2.0. The founding decisions chose Kotlin for
+  the Android layer, so this is the owner's question, not a session's: whether the app is
+  GPL-2.0-or-later, carries an exception, or something else. Nothing is distributed meanwhile.
+

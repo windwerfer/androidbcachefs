@@ -39,3 +39,23 @@ compare_manifest() {
     return 1
   fi
 }
+
+# fetch URL SHA256 DIR: download URL into /var/tmp/abfs/dl, check it against SHA256 and unpack it
+# into DIR (a zip or a tarball). Does nothing when DIR exists.
+fetch() {
+  local dl=${ABFS:-/var/tmp/abfs}/dl
+  local file=$dl/${1##*/} tmp=$3.tmp
+  [ -d "$3" ] && return
+  mkdir -p "$dl" "$(dirname "$3")"
+  if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
+    curl -sSfL -o "$file" "$1"
+    echo "$2  $file" | sha256sum -c --quiet
+  fi
+  rm -rf "$tmp"
+  mkdir "$tmp"
+  case $file in
+    *.zip) unzip -q "$file" -d "$tmp" ;;
+    *)     tar xf "$file" -C "$tmp" ;;
+  esac
+  mv "$tmp" "$3"
+}

@@ -70,9 +70,11 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | Documents and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
+| Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 
-There are **no Kotlin gates yet**: the pins for AGP, Gradle, Kotlin and uniffi, and minSdk 29, come
-when the Android layer starts.
+The Android toolchain's pins (JDK, Gradle, AGP, Kotlin, SDK, minSdk 29) are in
+[docs/android-build.md](docs/android-build.md). There are **no Kotlin gates yet** (lint, formatter:
+gap G16).
 
 ## 4. Git
 

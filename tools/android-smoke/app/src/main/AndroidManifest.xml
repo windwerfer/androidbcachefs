@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- No launcher entry: scripts/android-smoke.sh starts the activity with `am start`. -->
+    <application
+        android:label="abfs smoke test"
+        android:allowBackup="false">
+        <activity
+            android:name=".SmokeActivity"
+            android:exported="true" />
+    </application>
+</manifest>

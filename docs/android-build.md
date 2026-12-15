@@ -1,0 +1,57 @@
+# Building the Android layer
+
+How the Android side is built today: the smoke-test app of roadmap goal 3. No Android Studio, no
+SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downloads everything
+into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256.
+
+## Pins
+
+| What | Version | Where it is pinned |
+|---|---|---|
+| JDK (Temurin) | 21.0.13.1+2 | `scripts/android-toolchain.sh` (sha256) |
+| Gradle | 9.9.4 | `scripts/android-toolchain.sh` (sha256, the same as Gradle's published one) |
+| Android Gradle plugin (AGP) | 9.5.3 | `tools/android-smoke/build.gradle.kts` |
+| Kotlin (the plugin's built-in Kotlin, compiler and stdlib) | 2.5.0 | `tools/android-smoke/build.gradle.kts` |
+| SDK platform | android-36, revision 2 | `scripts/android-toolchain.sh` (sha256) |
+| SDK build-tools | 36.0.0 | `scripts/android-toolchain.sh` (sha256); `buildToolsVersion` in `app/build.gradle.kts` |
+| minSdk / targetSdk / compileSdk | 29 / 36 / 36 | `tools/android-smoke/app/build.gradle.kts` |
+| ABI | arm64-v8a only | `abiFilters` in `app/build.gradle.kts` |
+| NDK, Rust | r27c, see `rust-toolchain.toml` | `/var/tmp/abfs/env.sh` (by hand, [gaps](gaps.md) G3) |
+
+The plugin and Kotlin come from Google's Maven and Maven Central at build time; Gradle keeps them
+in `/var/tmp/abfs/toolchain/gradle-home`. No Gradle wrapper is checked in: the script runs the
+pinned Gradle itself. The SDK directory (`/var/tmp/abfs/toolchain/sdk`) holds the build-tools and
+platform zips under the names the plugin looks for; platform-tools is not needed for a build, so
+its warning is turned off in `gradle.properties`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `tools/smoke-walk` | Rust library: open an image read-only through the engine, walk its tree; shared by the host and Android smoke tests |
+| `tools/host-smoke` | the host smoke test's binary |
+| `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): one JNI call |
+| `tools/android-smoke/app` | the app: Kotlin, one activity, package `org.androidbcachefs.smoke` |
+| `tools/Cargo.toml` | one cargo workspace for the three crates, with the engine's `[patch.crates-io]` |
+
+Build output goes to `/var/tmp/abfs/build/android-smoke` (Gradle's `-PabfsOut`), never into the
+repository. Gradle, the plugin and Kotlin are kept out of the home directory by
+`GRADLE_USER_HOME`, `ANDROID_USER_HOME` and the in-process Kotlin compiler.
+
+## The app on the tablet
+
+`scripts/android-smoke.sh` builds, installs and runs it. The app is a debug build, package
+**`org.androidbcachefs.smoke`**, with no launcher entry; it is left installed after a run so it can
+be looked at. To start it by hand: `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`.
+To remove it: **`adb uninstall org.androidbcachefs.smoke`** (or run the script with `--uninstall`).
+It writes only below its own data directory (`files/smoke.img`, `files/result.*`), which goes
+with it.
+
+## The JNI boundary of the smoke test
+
+One call, `Engine.readTree(fd: Int): ByteArray`, hand-written JNI over `jni-sys`, not uniffi: one
+function that passes an `Int` and returns bytes needs no generated bindings, and uniffi would bring
+its bindgen step, JNA in the APK and licences the owner has not looked at yet ([gaps](gaps.md)
+G15). Kotlin opens the image read-only and passes the descriptor; Rust hands the engine
+`/proc/self/fd/N`, which the engine opens again itself, read-only ([gaps](gaps.md) G10). An error
+or a panic comes back as `EngineException` with its message.
