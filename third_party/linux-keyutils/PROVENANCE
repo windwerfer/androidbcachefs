@@ -1,0 +1,21 @@
+linux-keyutils 0.2.5, with bionic's errno
+
+Source:   https://static.crates.io/crates/linux-keyutils/linux-keyutils-0.2.5.crate
+sha256:   83270a18e9f90d0707c41e9f35efada77b64c0e6f3f1810e71c8368a864d5590
+          (the crate as crates.io serves it; the same as Cargo.lock's checksum at upstream 11c35f7)
+VCS:      https://github.com/landhb/linux-keyutils, commit 7b508d396669fd046136e9928283b2eca4bd7bf6
+          (from the crate's .cargo_vcs_info.json)
+Licence:  Apache-2.0 OR MIT
+
+How this copy differs from the unpacked crate:
+- Cargo.toml is the crate's Cargo.toml.orig (the author's file, not cargo's normalized one).
+- Left out, as packaging only: .cargo_vcs_info.json, .github/, .gitignore, .gitmodules, Cargo.lock,
+  Cargo.toml.orig, tarpaulin.toml.
+- Added: LICENSE-APACHE and LICENSE-MIT, which the crate does not ship. They are upstream's files
+  on its main branch, git blobs d645695673349e3947e8e5ae42332d0ac3164cd7 and
+  276e6cc678e7842c9db2564357d01b96333546c5.
+- Changed: src/errors.rs, KeyError::from_errno() reads errno through libc::__errno() on Android
+  (bionic has no __errno_location). Commit 6e74175. This is the only change to the code.
+
+Check: scripts/keyutils-check.sh
+Drop this copy and patch 0001 once a linux-keyutils release has the fix (docs/gaps.md G2).
