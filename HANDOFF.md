@@ -3,54 +3,51 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## In progress: smoke-android-1 (2026-12-15), goal 3
-- Done: G1 patches 0004 (no `IoUring::new` on Android) and 0005 (`request_key` without the
-  keyring on Android); `scripts/android-check.sh` exit 0 and host `cargo check` exit 0 with them.
-- Done: linux-keyutils 0.2.5 -> 0.2.6 (third_party, PROVENANCE, keyutils-check, patch 0001).
-- Done: `tools/smoke-walk` (the walk, shared; host-smoke output unchanged, host-smoke.sh exit 0),
-  the JNI library, the app (`org.androidbcachefs.smoke`) and `scripts/android-smoke.sh`; the APK
-  builds (pins: docs/android-build.md).
-- **Blocked: the tablet left adb** (listed at 22:2x, gone from 22:49 on 2026-12-15; `adb devices`
-  is empty). Owner: plug the tablet back in, unlock it, accept the USB-debugging prompt if shown.
-- Next: `scripts/android-smoke.sh` twice, the negative run, then works/ROADMAP/gaps/devlog.
+## Needed from the owner: the tablet back on adb
+The Lenovo TB336FU (HA2A7MWP) was listed by `adb devices` at the start of smoke-android-1
+(2026-12-15, about 22:20 local) and was gone from 22:49 on; it did not come back within 30 minutes.
+The Android smoke test needs it. Please:
+1. plug the tablet into your computer again (a data cable, not a charge-only port);
+2. unlock it, and accept the "Allow USB debugging?" prompt if it shows (tick "always allow");
+3. check on your host that `adb devices` lists exactly `HA2A7MWP  device`, with the adb server
+   still listening for the container (`ADB_SERVER_SOCKET=tcp:host.containers.internal:5037`).
+The tablet was not changed by this session: only `getprop` and `pm list packages` ran on it;
+nothing was installed, pushed or started.
 
-## Last session: smoke-host-1 (2026-12-15), finished
+## Last session: smoke-android-1 (2026-12-15), stopped at the device run
+Goal 3. Done and committed:
+- G1 patches: 0004 (`blkdev::init()` without `IoUring::new` on Android), 0005 (`request_key`
+  returns ENOKEY without `keyctl` on Android; `revoke_key` is CLI-only). Non-Android unchanged.
+- linux-keyutils 0.2.5 -> 0.2.6 in `third_party/` (same one-line errno change), PROVENANCE with the
+  crate's sha256; `scripts/keyutils-check.sh` now also checks that change exactly.
+- `tools/` is one cargo workspace; the walk is `tools/smoke-walk`, used by `tools/host-smoke`
+  (same output) and by `tools/android-smoke/rust` (one JNI call returning the manifest).
+- The app `tools/android-smoke` (package `org.androidbcachefs.smoke`, debug) and
+  `scripts/android-smoke.sh`; toolchain and pins in [docs/android-build.md](docs/android-build.md).
 
-Roadmap goal 2, host half: the engine reads a bcachefs image file read-only on the host.
-- `scripts/make-test-image.sh`: a fixed tree (14 entries: 1 MiB and 5 MiB data, empty file, nested
-  directories, non-ASCII name, symlink, lost+found) put into a 64 MiB image file by
-  `bcachefs format --source`, no root or mount; manifest by `scripts/tree-manifest.py`.
-- `tools/host-smoke`: opens it with the engine (`read_only` + `nochanges`, `O_RDONLY`, checked in
-  `/proc/self/fdinfo`), walks it by readdir and lookup, reads data through upstream's
-  `src/wrappers/io.rs` (`#[path]`), copies the tree out.
-- `scripts/host-smoke.sh` (gate in AGENTS.md): compares with the manifest, checks the image's
-  sha256, runs three hostile copies. Results: [docs/works.md](docs/works.md#host-smoke-test).
-
-Gates, 2026-12-15 in the dev container, at 1cde836:
-- `scripts/host-smoke.sh`: exit 0 twice from an empty `/var/tmp/abfs/images/`; with a wrong hash in
-  a copy of the manifest (`--expect`): exit 1, the line in the log's diff.
-- `scripts/docs-check.sh`: exit 0. `cargo check --locked -p bcachefs-kernel` (host): exit 0.
-- `scripts/android-check.sh`: not run; no patch and no Rust used for Android changed.
+Gates, dev container, at 561fa29:
+- `scripts/android-check.sh`: exit 0 (also after each of the two patch commits).
+- `scripts/host-smoke.sh`: exit 0 (also at b93e34a). `keyutils-check.sh`, `docs-check.sh`: exit 0.
+- `scripts/android-smoke.sh`: builds the library and the APK, then exit 1 at the device check
+  (`need exactly one authorized device on adb`). Never ran on the tablet; no negative run yet.
 
 Choices made (no owner decision needed):
-- No patch in `patches/`: the engine already opens an image by path read-only (G10 option a).
-- `test-images.md` rule 3 now names `bcachefs format --source`, as the brief asked. Its revision row
-  has no decisions.md entry, which contracts README rule 1 asks for: the owner may want to add one.
+- Hand-written JNI over `jni-sys` 0.4.1 (MIT OR Apache-2.0, new dependency), not uniffi (G15).
+- The image goes into the app's files directory by `adb exec-in run-as`: no scratch file on the
+  tablet. The engine gets the Kotlin-opened file as `/proc/self/fd/N` (G10).
+- `RUSTC_BOOTSTRAP` stays in the scripts (`scripts/lib.sh`): writing `tools/.cargo/config.toml` was
+  not permitted in this environment.
 
 ## Open questions for the owner
+- G17: the APK bundles kotlin-stdlib (Apache-2.0) in a GPL-2.0 app. G15: uniffi and JNA licences.
 - G2: whether and when the linux-keyutils fix is offered upstream (sessions do not file it).
-- The decisions.md entry for the test-images change above (optional, see contracts README rule 1).
-
-## State of the project
-- Engine (upstream 11c35f7 + 3 patches): type-checks for Android; reads an image file on the host.
-- Goal 2: image read met; the block-source trait half open (G10: hook points recorded, not designed).
-- Nothing has run on a phone yet. G1 fix (no io_uring, no keyring on Android) is goal 3's.
-- New gaps: G13 (no ptrace in the container: syscalls not traced), G14 (few hostile cases).
+- code-quality.md's *Gates* section still says the pins "come with the Android layer"; they are in
+  docs/android-build.md now. A contract edit needs a decisions.md entry (contracts README rule 1).
 
 ## Exact next step
-Goal 3, the Android smoke test on the tablet, from an image file: the G1 patches (`blkdev.rs` without
-`IoUring::new`, reached at start-up by `linux_shrinkers_init()`; `request_key` without `keyctl`), a
-minimal app that runs the `tools/host-smoke` walk on an image pushed with adb, and the same manifest
-comparison. Needs from the owner, warned first: the tablet plugged in and the adb server running on the
-owner's host (`ADB_SERVER_SOCKET=tcp:host.containers.internal:5037`). Not part of this step: the trait
-(G10), CI (G9).
+With the tablet on adb: `scripts/android-smoke.sh > /var/tmp/abfs/logs/android-smoke.log 2>&1` in
+the background, twice; then once with `--expect` on a copy of the manifest with one hash changed
+(must exit 1). A SIGSYS or other crash is a finding: read `adb logcat -d -b crash`, fix it if it is
+G1's class, else record it. Then record: works.md (model, Android version, ABI), ROADMAP goal 3
+ticks, G1 closed by 0004/0005. After goal 3: the CI and upstream-canary work (G9; needs a runner,
+the toolchain scripts and a cache of the downloads), or goal 4's code-quality review.

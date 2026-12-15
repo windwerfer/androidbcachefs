@@ -6,7 +6,8 @@ be open), *fix planned* (with the roadmap goal that carries it), *closed* (with 
 Items marked *needs owner* wait for a decision only the owner can make.
 
 ## G1: Android's seccomp kills on io_uring and keyring syscalls
-- **Status:** answered 2026-12-14; fix planned in roadmap goal 3.
+- **Status:** answered 2026-12-14; fix written 2026-12-15 (patches 0004 and 0005), not yet proved:
+  the Android smoke test has not run on the tablet (it was off adb).
 - **Question was:** does the app's seccomp filter return an error, so the engine's fallbacks run,
   or kill the process?
 - **Answer:** it kills (SIGSYS) on `io_uring_setup`, `io_uring_enter`, `io_uring_register`,
@@ -24,6 +25,11 @@ Items marked *needs owner* wait for a decision only the owner can make.
   goal 3 will take. `request_key` is reached only from `fs/data/checksum.rs` when the superblock key
   is passphrase-encrypted and no key was passed; the test image is unencrypted (no crypt field;
   crc32c checksums, no compression, block size 512, version 1.40), so it is not reached there.
+- **The patches** (2026-12-15): 0004, `blkdev::init()` returns before `IoUring::new` on Android, so
+  IO is synchronous and no ring or completion thread exists; 0005, `keyring::request_key` returns
+  ENOKEY on Android without a syscall. `revoke_key` keeps its keyring use: only the CLI's
+  `bcachefs set-passphrase` calls it. Non-Android code is unchanged. The proof is
+  `scripts/android-smoke.sh` passing on the tablet, which has not run yet.
 
 ## G2: linux-keyutils upstream fix for bionic's errno
 - **Status:** open, needs owner.
@@ -84,11 +90,12 @@ Withdrawn: it concerned tooling outside this repository.
   object in its place would be used by `open_by_path`, `capacity`, `logical_block_size` and the
   read in `submit_sync` (the io_uring path has to be off for it, as goal 3 needs anyway). For an
   image file only, a file descriptor from Android can already be passed as the path
-  `/proc/self/fd/N` without a patch (not tried). USB (goal 5) needs the source object.
-- The harness reads file data through the CLI's `src/wrappers/io.rs` (by `#[path]`: the CLI is a
-  binary crate), and repeats two lines of upstream's build set-up: the `[patch.crates-io]` entries
-  and the per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (in
-  `scripts/host-smoke.sh`). A pin bump that changes either breaks the harness loudly. The app will
+  `/proc/self/fd/N` without a patch: `tools/android-smoke/rust` does that (the engine opens the
+  path again, read-only); built, not yet run on the tablet. USB (goal 5) needs the source object.
+- The harness reads file data through the CLI's `src/wrappers/io.rs` (by `#[path]`, in
+  `tools/smoke-walk`: the CLI is a binary crate), and repeats two lines of upstream's build set-up:
+  the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the per-crate `RUSTC_BOOTSTRAP` of
+  `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`). A pin bump that changes either breaks the harness loudly. The app will
   need the same read function; whether it belongs in the engine crate is an upstream question.
 
 ## G11: panic = "abort" and the JNI boundary
@@ -96,6 +103,9 @@ Withdrawn: it concerned tooling outside this repository.
 - Upstream's release profile sets `panic = "abort"`, so a panic cannot be caught at the
   [boundary](contracts/jni-boundary.md) and ends the app. Needs a decision on the profile of the
   app's library, or a record that a panic ends the app by design.
+- The smoke test's library is built in its own workspace (`tools/`), whose profile is the default
+  `panic = "unwind"`; its JNI function catches a panic and throws it as `EngineException`. A panic
+  on one of the engine's own threads is not caught there. Not tried: no panic was forced.
 
 ## G12: the CLI is not checked for Android
 - **Status:** unverified.
