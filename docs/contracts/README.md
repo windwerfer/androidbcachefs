@@ -18,8 +18,8 @@ ask the owner for a change; never a reason to edit the contract on the side.
 
 1. **A contract changes only by an owner decision recorded in
    [decisions.md](../agents/decisions.md)**, dated, with the reason. The contract then gets a row in
-   its revision history naming that entry. A session that needs a change stops with
-   `NEED_MANAGER` and proposes it in HANDOFF.md.
+   its revision history naming that entry. A session that needs a change stops and
+   proposes it in HANDOFF.md.
 2. **Each contract is short:** at most about 150 lines (`scripts/docs-check.sh`). Rationale and
    history go to decisions.md, not into the contract.
 3. **Every contract names its check.** Where none exists yet, the table above says so; a check that
