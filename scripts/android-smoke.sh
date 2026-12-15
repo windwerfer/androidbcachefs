@@ -83,8 +83,10 @@ as_app() { "$ADB" shell run-as "$PKG" "$@"; }
 device_sha() { as_app sha256sum files/smoke.img | cut -d' ' -f1; }
 as_app mkdir -p files
 if ! as_app ls files | grep -qx smoke.img || [ "$(device_sha)" != "$IMG_SHA" ]; then
-  # One string: the device's shell splits it, and the redirection must happen as the app.
-  "$ADB" exec-in "run-as $PKG sh -c 'cat > files/smoke.img.tmp && mv files/smoke.img.tmp files/smoke.img'" < "$IMG"
+  # One string: the device's shell splits it, and the redirection must happen as the app. `shell -T`
+  # (shell protocol, no pty) passes the bytes as they are and waits for the command after EOF;
+  # `exec-in` ends the session at EOF, before the mv (docs/pitfalls.md).
+  "$ADB" shell -T "run-as $PKG sh -c 'cat > files/smoke.img.tmp && mv files/smoke.img.tmp files/smoke.img'" < "$IMG"
 fi
 [ "$(device_sha)" = "$IMG_SHA" ] || { echo "android-smoke: FAIL: the image on the tablet is not the host's" >&2; exit 1; }
 echo "android-smoke: image in the app's files directory, sha256 $IMG_SHA"

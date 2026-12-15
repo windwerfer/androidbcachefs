@@ -12,6 +12,14 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Trap:** the adb shell user has no seccomp filter at all, so a test run with `adb shell` proves
   nothing about an app.
 
+## `adb exec-in` ends before the remote command finishes
+- **Seen:** 2026-12-16, the first `scripts/android-smoke.sh` run on the tablet (adb 37.0.3).
+- **Cause:** `adb exec-in "run-as PKG sh -c 'cat > f.tmp && mv f.tmp f'" < file` closes the session
+  at the end of stdin; the remote command is gone before `mv` runs (the 64 MiB image arrived as
+  `smoke.img.tmp`; three bytes arrived as an empty file).
+- **Fix:** `adb shell -T "..." < file`: the shell protocol (v2) without a pty passes the bytes as
+  they are and waits for the command after EOF. The script checks the sha256 on the tablet.
+
 ## bionic has `__errno`, not `__errno_location` (linux-keyutils)
 - **Seen:** 2026-12-14, the first `cargo check` for `aarch64-linux-android`.
 - **Cause:** linux-keyutils reads errno through `libc::__errno_location()`, which is glibc's
