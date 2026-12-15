@@ -15,6 +15,24 @@ been run is a gap ([gaps](gaps.md)), not a line here. Remove a line when it stop
 
 Compile only: the engine has not run on a phone yet.
 
+## Host smoke test
+
+Dev container (x86_64), 2026-12-15, at commit 1cde836: `scripts/host-smoke.sh` exited 0 twice in a
+row from an empty `/var/tmp/abfs/images/` (logs `/var/tmp/abfs/logs/host-smoke-run{1,2}.log`).
+
+| Fact | Proved by |
+|---|---|
+| A bcachefs image is made and filled without root, loop device or mount: `bcachefs format --source` on a 64 MiB file | `scripts/make-test-image.sh` (inside host-smoke.sh) |
+| The engine opens the image `O_RDONLY` (`read_only` + `nochanges`), every descriptor on it checked in `/proc/self/fdinfo` | `tools/host-smoke` (`# image fd 3: read-only (flags 0o100000)`) |
+| It lists every directory (root, `nested/level1/level2`, `lost+found`) and reads all 14 entries with the right type, size and sha256: 1 MiB and 5 MiB + 123 bytes of data, an empty file, a 4097-byte file, a non-ASCII UTF-8 name (`grüße-日本.txt`), a symlink's target | the manifest comparison in host-smoke.sh |
+| The image's sha256 is the same before and after the read | host-smoke.sh |
+| Hostile copies: truncated to 1 MiB and to half give a clean error (`device_size_too_small`); garbage over the primary superblock is read from the backup with the right tree; none crashes, hangs or is changed | host-smoke.sh |
+| A wrong hash in the expected manifest makes it fail (exit 1, the line shown in the diff) | `scripts/host-smoke.sh --expect` with one changed hash, once (log `/var/tmp/abfs/logs/host-smoke-negative.log`) |
+
+The image's own bytes differ from run to run (format is not byte-reproducible); its contents and
+manifest do not. Not proved: the [block-source](contracts/block-source.md) trait (G10), anything on
+Android, the syscalls the read path issues (G13).
+
 ## Syscalls inside an Android app
 
 From [probes/seccomp.md](probes/seccomp.md): Lenovo TB336FU, Android 16 (API 36), kernel 5.15 GKI,

@@ -6,6 +6,8 @@ Read a bcachefs disk on Android, from a normal app, over USB OTG. Read-only.
 
 - The engine, bcachefs-tools userspace (Rust) at upstream 11c35f7 plus three small patches in
   `patches/`, **compiles for Android** (`aarch64-linux-android`, API 29).
+- On a Linux host it **reads a bcachefs image file read-only** and returns the right listing and
+  file contents (`scripts/host-smoke.sh`).
 - **Nothing runs on a phone yet.** There is no app, no USB support and no DocumentsProvider.
 - A probe on one tablet showed that an app is killed by Android's seccomp filter when it uses
   io_uring or the kernel keyring; the engine has to avoid both ([probe](docs/probes/seccomp.md)).
@@ -24,6 +26,7 @@ Not usable by others yet: the Android toolchain is set up by hand
 
 ```
 scripts/android-check.sh    # rebuild bcachefs-tools/ from UPSTREAM and patches/, check for Android
+scripts/host-smoke.sh       # make a test image, read it through the engine on the host
 ```
 
 Contributors: [AGENTS.md](AGENTS.md).

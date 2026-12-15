@@ -42,3 +42,24 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 ## The bcachefs-tools clone does not build on its own
 - **Cause:** patch 0001 points `[patch.crates-io]` at `../third_party/linux-keyutils`.
 - **Fix:** build only inside this repo, after `scripts/apply-patches.sh`.
+
+## `read_only` alone still opens the image read-write
+- **Seen:** 2026-12-15, reading `fs/sb/io.rs` for the host smoke test.
+- **Cause:** `read_super_and_backups` asks for `BLK_OPEN_WRITE` unless `nochanges` is set, and drops
+  it only when the open fails with EACCES.
+- **Fix:** open with `read_only` and `nochanges` (as `tools/host-smoke` does); the harness checks
+  `/proc/self/fdinfo` so a regression fails the test.
+
+## A crate outside bcachefs-tools does not get its cargo set-up
+- **Seen:** 2026-12-15, the first build of `tools/host-smoke`: `error[E0554]: #![feature] may not
+  be used on the stable release channel` in `bcachefs-vstructs`.
+- **Cause:** upstream allows unstable features per crate through `RUSTC_BOOTSTRAP` in
+  `bcachefs-tools/.cargo/config.toml`, and puts its overrides in its `[patch.crates-io]`; neither
+  reaches another workspace.
+- **Fix:** `tools/host-smoke/Cargo.toml` repeats the overrides and `scripts/host-smoke.sh` sets the
+  same `RUSTC_BOOTSTRAP` for its cargo call (G10 notes it). Build the harness through the script.
+
+## The first host smoke run builds for a long time
+- **Seen:** 2026-12-15, cold target: the release CLI took 13 min 41 s, the harness 4 min 42 s;
+  warm, the whole script ran in about 6 s.
+- **Fix:** run it cold in the background with its log, as android-check.sh.
