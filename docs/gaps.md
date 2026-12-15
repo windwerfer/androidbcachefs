@@ -74,3 +74,10 @@ Items marked `NEED_MANAGER` wait for a decision only the owner or the manager ca
 - Upstream's release profile sets `panic = "abort"`, so a panic cannot be caught at the
   [boundary](contracts/jni-boundary.md) and ends the app. Needs a decision on the profile of the
   app's library, or a record that a panic ends the app by design.
+
+## G12: the CLI is not checked for Android
+- **Status:** unverified.
+- `rsblkid` and `fuser` are dependencies of the `bcachefs-tools` crate (the CLI), not of the
+  engine. The CLI was never checked for Android; its errors are known only from the first brief.
+  The app needs the engine; whether it needs any CLI code (for example `bcachefs format` to make
+  test images on the tablet) is open.
