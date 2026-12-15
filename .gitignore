@@ -1,11 +1,3 @@
 /bcachefs-tools/
 /target/
-/prompts/*.err
-/prompts/*.json
-/prompts/*.stream.jsonl
-/prompts/*.session-id
-/prompts/*.usage
-/prompts/*.offset
-/prompts/*.stop-reason
 /.claude/*
-/prompts/*.wrapup.*
