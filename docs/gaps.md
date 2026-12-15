@@ -3,7 +3,7 @@
 Every known shortfall, numbered G1, G2, ... Numbers are never reused. Status is one of: *open*,
 *unverified* (read in the code, not tested), *answered* (the question is settled, the fix may still
 be open), *fix planned* (with the roadmap goal that carries it), *closed* (with the commit).
-Items marked `NEED_MANAGER` wait for a decision only the owner or the manager can make.
+Items marked *needs owner* wait for a decision only the owner can make.
 
 ## G1: Android's seccomp kills on io_uring and keyring syscalls
 - **Status:** answered 2026-12-14; fix planned in roadmap goal 3.
@@ -18,10 +18,10 @@ Items marked `NEED_MANAGER` wait for a decision only the owner or the manager ca
   No SIGSYS handler (decision 2026-12-15). Proven in the Android smoke test, not separately.
 
 ## G2: linux-keyutils upstream fix for bionic's errno
-- **Status:** open, `NEED_MANAGER`.
+- **Status:** open, needs owner.
 - `third_party/linux-keyutils` is 0.2.5 with one change in `src/errors.rs` (`__errno` on Android,
   see [pitfalls](pitfalls.md)). Drop `third_party/` and patch 0001 once a release has the fix.
-- Needs: the manager decides whether and when the fix is offered upstream. Sessions do not file it.
+- Needs: the owner decides whether and when the fix is offered upstream. Sessions do not file it.
 
 ## G3: the NDK setup lives only in /var/tmp/abfs/env.sh
 - **Status:** open.
@@ -52,11 +52,7 @@ Items marked `NEED_MANAGER` wait for a decision only the owner or the manager ca
   ioctls are untested. The USB backend will not be a block device at all ([block-source](contracts/block-source.md)).
 
 ## G8: run-gated.sh's wrap-up prompt names log/devlog.md
-- **Status:** open, `NEED_MANAGER`.
-- The script is a copy of winbcachefs's and must not be edited in a session
-  ([claude-loop](agents/claude-loop.md)). Its wrap-up prompt asks for `log/devlog.md` and a new
-  HANDOFF top section with older sections kept; here the devlog is `docs/agents/devlog.md` and
-  HANDOFF.md holds the current state only. Needs: the manager decides how the copy may differ.
+Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
 - **Status:** open; roadmap goal 2 comes after it.
