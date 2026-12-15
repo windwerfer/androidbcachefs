@@ -12,6 +12,19 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Trap:** the adb shell user has no seccomp filter at all, so a test run with `adb shell` proves
   nothing about an app.
 
+## A thread registered with RCU must not exit registered (SIGSEGV in `wait_for_readers`)
+- **Seen:** 2026-12-16, the second `scripts/android-smoke.sh` run on the tablet: the right
+  manifest, then SIGSEGV (null pointer) in liburcu's `call_rcu_thread` ->
+  `urcu_memb_synchronize_rcu` -> `wait_for_readers`, about a second later (gap G18).
+- **Cause:** `linux_shrinkers_init()` registers its caller with RCU for the life of the process
+  (`rcu_register_thread`). The app called it on a Kotlin thread that then ended, still registered;
+  RCU's reader list kept that thread's freed TLS. The CLI and the host harness call it on `main`,
+  which lives until the process ends, so they never see it.
+- **Fix:** the native library runs all engine work on one thread of its own that never exits
+  (`tools/android-smoke/rust`). A thread that ends must call `linux_thread_exit()` first, as
+  upstream's `fusemount.rs` does for fuser's workers. The script now also fails when the app is
+  gone a few seconds after its result.
+
 ## `adb exec-in` ends before the remote command finishes
 - **Seen:** 2026-12-16, the first `scripts/android-smoke.sh` run on the tablet (adb 37.0.3).
 - **Cause:** `adb exec-in "run-as PKG sh -c 'cat > f.tmp && mv f.tmp f'" < file` closes the session

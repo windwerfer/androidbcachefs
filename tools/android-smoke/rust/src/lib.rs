@@ -10,6 +10,8 @@ use std::ffi::CStr;
 use std::os::unix::ffi::OsStrExt;
 use std::panic;
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, OnceLock};
+use std::thread;
 
 use abfs_smoke_walk::{Entry, Result, Visit};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
@@ -43,9 +45,43 @@ impl Visit for Manifest {
     }
 }
 
-/// The manifest of the image open on @fd, sorted by path as tree-manifest.py sorts it.
+/// A request to the engine thread: the descriptor, and where the manifest goes.
+type Job = (jint, mpsc::SyncSender<Result<Vec<u8>>>);
+
+/// The manifest of the image open on @fd, read on the engine thread: one thread of this library's
+/// that never exits, because the engine's set-up registers its thread with RCU for good and a JVM
+/// thread may exit (docs/pitfalls.md).
 fn read_tree(fd: jint) -> Result<Vec<u8>> {
+    static ENGINE: OnceLock<std::result::Result<mpsc::Sender<Job>, String>> = OnceLock::new();
+    let engine = ENGINE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        thread::Builder::new()
+            .name("abfs-engine".into())
+            .spawn(move || engine_thread(rx))
+            .map(|_| tx)
+            .map_err(|e| format!("starting the engine thread: {e}"))
+    });
+    let engine = engine.as_ref().map_err(Clone::clone)?;
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    engine.send((fd, reply_tx))
+        .map_err(|_| "the engine thread is gone".to_string())?;
+    reply_rx.recv().map_err(|_| "the engine thread is gone".to_string())?
+}
+
+/// The engine thread: set the engine up once, then serve requests until the process ends. A panic
+/// in one request becomes that request's error; the thread goes on.
+fn engine_thread(jobs: mpsc::Receiver<Job>) {
     abfs_smoke_walk::init();
+    for (fd, reply) in jobs {
+        let result = panic::catch_unwind(|| read_image(fd))
+            .unwrap_or_else(|p| Err(format!("internal error: panic: {}", panic_message(&*p))));
+        let _ = reply.send(result);
+    }
+}
+
+/// The manifest of the image open on @fd, sorted by path as tree-manifest.py sorts it. Runs on the
+/// engine thread only.
+fn read_image(fd: jint) -> Result<Vec<u8>> {
     // The engine opens a path itself: this one is the file behind @fd, which the engine opens
     // again, read-only (docs/gaps.md G10).
     let image = PathBuf::from(format!("/proc/self/fd/{fd}"));

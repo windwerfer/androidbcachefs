@@ -6,8 +6,9 @@
 # directory (run-as, no file anywhere else), starts the activity, waits for its result, compares
 # it with the image's manifest (the comparison of scripts/host-smoke.sh) and checks that the image
 # on the tablet still has the host image's sha256. Fails on any difference, on an error result,
-# and when the app dies first (a SIGSYS from the seccomp filter, say). Leaves the app installed
-# unless --uninstall. Log: /var/tmp/abfs/logs/android-smoke.log. Rules: AGENTS.md section 1.
+# and when the app dies first (a SIGSYS from the seccomp filter, say) or within SETTLE_S seconds
+# after its result. Leaves the app installed unless --uninstall.
+# Log: /var/tmp/abfs/logs/android-smoke.log. Rules: AGENTS.md section 1.
 # usage: scripts/android-smoke.sh [--expect MANIFEST] [--uninstall]
 #        (--expect: compare against MANIFEST instead of the image's own, to show that a mismatch
 #        fails; --uninstall: remove the app at the end)
@@ -25,6 +26,7 @@ PKG=org.androidbcachefs.smoke
 ACTIVITY=$PKG/.SmokeActivity
 TAG=abfs-smoke
 TIMEOUT_S=180
+SETTLE_S=10
 EXPECT=
 UNINSTALL=0
 ADB=${ADB:-$HOME/.local/android/platform-tools/adb}
@@ -107,6 +109,13 @@ for _ in $(seq "$TIMEOUT_S"); do
   if [ -z "$("$ADB" shell pidof "$PKG" || true)" ]; then break; fi
   sleep 1
 done
+# The engine's threads go on after the result (the RCU thread, the shrinkers): the app must still
+# be alive a while later, or its crash would be missed.
+if [ -n "$result" ]; then
+  sleep "$SETTLE_S"
+  [ "$("$ADB" shell pidof "$PKG" || true)" = "$pid" ] ||
+    problem "the app is gone ${SETTLE_S} s after its result (pid ${pid:-unknown})"
+fi
 
 # A crash shows in the crash buffer (a fatal signal, SIGSYS is 31; an uncaught exception), logged
 # by the app's own process, or by crash_dump naming the package; or as a death before a result.
