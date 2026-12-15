@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Tue, 15 Dec 2026 22:26:03 +0100
+Subject: [PATCH] linux_user: blkdev without io_uring on Android
+
+An Android app's seccomp filter kills the process with SIGSYS on
+io_uring_setup(), io_uring_enter() and io_uring_register(), rather than
+failing them with an errno, so init() never gets to fall back to
+synchronous IO: it is called at start-up, from linux_shrinkers_init().
+
+On Android, init() doesn't try IoUring::new() and IO is synchronous.
+submit_ring() and the completion thread only run with a ring, so no
+io_uring syscall is made. Elsewhere nothing changes.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ os/linux_user/blkdev.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/os/linux_user/blkdev.rs b/os/linux_user/blkdev.rs
+index ed3a148f9c961fd33b67c11f10be5438782c85c0..db741f29496eba1c5780d5df1e2b993af6205883 100644
+--- a/os/linux_user/blkdev.rs
++++ b/os/linux_user/blkdev.rs
+@@ -220,6 +220,10 @@ pub fn init() {
+     let mut made = false;
+     RING.get_or_init(|| {
+         made = true;
++        /* An Android app's seccomp filter kills the process on io_uring_setup() */
++        if cfg!(target_os = "android") {
++            return None;
++        }
+         let ring = match IoUring::new(256) {
+             Ok(ring) => ring,
+             Err(e) => {

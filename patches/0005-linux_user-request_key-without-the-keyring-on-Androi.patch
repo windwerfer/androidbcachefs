@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Tue, 15 Dec 2026 22:26:03 +0100
+Subject: [PATCH] linux_user: request_key() without the keyring on Android
+
+An Android app's seccomp filter kills the process with SIGSYS on
+keyctl(), add_key() and request_key(). There, request_key() returns
+ENOKEY without looking, as it does when no keyring has the key: the
+key comes from whoever opens the filesystem, encryption_init()'s
+user_key.
+
+request_key() is the only keyring use opening a filesystem can reach:
+from decrypt_sb_key(), and only for an encrypted superblock key with
+no key passed in. revoke_key() in data/checksum.rs also uses the
+keyring, but only `bcachefs set-passphrase` calls it, not the open
+or read paths.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ os/linux_user/keyring.rs | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/os/linux_user/keyring.rs b/os/linux_user/keyring.rs
+index b6aafd271fa35431ea22815327f3418672b154d3..237c53fd470d92419cd7d3c76a9617037072a45b 100644
+--- a/os/linux_user/keyring.rs
++++ b/os/linux_user/keyring.rs
+@@ -9,9 +9,17 @@ pub use linux_keyutils::{Key, KeyRing, KeyRingIdentifier};
+ 
+ /// The user key @desc, found in the session keyring, the user's, or the user
+ /// session's - not read.
++#[cfg(not(target_os = "android"))]
+ pub fn request_key(desc: &CStr) -> Result<Key, Errno> {
+     let desc = desc.to_str().expect("a key description, \"bcachefs:<uuid>\"");
+     [KeyRingIdentifier::Session, KeyRingIdentifier::User, KeyRingIdentifier::UserSession].into_iter()
+         .find_map(|ring| KeyRing::from_special_id(ring, false).and_then(|r| r.search(desc)).ok())
+         .ok_or(Errno::ENOKEY)
+ }
++
++/// None: an Android app's seccomp filter kills the process on keyctl(), so
++/// keys are passed in rather than looked for.
++#[cfg(target_os = "android")]
++pub fn request_key(_desc: &CStr) -> Result<Key, Errno> {
++    Err(Errno::ENOKEY)
++}
