@@ -36,14 +36,3 @@ long shots. No time estimates.
 - [ ] A normal app reads a bcachefs USB OTG disk through the Android USB host API (SCSI over USB
   bulk, in Rust) and shows it to other apps through the
   [DocumentsProvider](docs/contracts/documents-provider.md), read-only.
-
-## Measured sessions
-
-Real numbers only, from the gated logs (UTC). The manager adds a row after each session.
-
-| date | session | minutes | quota used | result |
-|---|---|---|---|---|
-| 2026-12-14 | session 1 (engine compiles for Android), about 17:51-18:23 | about 32 | five_hour 0.31 -> 0.48, weekly 0.32 -> 0.33 | stopped at the usage limit, wrapped up |
-| 2026-12-14 | seccomp-probe-1, 22:31-22:34 | about 3 | five_hour 0 -> 0.05, weekly 0.35 | exit 0, G1 answered |
-
-Both rows ran on the old Claude account (decision 2026-12-15, quota rule).

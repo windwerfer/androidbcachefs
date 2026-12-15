@@ -129,7 +129,7 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 | `docs/pitfalls.md` | things that broke, with cause and fix | short entries |
 | `docs/works.md` | proven facts, each with the command that proves it | only what is proved |
 | `docs/gaps.md` | numbered gaps G1... with status | numbers never reused |
-| `ROADMAP.md` | goals as checkable gates, measured sessions | no time estimates |
+| `ROADMAP.md` | goals as checkable gates | no time estimates |
 | `docs/contracts/*.md` | normative contracts | **at most about 150 lines each** |
 
 `scripts/docs-check.sh` checks the files, the limits, banned promise phrases and the trailers.
