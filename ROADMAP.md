@@ -17,8 +17,10 @@ long shots. No time estimates.
   ([gaps](docs/gaps.md) G9).
 
 ### 2. Host smoke test
-- [ ] On the host, list a directory of a bcachefs image file through the
-  [block-source](docs/contracts/block-source.md) trait (needs G10).
+- [x] On the host, the engine opens a bcachefs image file read-only by path, lists every directory
+  and reads every file, symlink and name right; the image is unchanged; hostile copies give an
+  error or the right tree. `scripts/host-smoke.sh` exits 0, met 2026-12-15 ([works](docs/works.md)).
+- [ ] The same through the [block-source](docs/contracts/block-source.md) trait (needs G10).
 
 ### 3. Android smoke test
 - [ ] The same in an app on the owner's tablet over adb, from an image file. No emulator.

@@ -60,10 +60,27 @@ Withdrawn: it concerned tooling outside this repository.
   warns, without failing.
 
 ## G10: how the engine reads from a block source
-- **Status:** open; needed for roadmap goal 2.
-- The engine opens devices by path in `os/linux_user/blkdev.rs`. How it is made to read through the
-  [block-source](contracts/block-source.md) trait instead (a hook in the patch series, or a source
-  that is a file descriptor) is not designed yet.
+- **Status:** open (partly answered 2026-12-15); the trait half of roadmap goal 2 waits on it.
+- **Measured** (`scripts/host-smoke.sh`, [works](works.md)): the engine opens an image file by
+  path itself and reads it correctly. `OpenFs::open` reaches `open_by_path` in
+  `os/linux_user/blkdev.rs` from `read_super_and_backups` in `fs/sb/io.rs`, which asks for
+  `BLK_OPEN_WRITE` unless `nochanges` is set (`read_only` alone still opens `O_RDWR`, and falls
+  back to read-only only on EACCES). With `read_only` + `nochanges` the image is opened `O_RDONLY`
+  (fdinfo flags `0o100000`), without `O_DIRECT` (the engine picks `nodirect_io` for it), and the
+  journal is replayed in memory only. No patch was needed.
+- **Not proved:** nothing of the [block-source](contracts/block-source.md) trait is in that path.
+  The engine's IO is `preadv` on the `BlockDevice`'s own fd (`submit_sync`, or the io_uring), its
+  size `fstat`/`BLKGETSIZE64`, its block size `BLKSSZGET`.
+- **Where a hook would go** (not designed, not built): `BlockDevice` holds an `OwnedFd`; a source
+  object in its place would be used by `open_by_path`, `capacity`, `logical_block_size` and the
+  read in `submit_sync` (the io_uring path has to be off for it, as goal 3 needs anyway). For an
+  image file only, a file descriptor from Android can already be passed as the path
+  `/proc/self/fd/N` without a patch (not tried). USB (goal 5) needs the source object.
+- The harness reads file data through the CLI's `src/wrappers/io.rs` (by `#[path]`: the CLI is a
+  binary crate), and repeats two lines of upstream's build set-up: the `[patch.crates-io]` entries
+  and the per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (in
+  `scripts/host-smoke.sh`). A pin bump that changes either breaks the harness loudly. The app will
+  need the same read function; whether it belongs in the engine crate is an upstream question.
 
 ## G11: panic = "abort" and the JNI boundary
 - **Status:** open; needed before the Android layer.
