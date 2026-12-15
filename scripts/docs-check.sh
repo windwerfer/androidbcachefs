@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-# The structure-1 brief; commits before it (e779394, 4dfe11c) carry one trailer and are not rewritten.
+# The first commit held to the two-trailer rule; older commits are not rewritten.
 BASE=393668d
 TRAILER_CLAUDE='Assisted-by: Claude Opus 5.5 via Claude Code (implementation)'
 TRAILER_GROK='Assisted-by: Grok (project management and review)'
@@ -16,7 +16,7 @@ CONTRACT_MAX=150
 
 REQUIRED=(
   AGENTS.md CLAUDE.md README.md ROADMAP.md HANDOFF.md
-  docs/agents/devlog.md docs/agents/decisions.md docs/agents/claude-loop.md
+  docs/agents/devlog.md docs/agents/decisions.md
   docs/pitfalls.md docs/works.md docs/gaps.md docs/probes/seccomp.md
   docs/contracts/README.md docs/contracts/code-quality.md docs/contracts/block-source.md
   docs/contracts/jni-boundary.md docs/contracts/documents-provider.md docs/contracts/test-images.md
@@ -57,7 +57,7 @@ for f in docs/contracts/*.md; do
 done
 
 mapfile -t docs < <(git ls-files --cached --others --exclude-standard -- '*.md' |
-  grep -vE '^(prompts|bcachefs-tools|third_party)/' | sort -u)
+  grep -vE '^(bcachefs-tools|third_party)/' | sort -u)
 for f in "${docs[@]}"; do
   [ -f "$f" ] || continue
   text=$(tr '\n' ' ' < "$f" | tr -s ' ')
