@@ -3,12 +3,19 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## This session: cleanup-1 (2026-12-15), in progress
+## Last session: cleanup-1 (2026-12-15), finished
 
-Docs and scripts only. Removes from the repository what concerned how the work is managed rather
-than the project; no code, patch or third_party file changes. Results are added when it finishes.
+Docs and scripts only. Removed what concerned how the work is managed rather than the project:
+session tooling and its document, the measured-sessions table of ROADMAP.md, one decision entry;
+G8 withdrawn (number kept). AGENTS.md, decisions, gaps, the contracts index, devlog and
+docs-check.sh reworded to match. Gates, 2026-12-15 in the dev container:
+- `scripts/docs-check.sh`: exit 0 (18 required files, 17 documents). Relative links and anchors in
+  every tracked document checked: none dangling.
+- `scripts/android-check.sh` with `/var/tmp/abfs/env.sh`: exit 0, warm (0.42 s of cargo), same
+  warnings (log `/var/tmp/abfs/logs/cleanup-1-android.log`).
+- `git diff --stat f6721e0..HEAD -- . ':!*.md' ':!scripts' ':!.gitignore'`: empty.
 
-## Previous session: structure-1 (2026-12-15)
+## Session before: structure-1 (2026-12-15)
 
 Docs only; no Rust or Kotlin changed. It produced `AGENTS.md`, `CLAUDE.md`, `README.md`,
 `ROADMAP.md`, `docs/contracts/` (five contracts and the index), `docs/{gaps,works,pitfalls}.md`,
