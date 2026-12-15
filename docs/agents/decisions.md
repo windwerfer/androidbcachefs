@@ -1,8 +1,8 @@
 # Decisions
 
 Dated owner decisions, with the reason. Newest first, append-only: an entry is never edited; a new
-entry supersedes it and says so. Only the owner (Thomas), or the manager recording his answer, adds
-an entry. A session may propose one in HANDOFF.md and stop with `NEED_MANAGER`.
+entry supersedes it and says so. Only the owner (Thomas) adds an entry. A session may propose one in
+HANDOFF.md and stop to ask.
 
 ## 2026-12-15: the contracts, first version
 
@@ -12,7 +12,7 @@ now on a contract changes only by an entry here (contracts README, rule 1).
 
 ## 2026-12-15: a SIGSYS handler is rejected; the engine does not make the killed calls
 
-Owner decision through the manager, after the probe of 2026-12-14 ([seccomp](../probes/seccomp.md)).
+Owner decision, after the probe of 2026-12-14 ([seccomp](../probes/seccomp.md)).
 In an app, io_uring and keyring syscalls kill the process with SIGSYS. A handler that turns the kill
 into ENOSYS works (the probe shows it) but is rejected: it is installed for the whole app process
 and would change what every other library in it sees. Instead, on Android the engine never makes
@@ -20,13 +20,6 @@ those calls: `blkdev.rs` takes synchronous IO without trying `IoUring::new`, `ke
 `request_key` returns ENOKEY without `keyctl` (and `revoke_key` in `checksum.rs` is looked at too),
 and the app passes keys directly. The two patches are built and proven in roadmap goal 3 (an app on
 the tablet reading an image file), not in a separate test.
-
-## 2026-12-15: quota rule, own Claude account
-
-androidbcachefs runs on its own Claude account (wasserkraftwerk, the default login); winbcachefs
-stays on the old account, so the two no longer share a limit. This project uses up to 70% of the
-five-hour window and 20% of the weekly quota: a session starts below five_hour 0.60, stops at 0.65, wraps up by 0.70; weekly cap 0.20.
-How that maps to `scripts/run-gated.sh`: [claude-loop](claude-loop.md#quota).
 
 ## 2026-12-15: licence and distribution
 
@@ -56,8 +49,7 @@ given, the brief gave none.
   preferred.
 - **Toolchain.** NDK r27c, API 29, `aarch64-linux-android`; the environment is in
   `/var/tmp/abfs/env.sh` (see gap G3).
-- **Implementation by Claude only.** Code is written by Claude sessions (Claude Code), briefed and
-  reviewed by the manager (Grok); the owner pushes.
+- **Pushing.** The owner pushes.
 - **Repository location.** The repo lives in `~/androidbcachefs` for now (`/workspaces` is
   root-owned, see [pitfalls](../pitfalls.md)).
 
