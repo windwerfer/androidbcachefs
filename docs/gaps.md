@@ -1,0 +1,64 @@
+# Gaps
+
+Every known shortfall, numbered G1, G2, ... Numbers are never reused. Status is one of: *open*,
+*unverified* (read in the code, not tested), *answered* (the question is settled, the fix may still
+be open), *fix planned* (with the roadmap goal that carries it), *closed* (with the commit).
+Items marked `NEED_MANAGER` wait for a decision only the owner or the manager can make.
+
+## G1: Android's seccomp kills on io_uring and keyring syscalls
+- **Status:** answered 2026-12-14; fix planned in roadmap goal 3.
+- **Question was:** does the app's seccomp filter return an error, so the engine's fallbacks run,
+  or kill the process?
+- **Answer:** it kills (SIGSYS) on `io_uring_setup`, `io_uring_enter`, `io_uring_register`,
+  `keyctl`, `add_key`, `request_key`. Everything else tested works. Probe and limits (one device,
+  Android 16 only, API 29 to 35 untested): [probes/seccomp.md](probes/seccomp.md).
+- **Fix:** on Android, `os/linux_user/blkdev.rs` takes synchronous IO without trying
+  `IoUring::new`; `request_key` in `os/linux_user/keyring.rs` returns ENOKEY without `keyctl`
+  (`revoke_key` in `fs/data/checksum.rs` touches the keyring too); the app passes keys directly.
+  No SIGSYS handler (decision 2026-12-15). Proven in the Android smoke test, not separately.
+
+## G2: linux-keyutils upstream fix for bionic's errno
+- **Status:** open, `NEED_MANAGER`.
+- `third_party/linux-keyutils` is 0.2.5 with one change in `src/errors.rs` (`__errno` on Android,
+  see [pitfalls](pitfalls.md)). Drop `third_party/` and patch 0001 once a release has the fix.
+- Needs: the manager decides whether and when the fix is offered upstream. Sessions do not file it.
+
+## G3: the NDK setup lives only in /var/tmp/abfs/env.sh
+- **Status:** open.
+- NDK r27c and the API 29 compiler paths are set in a file outside the repo, made by hand. Needs
+  `scripts/android-ndk.sh` that downloads the NDK at a pinned sha256 and writes that file.
+
+## G4: which rust-toolchain.toml wins inside bcachefs-tools/
+- **Status:** open (partly checked).
+- Checked 2026-12-15: upstream at 11c35f7 has no toolchain file, so the root `rust-toolchain.toml`
+  (1.100.0) applies. A pin bump can add one that wins. Needs: `scripts/android-check.sh` prints
+  `rustc -V` and the NDK version, so a log shows what was used.
+
+## G5: android-deps.sh rebuilds only on a version change
+- **Status:** open.
+- A library is skipped when the installed one has the pinned version, so a changed build recipe
+  (flags, PIC) is not picked up. Needs a recipe stamp in the sysroot.
+
+## G6: uses of /sys, /proc and /dev in the engine
+- **Status:** unverified.
+- `kobject.rs` and `debugfs.rs` in `os/linux_user` keep in-process trees, not `/sys`. Other uses
+  in `fs/` and `os/linux_user` were not searched. An app may not be able to read them.
+
+## G7: O_DIRECT and the BLK ioctls on Android
+- **Status:** unverified.
+- `open_flags()` in `os/linux_user/blkdev.rs` uses O_DIRECT unless `BLK_OPEN_BUFFERED`. Sizes come
+  from `st_size` for a file and `BLKGETSIZE64` for a device; `BLKSSZGET` and `BLKROTATIONAL` are
+  used too. The probe shows O_DIRECT works in an app on `/data` (f2fs); a file elsewhere and the
+  ioctls are untested. The USB backend will not be a block device at all ([block-source](contracts/block-source.md)).
+
+## G8: run-gated.sh's wrap-up prompt names log/devlog.md
+- **Status:** open, `NEED_MANAGER`.
+- The script is a copy of winbcachefs's and must not be edited in a session
+  ([claude-loop](agents/claude-loop.md)). Its wrap-up prompt asks for `log/devlog.md` and a new
+  HANDOFF top section with older sections kept; here the devlog is `docs/agents/devlog.md` and
+  HANDOFF.md holds the current state only. Needs: the manager decides how the copy may differ.
+
+## G9: CI and an upstream canary
+- **Status:** open; roadmap goal 2 comes after it.
+- No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
+  warns, without failing.
