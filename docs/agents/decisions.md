@@ -12,6 +12,11 @@ Owner decision, answering review-1 R25. First a local `scripts/ci.sh` that runs 
 no device, in the dev container, and exits non-zero on the first failure; it is in the AGENTS.md
 gates table. GitHub Actions come later, once the repository is pushed (the owner's call).
 
+## 2026-12-16: images written by the kernel: later
+
+Owner answer to the ask part of review-1 R16. An image written by the bcachefs kernel driver would
+be made once on a Linux PC by the owner; not now. Recorded in gaps.md G14.
+
 ## 2026-12-16: licences
 
 Owner answer to review-1 R18 and gaps G15 and G17: no decision yet, as nothing is distributed. The

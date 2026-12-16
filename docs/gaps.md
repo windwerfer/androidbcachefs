@@ -148,6 +148,9 @@ Withdrawn: it concerned tooling outside this repository.
 - Corrupt btree nodes, extents, a corrupt `bi_size` under the harness's budget, or a short read in the middle
   of the image are not tested. Needs cases that reach those (for example garbage over a btree node
   found with `bcachefs list`), each expected to give an error, not a crash.
+- Every test image is written by the userspace tools (`bcachefs format --source`), none by the
+  kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
+  now (owner, 2026-12-16).
 
 ## G15: uniffi is not used yet; the smoke test's JNI is written by hand
 - **Status:** open, needs owner (licences): no decision yet; nothing is distributed. Decide before

@@ -12,7 +12,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
   not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
   `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded), A8 (G15, G17:
-  decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device).
+  decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device), A10 (kernel-written
+  image: later, by the owner; G14).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -37,5 +38,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   phrase in an untracked doc it stopped at docs-check, exit 1.
 
 ## Exact next step
-Item A10 of the fix-3 brief: gaps.md notes that a kernel-written image is made later, once, by the
-owner on a Linux PC.
+Item B1 of the fix-3 brief: android-check.sh and host-smoke.sh print `rustc -V`, `cargo -V` and
+the NDK version at the start (R14, G4).
