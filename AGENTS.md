@@ -68,6 +68,7 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the Android smoke test, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
+| Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |

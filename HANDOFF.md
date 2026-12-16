@@ -15,7 +15,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device), A10 (kernel-written
   image: later, by the owner; G14), B1 (toolchain versions in the gate logs; G4 answered), B2
   (one `ABFS` root in lib.sh, `LOG=`, adb from `$ADB`/`PATH`, no server default; adb note), B3
-  (all downloads through `fetch`; the probe app on android-toolchain.sh's SDK and JDK).
+  (all downloads through `fetch`; the probe app on android-toolchain.sh's SDK and JDK), B4
+  (`scripts/android-build.sh`, a gate and in ci.sh).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -40,5 +41,6 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   phrase in an untracked doc it stopped at docs-check, exit 1.
 
 ## Exact next step
-Item B4 of the fix-3 brief: `scripts/android-build.sh` builds the `.so` and APK without a device
-(android-smoke.sh calls it), checks the JNI export with `llvm-nm`; AGENTS gate row, works.md.
+Item B5 of the fix-3 brief: a tools-sync check (called from android-check.sh and host-smoke.sh)
+compares `tools/Cargo.toml`'s `[patch.crates-io]` and `ENGINE_RUSTC_BOOTSTRAP` with bcachefs-tools
+at the pin, and the lockfile where it should match.

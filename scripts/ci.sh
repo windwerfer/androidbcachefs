@@ -24,6 +24,7 @@ GATES=(
   "docs-check $ROOT/scripts/docs-check.sh"
   "keyutils-check $ROOT/scripts/keyutils-check.sh"
   "android-check $ROOT/scripts/android-check.sh"
+  "android-build $ROOT/scripts/android-build.sh"
   "host-check host_check"
   "host-smoke $ROOT/scripts/host-smoke.sh"
 )

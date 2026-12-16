@@ -85,3 +85,7 @@ need_adb() {
   ADB=${ADB:-$(command -v adb || true)}
   [ -n "$ADB" ] || { echo "$(basename "$0"): no adb: set ADB or put adb on PATH (docs/android-build.md)" >&2; exit 1; }
 }
+
+# The Android smoke test's build output (scripts/android-build.sh) and its APK.
+ANDROID_SMOKE_OUT=$ABFS/build/android-smoke
+ANDROID_SMOKE_APK=$ANDROID_SMOKE_OUT/gradle/app/outputs/apk/debug/app-debug.apk

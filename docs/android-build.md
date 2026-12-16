@@ -53,7 +53,8 @@ repository. Gradle, the plugin and Kotlin are kept out of the home directory by
 
 ## The app on the tablet
 
-`scripts/android-smoke.sh` builds, installs and runs it. The app is a debug build, package
+`scripts/android-build.sh` builds it without a device (also a gate); `scripts/android-smoke.sh`
+calls that, then installs and runs it. The app is a debug build, package
 **`org.androidbcachefs.smoke`**, with no launcher entry. The script uninstalls it at the end of
 every run, also a failed one, and with it everything the run put on the tablet: the app writes only
 below its own data directory (`files/smoke.img`, `files/result.*`). `--keep` leaves it installed to

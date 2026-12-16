@@ -21,6 +21,7 @@ It runs in an app on one tablet: see [Android smoke test](#android-smoke-test).
 | Fact | Command | Where, when |
 |---|---|---|
 | The smoke-test app builds: the native library for aarch64-linux-android (`libabfs_android_smoke.so`, exporting `Java_org_androidbcachefs_smoke_Engine_readTree`, needing only libz, libdl and libc) and the debug APK with it, from the pinned toolchain ([android-build](android-build.md)) | the build steps of `scripts/android-smoke.sh` | dev container, 2026-12-15, at 6430b14 and 561fa29; again at d04a178; 2026-12-16 at 0182aec, without a device (log `/var/tmp/abfs/logs/fix1-android-build.log`) |
+| The same build without a device, the export checked with `llvm-nm` and the needed libraries with `llvm-readelf` (only libz, libdl, libc; an APK of 13 009 299 bytes) | `scripts/android-build.sh` (exit 0; also inside `scripts/ci.sh`) | dev container, 2026-12-16, at dc82f48 plus the script (log `/var/tmp/abfs/logs/android-build-fix3-b4.log`) |
 
 ## Android smoke test
 

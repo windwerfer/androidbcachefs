@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # Android smoke test (roadmap goal 3): the walk of the host smoke test, inside an app on the
-# owner's tablet over adb. Builds the native library (tools/android-smoke/rust) and the debug APK
-# (tools/android-smoke), installs it, streams the smoke-test image into the app's own files
+# owner's tablet over adb. Builds the native library and the debug APK (scripts/android-build.sh),
+# installs it, streams the smoke-test image into the app's own files
 # directory (run-as, no file anywhere else), starts the activity, waits for its result, compares
 # it with the image's manifest (the comparison of scripts/host-smoke.sh) and checks that the image
 # on the tablet still has the host image's sha256. Fails on any difference, on an error result,
@@ -18,11 +18,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
-# shellcheck source=scripts/lib.sh
-. "$ROOT/scripts/lib.sh"
 
 IMAGES=$ABFS/images/smoke
-OUT=$ABFS/build/android-smoke
+OUT=$ANDROID_SMOKE_OUT
 LOG=${LOG:-$ABFS/logs/android-smoke.log}
 PKG=org.androidbcachefs.smoke
 ACTIVITY=$PKG/.SmokeActivity
@@ -55,16 +53,8 @@ IMG_SHA=$(cat "$IMAGES/smoke.img.sha256")
 EXPECT=${EXPECT:-$IMAGES/smoke.manifest}
 
 # The native library and the APK.
-(cd "$ROOT/tools" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
-  cargo build --locked --release --quiet --target aarch64-linux-android -p abfs-android-smoke)
-mkdir -p "$OUT/jniLibs/arm64-v8a"
-cp "$CARGO_TARGET_DIR/aarch64-linux-android/release/libabfs_android_smoke.so" "$OUT/jniLibs/arm64-v8a/"
-# shellcheck source=scripts/android-toolchain.sh
-. "$ROOT/scripts/android-toolchain.sh"
-"$GRADLE" -q -p "$ROOT/tools/android-smoke" --no-daemon --console=plain \
-  --project-cache-dir "$OUT/project-cache" -PabfsOut="$OUT" -Pkotlin.project.persistent.dir="$OUT/kotlin" \
-  assembleDebug
-APK=$OUT/gradle/app/outputs/apk/debug/app-debug.apk
+"$ROOT/scripts/android-build.sh"
+APK=$ANDROID_SMOKE_APK
 
 # The device: exactly one, authorized.
 devices=$("$ADB" devices | sed '1d;/^$/d')
