@@ -57,8 +57,8 @@ Again exit 0 at b93e34a (linux-keyutils 0.2.6) and at 561fa29 (the walk moved to
 | A wrong hash in the expected manifest makes it fail (exit 1, the line shown in the diff) | `scripts/host-smoke.sh --expect` with one changed hash, once (log `/var/tmp/abfs/logs/host-smoke-negative.log`) |
 
 The image's own bytes differ from run to run (format is not byte-reproducible); its contents and
-manifest do not. Not proved: the [block-source](contracts/block-source.md) trait (G10), anything on
-Android, the syscalls the read path issues (G13).
+manifest do not. Not proved: the [block-source](contracts/block-source.md) trait (G10), the
+syscalls the read path issues (G13). Android: see [Android smoke test](#android-smoke-test).
 
 ## Syscalls inside an Android app
 

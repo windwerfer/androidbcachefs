@@ -21,8 +21,10 @@ into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256.
 The plugin and Kotlin come from Google's Maven and Maven Central at build time; Gradle keeps them
 in `/var/tmp/abfs/toolchain/gradle-home`. No Gradle wrapper is checked in: the script runs the
 pinned Gradle itself. The SDK directory (`/var/tmp/abfs/toolchain/sdk`) holds the build-tools and
-platform zips under the names the plugin looks for; platform-tools is not needed for a build, so
-its warning is turned off in `gradle.properties`.
+platform zips under the names the plugin looks for. platform-tools is not needed for a build:
+`gradle.properties` suppresses the plugin's missing-package warning (`MISSING_SDK_PACKAGE`), but
+the build still prints `Warning: License for package Android SDK Platform-Tools not accepted.`
+(the SDK has no `licenses` directory) and passes (build logs at d04a178 and 0182aec).
 
 ## Layout
 

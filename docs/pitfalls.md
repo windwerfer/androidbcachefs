@@ -13,7 +13,7 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   nothing about an app.
 
 ## A thread registered with RCU must not exit registered (SIGSEGV in `wait_for_readers`)
-- **Seen:** 2026-12-16, the second `scripts/android-smoke.sh` run on the tablet: the right
+- **Seen:** 2026-12-15 (UTC), the second `scripts/android-smoke.sh` run on the tablet: the right
   manifest, then SIGSEGV (null pointer) in liburcu's `call_rcu_thread` ->
   `urcu_memb_synchronize_rcu` -> `wait_for_readers`, about a second later (gap G18).
 - **Cause:** `linux_shrinkers_init()` registers its caller with RCU for the life of the process
@@ -26,7 +26,7 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   gone a few seconds after its result.
 
 ## `adb exec-in` ends before the remote command finishes
-- **Seen:** 2026-12-16, the first `scripts/android-smoke.sh` run on the tablet (adb 37.0.3).
+- **Seen:** 2026-12-15 (UTC), the first `scripts/android-smoke.sh` run on the tablet (adb 37.0.3).
 - **Cause:** `adb exec-in "run-as PKG sh -c 'cat > f.tmp && mv f.tmp f'" < file` closes the session
   at the end of stdin; the remote command is gone before `mv` runs (the 64 MiB image arrived as
   `smoke.img.tmp`; three bytes arrived as an empty file).

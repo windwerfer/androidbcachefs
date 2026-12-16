@@ -23,7 +23,8 @@ long shots. No time estimates.
 - [ ] The same through the [block-source](docs/contracts/block-source.md) trait (needs G10).
 
 ### 3. Android smoke test
-- [x] The same in an app on the owner's tablet over adb, from an image file. No emulator.
+- [x] The same in an app on the owner's tablet over adb, from an image file, without the hostile
+  copies of goal 2 (the app read only the good image). No emulator.
   `scripts/android-smoke.sh` exits 0, twice in a row, met 2026-12-15 on the Lenovo TB336FU,
   Android 16 ([works](docs/works.md)).
 - [x] It includes the two Android patches of G1: `blkdev.rs` takes synchronous IO without trying

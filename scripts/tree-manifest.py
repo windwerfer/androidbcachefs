@@ -2,7 +2,8 @@
 # The manifest of a directory tree, on stdout: one line per entry below DIR, sorted by path,
 # tab-separated: type (d, f, l), size in bytes (- for a directory), sha256 (of the content; of the
 # target for a symlink; - for a directory), path relative to DIR, symlink target (- otherwise).
-# Names are written as the bytes they are. Format: docs/contracts/test-images.md.
+# Names are written as the bytes they are. This comment defines the format;
+# tools/android-smoke/rust writes the same.
 # usage: python3 -I scripts/tree-manifest.py DIR
 import hashlib
 import os

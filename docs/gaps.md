@@ -71,7 +71,8 @@ Items marked *needs owner* wait for a decision only the owner can make.
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
-- **Status:** open; roadmap goal 2 comes after it.
+- **Status:** open. The roadmap orders it before goal 2, yet goals 2 and 3 were met while it is
+  still open; whether that order stands is the owner's call.
 - No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
   warns, without failing.
 
@@ -92,7 +93,8 @@ Withdrawn: it concerned tooling outside this repository.
   read in `submit_sync` (the io_uring path has to be off for it, as goal 3 needs anyway). For an
   image file only, a file descriptor from Android can already be passed as the path
   `/proc/self/fd/N` without a patch: `tools/android-smoke/rust` does that (the engine opens the
-  path again, read-only); built, not yet run on the tablet. USB (goal 5) needs the source object.
+  path again, read-only); it ran on the tablet in goal 3 ([works](works.md)). USB (goal 5) needs
+  the source object.
 - The harness reads file data through the CLI's `src/wrappers/io.rs` (by `#[path]`, in
   `tools/smoke-walk`: the CLI is a binary crate), and repeats two lines of upstream's build set-up:
   the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the per-crate `RUSTC_BOOTSTRAP` of
@@ -100,7 +102,8 @@ Withdrawn: it concerned tooling outside this repository.
   need the same read function; whether it belongs in the engine crate is an upstream question.
 
 ## G11: panic = "abort" and the JNI boundary
-- **Status:** open; needed before the Android layer.
+- **Status:** open. The Android layer (the smoke-test app) exists and runs with the default
+  `panic = "unwind"`; the decision is still needed before the real app (goal 5).
 - Upstream's release profile sets `panic = "abort"`, so a panic cannot be caught at the
   [boundary](contracts/jni-boundary.md) and ends the app. Needs a decision on the profile of the
   app's library, or a record that a panic ends the app by design.
