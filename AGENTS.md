@@ -25,7 +25,7 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | [docs/gaps.md](docs/gaps.md) | every known shortfall: the work list |
 | [docs/works.md](docs/works.md) | what is proved, with the command that proves it |
 | [docs/contracts/](docs/contracts/README.md) | code quality, block source, JNI boundary, DocumentsProvider, test images |
-| [docs/agents/decisions.md](docs/agents/decisions.md) | owner decisions; do not reopen them |
+| [docs/agents/decisions.md](docs/agents/decisions.md) | owner decisions; do not reopen them ([choices](docs/agents/choices.md): sessions' own) |
 | [docs/pitfalls.md](docs/pitfalls.md) | what broke before, and the fix |
 | [docs/probes/](docs/probes/) | measurements on the tablet |
 | The code you will touch | read it before you edit |
@@ -131,7 +131,8 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 |---|---|---|
 | `HANDOFF.md` | current state only: done, state, exact next step | **at most 60 lines**; history goes to the devlog |
 | `docs/agents/devlog.md` | one short entry per session | append-only |
-| `docs/agents/decisions.md` | dated owner decisions with reasons | append-only, newest first |
+| `docs/agents/decisions.md` | dated owner decisions with reasons, owner entries only | append-only, newest first |
+| `docs/agents/choices.md` | dated engineering choices a session made on its own | append-only, newest first |
 | `docs/pitfalls.md` | things that broke, with cause and fix | short entries |
 | `docs/works.md` | proven facts, each with the command that proves it | only what is proved |
 | `docs/gaps.md` | numbered gaps G1... with status | numbers never reused |

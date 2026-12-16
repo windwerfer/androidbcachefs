@@ -1,6 +1,6 @@
 # Code-quality contract
 
-> **Status:** draft · **Last updated:** 2026-12-15 · adapted from winbcachefs's code-quality contract
+> **Status:** draft · **Last updated:** 2026-12-16 · adapted from winbcachefs's code-quality contract
 
 ## The owner's direction
 
@@ -29,7 +29,7 @@ This is the bar for every change, and for judging what is already there.
      or a path; never fork a file.
    - *Duplicated logic* in our own code: one job, one place.
    - *Hacks and workarounds without a recorded reason.* Allowed when the reason is written down
-     (docs/gaps.md, docs/pitfalls.md or decisions.md) and the code links to it where a reader would
+     (docs/gaps.md, docs/pitfalls.md, docs/agents/choices.md or decisions.md) and the code links to it where a reader would
      otherwise "fix" it.
    - *TODO-papering:* a `TODO`, `FIXME`, a stub that pretends to work, or a silently skipped test in
      place of the work. Open work is a gap in docs/gaps.md; a stub fails loudly.
@@ -76,9 +76,9 @@ The Android layer is thin: USB permission, the DocumentsProvider and the UI.
 
 ## Gates
 
-There are no Kotlin gates yet; formatter, lint and their pins (AGP, Gradle, Kotlin, uniffi, minSdk 29)
-come with the Android layer. Today the gates are the ones in AGENTS.md (the Android and host
-checks, `scripts/docs-check.sh`, `scripts/keyutils-check.sh`), and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
+The Android toolchain's pins (JDK, Gradle, AGP, Kotlin, SDK, minSdk 29) are in
+[docs/android-build.md](../android-build.md). There are no Kotlin gates yet: no formatter and no
+lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md section 3, and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
 
 ## How a change is judged
 
@@ -90,4 +90,5 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-16 | factual correction; "decisions and contracts" | *Gates*: where the pins are, G16; rule 1 names choices.md as a place for a reason |
 | 2026-12-15 | "the contracts, first version" | First version, adapted from winbcachefs, plus Kotlin and shell rules |

@@ -70,12 +70,15 @@ The boundary has no call that writes, creates, renames or deletes anything on th
 
 ## Checks
 
-None yet: the Android layer does not exist. The first check comes with the Android smoke test
-(roadmap goal 3): open an image file through the boundary and list a directory.
+The Android smoke test (roadmap goal 3), `scripts/android-smoke.sh`: an app opens an image file,
+passes its descriptor through the boundary (`tools/android-smoke`, one hand-written JNI call) and
+the manifest of every directory and file read must match the host's. It checks the threading rule
+(the app must still be alive after its result), not the error kinds or the poisoning (G11, G15).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-16 | factual correction | *Checks*: the Android smoke test exists and is the check |
 | 2026-12-16 | "panic policy: catch, then poison" | Errors: a caught panic poisons the engine; Threading: one engine thread that never exits (G18) |
 | 2026-12-15 | "the contracts, first version" | First version |

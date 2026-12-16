@@ -22,7 +22,7 @@ CONTRACT_MAX=150
 
 REQUIRED=(
   AGENTS.md CLAUDE.md README.md ROADMAP.md HANDOFF.md
-  docs/agents/devlog.md docs/agents/decisions.md
+  docs/agents/devlog.md docs/agents/decisions.md docs/agents/choices.md
   docs/pitfalls.md docs/works.md docs/gaps.md docs/probes/seccomp.md
   docs/contracts/README.md docs/contracts/code-quality.md docs/contracts/block-source.md
   docs/contracts/jni-boundary.md docs/contracts/documents-provider.md docs/contracts/test-images.md

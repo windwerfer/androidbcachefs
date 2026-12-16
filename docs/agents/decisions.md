@@ -1,8 +1,19 @@
 # Decisions
 
 Dated owner decisions, with the reason. Newest first, append-only: an entry is never edited; a new
-entry supersedes it and says so. Only the owner (Thomas) adds an entry. A session may propose one in
-HANDOFF.md and stop to ask.
+entry supersedes it and says so. Owner entries only: the owner (Thomas) adds an entry, or a session
+records one a brief gives. A session may propose one in HANDOFF.md and stop to ask. Engineering
+choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
+decision "decisions and contracts").
+
+## 2026-12-16: decisions and contracts
+
+Owner decision, answering review-1 R7. This file holds owner entries only; the engineering choices
+of sessions move to [choices.md](choices.md), with their dates and text. A contract's factual
+sections (status, *Checks* lines, file paths) may be corrected without a decision when the revision
+row says "factual correction". Any change of what a contract requires, and any case where code
+cannot meet a contract, gets a line in HANDOFF.md's "For the owner" section with the reason: the
+owner wants to know of every such change.
 
 ## 2026-12-16: commit trailers: a pattern, not two fixed lines
 
@@ -69,15 +80,3 @@ given, the brief gave none.
 - **Pushing.** The owner pushes.
 - **Repository location.** The repo lives in `~/androidbcachefs` for now (`/workspaces` is
   root-owned, see [pitfalls](../pitfalls.md)).
-
-## 2026-12-14: taken by session android-compile-1
-
-Engineering choices of that session, recorded here when HANDOFF.md was cut down. They stand until
-the owner says otherwise.
-
-- linux-keyutils: a fixed copy in `third_party/` (bionic's errno) through `[patch.crates-io]`;
-  upstream still had the bug in 0.2.6 and main. See gap G2.
-- `pwritev2()`: bionic has it from API 33 only, so patch 0003 does without it; `submit_sync()` does
-  an `fdatasync()` after a FUA write anyway.
-- The static C libraries are built position-independent: without it liburcu's thread-locals do not
-  link into a shared library.
