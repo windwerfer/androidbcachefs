@@ -6,7 +6,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State: goals 1, 2 (host half) and 3 met; session fix-3 in progress
 - fix-3 brief (2026-12-16): owner decisions A1-A10, then maintenance items B1-B12, in that order,
   one commit each. No device in this session: `scripts/android-smoke.sh` is not run.
-- Done: A1 (panic: catch, then poison; one engine thread, G18 rule in jni-boundary.md).
+- Done: A1 (panic: catch, then poison; one engine thread, G18 rule in jni-boundary.md),
+  A2 (trailers: a pattern with one tool list in docs-check.sh).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178).
 
@@ -22,4 +23,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
 
 ## Exact next step
-Item A2 of the fix-3 brief (trailer pattern in docs-check.sh and AGENTS.md section 4).
+Item A3 of the fix-3 brief: decisions.md owner entries only, session choices to
+`docs/agents/choices.md`, the contract-correction rule, the three stale contract lines.

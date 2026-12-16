@@ -79,12 +79,15 @@ gap G16).
 ## 4. Git
 
 - Identity, author and committer: `Thomas Barth <windwerfer@gmail.com>`.
-- Every agent commit ends with a blank line and exactly:
+- Every agent commit ends with a blank line and exactly these two lines today:
   ```
   Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
   Assisted-by: Grok (project management and review)
   ```
-  No other AI trailer (no `Co-Authored-By`, no "Generated with").
+  The rule `scripts/docs-check.sh` holds every commit to: zero or more lines
+  `Assisted-by: <tool> (<role>)` as the last paragraph, each naming a tool from the one list in
+  that script, each once; a human commit has none. Name only the tools that helped. No other AI
+  trailer (no `Co-Authored-By`, no "Generated with").
 - Small commits, one topic each, imperative or "area: what" subject.
 - **Never push**, never rewrite history, never force anything, no tags or releases. The owner pushes.
 - Non-interactive git (`GIT_PAGER=cat`, `GIT_EDITOR=true`).

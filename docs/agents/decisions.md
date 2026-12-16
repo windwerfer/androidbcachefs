@@ -4,6 +4,14 @@ Dated owner decisions, with the reason. Newest first, append-only: an entry is n
 entry supersedes it and says so. Only the owner (Thomas) adds an entry. A session may propose one in
 HANDOFF.md and stop to ask.
 
+## 2026-12-16: commit trailers: a pattern, not two fixed lines
+
+Owner decision, answering review-1 R6. The two `Assisted-by` lines stay as they are for now, but
+the rule and `scripts/docs-check.sh` accept zero or more `Assisted-by: <tool> (<role>)` lines that
+match a pattern, with the allowed tools listed once in docs-check.sh, so that a human commit or a
+newer model passes without false attribution. The ban on `Co-Authored-By` and "Generated with"
+stays. AGENTS.md section 4 still tells sessions to use today's two lines.
+
 ## 2026-12-16: panic policy: catch, then poison
 
 Owner decision, answering review-1 R5 and gap G11. Panics keep unwinding in the app's library; the

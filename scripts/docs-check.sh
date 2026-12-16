@@ -1,16 +1,22 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # The documents gate: required files, size limits, no promise of write support or time
-# estimates, and both Assisted-by trailers on every commit since BASE. Rules: AGENTS.md section 10.
+# estimates, and the Assisted-by trailers of every commit since BASE. Rules: AGENTS.md sections 4
+# and 10.
 # usage: scripts/docs-check.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-# The first commit held to the two-trailer rule; older commits are not rewritten.
+# The first commit held to the trailer rule; older commits are not rewritten.
 BASE=393668d
-TRAILER_CLAUDE='Assisted-by: Claude Opus 5.5 via Claude Code (implementation)'
-TRAILER_GROK='Assisted-by: Grok (project management and review)'
+# The tools an Assisted-by line may name (ERE, whole name): the one list. A commit has zero or more
+# such lines, as its last paragraph: `Assisted-by: <tool> (<role>)`, each at most once.
+ASSISTED_TOOLS=(
+  'Claude (Opus|Sonnet|Haiku|Fable) [0-9]+(\.[0-9]+)* via Claude Code'
+  'Grok'
+)
+ASSISTED_ROLE='\([a-z][a-z ,-]*\)'
 HANDOFF_MAX=60
 CONTRACT_MAX=150
 
@@ -76,15 +82,19 @@ for f in "${docs[@]}"; do
   done
 done
 
+ASSISTED_RE="^Assisted-by: ($(IFS='|'; echo "${ASSISTED_TOOLS[*]}")) $ASSISTED_ROLE\$"
 trailer_problems() {
-  local body
+  local body n
   body=$(git log -1 --format=%B "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-  [ "$(tail -n 3 <<< "$body")" = $'\n'"$TRAILER_CLAUDE"$'\n'"$TRAILER_GROK" ] ||
-    echo "does not end with a blank line and the two Assisted-by trailers"
-  local n
-  n=$(grep -c '^Assisted-by:' <<< "$body" || true)
-  [ "$n" -eq 2 ] || echo "has $n Assisted-by lines, not 2"
   ! grep -qiE '^co-authored-by:|generated with' <<< "$body" || echo "has a Co-Authored-By or Generated-with line"
+  n=$(grep -c '^Assisted-by:' <<< "$body" || true)
+  [ "$n" -gt 0 ] || return 0
+  grep '^Assisted-by:' <<< "$body" | grep -vE "$ASSISTED_RE" | sed 's/^/not an allowed tool and role: /' || true
+  [ "$(grep '^Assisted-by:' <<< "$body" | sort | uniq -d)" = "" ] || echo "repeats an Assisted-by line"
+  # The Assisted-by lines are the last paragraph, after a blank line.
+  [ "$(tail -n "$n" <<< "$body" | grep -c '^Assisted-by:')" -eq "$n" ] &&
+    [ -z "$(tail -n "$((n + 1))" <<< "$body" | head -n 1)" ] ||
+    echo "the Assisted-by lines are not the last paragraph"
 }
 for c in $(git rev-list "$BASE..HEAD"); do
   while IFS= read -r why; do
