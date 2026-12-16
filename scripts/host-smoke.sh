@@ -28,6 +28,7 @@ exec > >(tee "$LOG") 2>&1
 echo "host-smoke: $(date -u +%FT%TZ), $(git -C "$ROOT" rev-parse --short HEAD)"
 
 "$ROOT/scripts/make-test-image.sh" "$OUT"
+"$ROOT/scripts/tools-sync.sh"
 print_toolchain host-smoke "$ROOT/bcachefs-tools"
 print_toolchain host-smoke "$ROOT/tools"
 IMG=$OUT/smoke.img

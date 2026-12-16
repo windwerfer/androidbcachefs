@@ -12,6 +12,7 @@ been run is a gap ([gaps](gaps.md)), not a line here. Remove a line when it stop
 | The engine builds for Android and links as a shared library (API 29, `-z defs`) | by hand in session android-compile-1, not scripted | dev container, 2026-12-14 |
 | The C libraries build for Android as static PIC libraries: liburcu 0.15.3, lz4 1.10.0, zstd 1.5.7 (zlib is the NDK's) | `scripts/android-deps.sh` (inside android-check.sh) | dev container, 2026-12-14 and 2026-12-15 |
 | The clone is the pin plus the 5 patches (`apply-patches: bcachefs-tools already has the 5 patch(es) on 11c35f7...`) | `scripts/apply-patches.sh` | dev container, 2026-12-15 (inside android-check.sh) |
+| `tools/` builds the engine as upstream does: its 2 `[patch.crates-io]` entries and `RUSTC_BOOTSTRAP` are upstream's, and the 106 packages of the engine's tree both lockfiles resolve have the same versions and sources; a changed `RUSTC_BOOTSTRAP` or patch entry fails it | `scripts/tools-sync.sh` (exit 0; inside android-check.sh and host-smoke.sh; exit 1 with the bootstrap list cut, once) | dev container, 2026-12-16, at 0e4e6e3 plus the script |
 | `third_party/linux-keyutils` is the 0.2.6 crate from crates.io (sha256 in PROVENANCE) with only bionic's errno changed in `src/errors.rs`; a further change there fails the check | `scripts/keyutils-check.sh` (exit 0; exit 1 with a changed line, once) | dev container, 2026-12-15 |
 
 It runs in an app on one tablet: see [Android smoke test](#android-smoke-test).

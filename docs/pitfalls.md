@@ -77,8 +77,9 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Cause:** upstream allows unstable features per crate through `RUSTC_BOOTSTRAP` in
   `bcachefs-tools/.cargo/config.toml`, and puts its overrides in its `[patch.crates-io]`; neither
   reaches another workspace.
-- **Fix:** `tools/host-smoke/Cargo.toml` repeats the overrides and `scripts/host-smoke.sh` sets the
-  same `RUSTC_BOOTSTRAP` for its cargo call (G10 notes it). Build the harness through the script.
+- **Fix:** `tools/Cargo.toml` repeats the overrides and the scripts set the same `RUSTC_BOOTSTRAP`
+  (`ENGINE_RUSTC_BOOTSTRAP` in `scripts/lib.sh`) for their cargo calls; `scripts/tools-sync.sh`
+  fails when they drift from upstream's (G10). Build the tools through the scripts.
 
 ## The first host smoke run builds for a long time
 - **Seen:** 2026-12-15, cold target: the release CLI took 13 min 41 s, the harness 4 min 42 s;

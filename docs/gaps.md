@@ -105,8 +105,9 @@ Withdrawn: it concerned tooling outside this repository.
   the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
   not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
   lines of upstream's build set-up: the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the
-  per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`). A pin bump
-  that changes either breaks the harness loudly.
+  per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`).
+  `scripts/tools-sync.sh` (inside android-check.sh and host-smoke.sh) fails when either, or the
+  version of a package of the engine's tree in the two lockfiles, differs from upstream's.
 
 ## G11: panic = "abort" and the JNI boundary
 - **Status:** answered 2026-12-16 by the owner (decision "panic policy: catch, then poison"); built
