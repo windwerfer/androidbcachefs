@@ -59,3 +59,16 @@ fetch() {
   esac
   mv "$tmp" "$3"
 }
+
+# print_toolchain NAME DIR: the Rust toolchain that builds in DIR (rust-toolchain.toml is looked
+# up from there, so a file upstream adds would show; docs/gaps.md G4) and the NDK, for the log.
+print_toolchain() {
+  local ndk=none
+  local props=${ANDROID_NDK_HOME-}/source.properties
+  if [ -n "${ANDROID_NDK_HOME-}" ] && [ -f "$props" ]; then
+    ndk="$(sed -n 's/^Pkg.ReleaseName = //p' "$props") ($(sed -n 's/^Pkg.Revision = //p' "$props"))"
+  elif [ -n "${ANDROID_NDK_HOME-}" ]; then
+    ndk="unknown (no $props)"
+  fi
+  echo "$1: $(cd "$2" && rustc -V), $(cd "$2" && cargo -V), NDK $ndk"
+}

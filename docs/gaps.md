@@ -45,10 +45,13 @@ Items marked *needs owner* wait for a decision only the owner can make.
   `scripts/android-ndk.sh` that downloads the NDK at a pinned sha256 and writes that file.
 
 ## G4: which rust-toolchain.toml wins inside bcachefs-tools/
-- **Status:** open (partly checked).
+- **Status:** answered 2026-12-16: the logs show it.
 - Checked 2026-12-15: upstream at 11c35f7 has no toolchain file, so the root `rust-toolchain.toml`
-  (1.100.0) applies. A pin bump can add one that wins. Needs: `scripts/android-check.sh` prints
-  `rustc -V` and the NDK version, so a log shows what was used.
+  (1.100.0) applies. A pin bump can add one that wins. Since fix-3 (B1), `scripts/android-check.sh`
+  and `scripts/host-smoke.sh` print `rustc -V`, `cargo -V` (as resolved in `bcachefs-tools/`, and
+  for host-smoke also in `tools/`) and the NDK release at the start, so a log shows what was used
+  (`android-check: rustc 1.100.0 (0ef1bc386 2026-11-09), cargo 1.100.0 (3acc79c0c 2026-11-05), NDK
+  r27c (27.2.12479018)`, 2026-12-16). Policy for moving the pin: [android-build](android-build.md).
 
 ## G5: android-deps.sh rebuilds only on a version change
 - **Status:** open.
