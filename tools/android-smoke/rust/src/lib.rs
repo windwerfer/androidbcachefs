@@ -9,54 +9,20 @@
 
 use std::any::Any;
 use std::ffi::CStr;
-use std::os::unix::ffi::OsStrExt;
 use std::panic::{self, UnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{mpsc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use abfs_smoke_walk::{Entry, Result, Visit};
+use abfs_smoke_walk::{Manifest, Result};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
-use sha2::{Digest, Sha256};
 
 const EXCEPTION_CLASS: &CStr = c"org/androidbcachefs/smoke/EngineException";
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
 /// image takes, so only a hung engine reaches it.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// The manifest's lines, each with its path to sort by.
-#[derive(Default)]
-struct Manifest(Vec<(Vec<u8>, Vec<u8>)>);
-
-fn hex(digest: &[u8]) -> String {
-    digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-impl Visit for Manifest {
-    fn image_fd(&mut self, _fd: &str, _flags: u32) {}
-
-    /// As scripts/tree-manifest.py: type, size, sha256, path and symlink target, tab-separated;
-    /// the size and hash of a symlink are those of its target.
-    fn entry(&mut self, rel: &Path, entry: Entry) -> Result<()> {
-        let path = rel.as_os_str().as_bytes();
-        let (kind, size, sha, target): (&[u8], String, String, &[u8]) = match entry {
-            Entry::Dir => (b"d", "-".into(), "-".into(), b"-"),
-            Entry::File(data) => {
-                let mut sha = Sha256::new();
-                while let Some(piece) = data.next_chunk()? {
-                    sha.update(piece);
-                }
-                (b"f", data.size().to_string(), hex(&sha.finalize()), b"-")
-            }
-            Entry::Symlink(t) => (b"l", t.len().to_string(), hex(&Sha256::digest(t.as_bytes())), t.as_bytes()),
-        };
-        let line = [kind, size.as_bytes(), sha.as_bytes(), path, target].join(&b'\t');
-        self.0.push((path.to_vec(), line));
-        Ok(())
-    }
-}
 
 /// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
 static POISONED: OnceLock<String> = OnceLock::new();
@@ -115,16 +81,15 @@ fn engine_thread(jobs: mpsc::Receiver<Job>) {
     }
 }
 
-/// The manifest of the image open on @fd, sorted by path as tree-manifest.py sorts it. Runs on the
-/// engine thread only.
+/// The manifest of the image open on @fd (tools/smoke-walk's [`Manifest`]). Runs on the engine
+/// thread only.
 fn read_image(fd: jint) -> Result<Vec<u8>> {
     // The engine opens a path itself: this one is the file behind @fd, which the engine opens
     // again, read-only (docs/gaps.md G10).
     let image = PathBuf::from(format!("/proc/self/fd/{fd}"));
     let mut manifest = Manifest::default();
     abfs_smoke_walk::read_image(&image, &mut manifest)?;
-    manifest.0.sort();
-    Ok(manifest.0.into_iter().flat_map(|(_, line)| line.into_iter().chain([b'\n'])).collect())
+    Ok(manifest.into_bytes())
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {

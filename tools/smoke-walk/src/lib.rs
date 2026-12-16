@@ -3,7 +3,8 @@
 //! and tools/android-smoke: open the image read-only through the engine, check that every
 //! descriptor on it is read-only, and walk every directory from the root, handing each entry and
 //! what the engine reads for it to a [`Visit`]. A file's data is read as the visitor pulls it, a
-//! piece at a time into one buffer, so a walk's memory does not depend on file sizes.
+//! piece at a time into one buffer, so a walk's memory does not depend on file sizes. [`Manifest`]
+//! turns a walk into the manifest of scripts/tree-manifest.py.
 
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
@@ -24,7 +25,10 @@ use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::alloc::Flags;
 
+mod manifest;
 mod read;
+
+pub use manifest::Manifest;
 
 pub type Result<T> = std::result::Result<T, String>;
 

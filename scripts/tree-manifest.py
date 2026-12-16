@@ -3,7 +3,7 @@
 # tab-separated: type (d, f, l), size in bytes (- for a directory), sha256 (of the content; of the
 # target for a symlink; - for a directory), path relative to DIR, symlink target (- otherwise).
 # Names are written as the bytes they are. This comment defines the format;
-# tools/android-smoke/rust writes the same.
+# tools/smoke-walk/src/manifest.rs writes the same (host-smoke.sh checks it).
 # usage: python3 -I scripts/tree-manifest.py DIR
 import hashlib
 import os

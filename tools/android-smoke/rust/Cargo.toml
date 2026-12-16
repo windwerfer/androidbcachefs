@@ -12,4 +12,3 @@ crate-type = ["cdylib"]
 [dependencies]
 abfs-smoke-walk = { path = "../../smoke-walk" }
 jni-sys = "0.4.1"
-sha2 = "0.11.0"

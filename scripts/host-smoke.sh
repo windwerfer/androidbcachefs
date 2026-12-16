@@ -41,10 +41,11 @@ SMOKE=$CARGO_TARGET_DIR/release/abfs-host-smoke
 fail=0
 problem() { echo "host-smoke: FAIL: $*"; fail=1; }
 
-# run_engine IMAGE DIR: the harness on IMAGE, its tree copied to DIR/tree; prints its exit status.
+# run_engine IMAGE DIR: the harness on IMAGE, its tree copied to DIR/tree and its own manifest in
+# DIR/manifest.rust; prints its exit status.
 run_engine() {
   local status=0
-  timeout "$TIMEOUT_S" "$SMOKE" "$1" "$2/tree" > "$2/listing" 2> "$2/stderr" || status=$?
+  timeout "$TIMEOUT_S" "$SMOKE" --manifest "$2/manifest.rust" "$1" "$2/tree" > "$2/listing" 2> "$2/stderr" || status=$?
   echo "$status"
 }
 
@@ -60,6 +61,13 @@ if [ "$status" -ne 0 ]; then
 else
   python3 -I "$ROOT/scripts/tree-manifest.py" "$OUT/read/tree" > "$OUT/read/manifest"
   compare_manifest host-smoke "$EXPECT" "$OUT/read/manifest" || problem "what the engine read differs from $EXPECT"
+  # The Rust manifest (tools/smoke-walk, as the Android library writes it) is the Python one.
+  if cmp -s "$OUT/read/manifest" "$OUT/read/manifest.rust"; then
+    echo "host-smoke: ok: the Rust manifest is the Python manifest, byte for byte"
+  else
+    diff -u "$OUT/read/manifest" "$OUT/read/manifest.rust" | head -n 20 || true
+    problem "the Rust manifest differs from the Python manifest of the copy"
+  fi
 fi
 after=$(sha256sum "$IMG" | cut -d' ' -f1)
 if [ "$before" = "$after" ]; then
