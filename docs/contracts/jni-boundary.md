@@ -1,6 +1,6 @@
 # JNI-boundary contract
 
-> **Status:** draft · **Last updated:** 2026-12-15
+> **Status:** draft · **Last updated:** 2026-12-16
 
 Rust holds the engine, the block sources and mass storage; Kotlin holds the thin Android layer
 (USB permission, the DocumentsProvider, the UI). They meet at one boundary, generated with uniffi
@@ -42,6 +42,10 @@ mutable state. Adding a kind of call is a change to this contract.
 - Every call into Rust is blocking and may take as long as the disk does. Kotlin never makes one on
   the main thread ([code-quality](code-quality.md) rule 9).
 - Rust may run threads of its own (the engine does); they never call into Kotlin.
+- **All engine work runs on one native thread that never exits.** The engine's set-up registers
+  its thread with RCU for the life of the process, and a registered thread that exits crashes
+  the process later ([gaps](../gaps.md) G18). A call from Kotlin hands its work to that thread and
+  waits for the answer; no engine call runs on a Kotlin thread.
 - A handle may be used from several Kotlin threads; Rust serializes what needs it.
 
 ## Errors
@@ -51,11 +55,13 @@ mutable state. Adding a kind of call is a change to this contract.
   [block-source](block-source.md#error-model) plus `NotFound`, `NotADirectory`, `KeyNeeded`,
   `Unsupported` (an on-disk feature the engine does not read) and `Internal`.
 - **No panics across the boundary.** Rust code reachable from the boundary does not panic on any
-  input; a panic is a bug. Where panics unwind, the boundary catches one (uniffi does this;
-  hand-written JNI uses `catch_unwind`) and turns it into `Internal`. Upstream's release profile
-  sets `panic = "abort"` (`bcachefs-tools/Cargo.toml` at 11c35f7), which makes catching a no-op and
-  ends the app process instead; which profile the app's library uses is open ([gaps](../gaps.md)
-  G11).
+  input; a panic is a bug. The app's library is built with `panic = "unwind"` (upstream's release
+  profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 11c35f7; it does not apply to our
+  own workspace). The boundary catches a panic (uniffi does this; hand-written JNI uses
+  `catch_unwind`), on the calling thread and on the engine thread, and turns it into `Internal`.
+- **The first caught panic poisons the engine.** That call and every later call return an error
+  whose message names the poisoning, without running the engine again; only a new process clears
+  it.
 - No error is swallowed on either side; an `Internal` error is logged with its message.
 
 ## Read-only
@@ -71,4 +77,5 @@ None yet: the Android layer does not exist. The first check comes with the Andro
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-16 | "panic policy: catch, then poison" | Errors: a caught panic poisons the engine; Threading: one engine thread that never exits (G18) |
 | 2026-12-15 | "the contracts, first version" | First version |

@@ -4,6 +4,15 @@ Dated owner decisions, with the reason. Newest first, append-only: an entry is n
 entry supersedes it and says so. Only the owner (Thomas) adds an entry. A session may propose one in
 HANDOFF.md and stop to ask.
 
+## 2026-12-16: panic policy: catch, then poison
+
+Owner decision, answering review-1 R5 and gap G11. Panics keep unwinding in the app's library; the
+boundary catches them. The first caught panic marks the engine poisoned: that call and every later
+call return an error to Kotlin (in the smoke test, `EngineException`, whose message names the
+poisoning) instead of running the engine again, because after a panic its state is unknown. Also
+recorded in the JNI boundary contract: all engine work runs on one native thread that never exits
+(gap G18). Recorded from the fix-3 brief, which gives no further reason.
+
 ## 2026-12-15: the contracts, first version
 
 Asked for by the structure-1 brief: `docs/contracts/` with code-quality (adapted from winbcachefs,

@@ -102,14 +102,14 @@ Withdrawn: it concerned tooling outside this repository.
   need the same read function; whether it belongs in the engine crate is an upstream question.
 
 ## G11: panic = "abort" and the JNI boundary
-- **Status:** open. The Android layer (the smoke-test app) exists and runs with the default
-  `panic = "unwind"`; the decision is still needed before the real app (goal 5).
-- Upstream's release profile sets `panic = "abort"`, so a panic cannot be caught at the
-  [boundary](contracts/jni-boundary.md) and ends the app. Needs a decision on the profile of the
-  app's library, or a record that a panic ends the app by design.
-- The smoke test's library is built in its own workspace (`tools/`), whose profile is the default
-  `panic = "unwind"`; its JNI function catches a panic and throws it as `EngineException`. A panic
-  on one of the engine's own threads is not caught there. Not tried: no panic was forced.
+- **Status:** answered 2026-12-16 by the owner (decision "panic policy: catch, then poison"); built
+  into the smoke-test library, not tried: no panic was forced, not run on the tablet.
+- The app's library is built in our own workspace (`tools/`) with the default `panic = "unwind"`;
+  upstream's `panic = "abort"` release profile does not reach it. A panic, on the calling thread or
+  the engine thread, is caught and thrown as `EngineException`, and poisons the engine: every later
+  call fails with a message naming the poisoning ([jni-boundary](contracts/jni-boundary.md)).
+- A panic on one of the engine's own threads (RCU, shrinkers) is not caught by either and ends
+  the process. A test that forces a panic is still missing.
 
 ## G12: the CLI is not checked for Android
 - **Status:** unverified.
@@ -175,5 +175,6 @@ Withdrawn: it concerned tooling outside this repository.
 - **Cause:** `linux_shrinkers_init()` registers its caller with RCU for the life of the process;
   the app called it on a Kotlin thread that then ended ([pitfalls](pitfalls.md)).
 - **Fix:** the native library does all engine work on one thread of its own that never exits;
-  the script fails when the app is gone 10 s after its result. The JNI boundary contract has no
-  rule on this yet; the real app (goal 5) needs the same.
+  the script fails when the app is gone 10 s after its result. The rule is in the
+  [JNI boundary contract](contracts/jni-boundary.md) since 2026-12-16 (owner decision); the real
+  app (goal 5) follows it.

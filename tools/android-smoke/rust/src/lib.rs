@@ -3,12 +3,14 @@
 //! `org.androidbcachefs.smoke.Engine.readTree(fd)`: read the bcachefs image open on descriptor `fd`
 //! through the engine (tools/smoke-walk, the walk of tools/host-smoke) and return the tree's
 //! manifest, in the format of scripts/tree-manifest.py. A failure, a panic included, is thrown as
-//! an `EngineException` carrying its message; nothing unwinds into the JVM.
+//! an `EngineException` carrying its message; nothing unwinds into the JVM. The first panic poisons
+//! the engine: that call and every later one fail without running it again
+//! (docs/contracts/jni-boundary.md, *Errors*).
 
 use std::any::Any;
 use std::ffi::CStr;
 use std::os::unix::ffi::OsStrExt;
-use std::panic;
+use std::panic::{self, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
@@ -56,6 +58,21 @@ impl Visit for Manifest {
     }
 }
 
+/// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
+static POISONED: OnceLock<String> = OnceLock::new();
+
+/// @f, unless the engine is poisoned; a panic in it poisons the engine and becomes the call's error.
+fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
+    if let Some(first) = POISONED.get() {
+        return Err(format!("the engine is poisoned by an earlier panic ({first}); restart the app"));
+    }
+    panic::catch_unwind(f).unwrap_or_else(|p| {
+        let msg = format!("panic: {}", panic_message(&*p));
+        POISONED.get_or_init(|| msg.clone());
+        Err(format!("internal error: {msg}; the engine is poisoned, every later call fails"))
+    })
+}
+
 /// A request to the engine thread: the descriptor, and where the manifest goes.
 type Job = (jint, mpsc::SyncSender<Result<Vec<u8>>>);
 
@@ -86,12 +103,12 @@ fn read_tree(fd: jint) -> Result<Vec<u8>> {
 }
 
 /// The engine thread: set the engine up once, then serve requests until the process ends. A panic
-/// in one request becomes that request's error; the thread goes on.
+/// in one request becomes that request's error and poisons the engine; the thread goes on, and
+/// answers every later request with the poisoning.
 fn engine_thread(jobs: mpsc::Receiver<Job>) {
     abfs_smoke_walk::init();
     for (fd, reply) in jobs {
-        let result = panic::catch_unwind(|| read_image(fd))
-            .unwrap_or_else(|p| Err(format!("internal error: panic: {}", panic_message(&*p))));
+        let result = unpoisoned(|| read_image(fd));
         if reply.send(result).is_err() {
             // The caller stopped waiting (REPLY_TIMEOUT): there is nobody to tell.
         }
@@ -162,9 +179,7 @@ pub extern "system" fn Java_org_androidbcachefs_smoke_Engine_readTree(
     _class: jclass,
     fd: jint,
 ) -> jbyteArray {
-    let result = panic::catch_unwind(|| read_tree(fd))
-        .unwrap_or_else(|p| Err(format!("internal error: panic: {}", panic_message(&*p))));
-    match result {
+    match unpoisoned(|| read_tree(fd)) {
         // SAFETY: the JVM passes the calling thread's env, with no exception pending.
         Ok(bytes) => unsafe { new_byte_array(env, &bytes) },
         Err(e) => {

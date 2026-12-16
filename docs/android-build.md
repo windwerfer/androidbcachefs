@@ -56,4 +56,5 @@ function that passes an `Int` and returns bytes needs no generated bindings, and
 its bindgen step, JNA in the APK and licences the owner has not looked at yet ([gaps](gaps.md)
 G15). Kotlin opens the image read-only and passes the descriptor; Rust hands the engine
 `/proc/self/fd/N`, which the engine opens again itself, read-only ([gaps](gaps.md) G10). An error
-or a panic comes back as `EngineException` with its message.
+or a panic comes back as `EngineException` with its message; after the first panic every call
+fails with a message naming the poisoned engine ([jni-boundary](contracts/jni-boundary.md)).
