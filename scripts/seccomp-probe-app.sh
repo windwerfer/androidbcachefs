@@ -1,32 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # Build the seccomp probe as an APK without Java code, run it on the device,
-# print what it logged and uninstall it. The JRE and the Android SDK parts are
-# downloaded into $ABFS/sdk; nothing is installed on the host.
+# print what it logged and uninstall it. The JDK and the SDK's build-tools and platform are
+# android-toolchain.sh's (pinned, in $ABFS/toolchain); nothing is installed on the host.
 # adb: $ADB or the one on PATH, with the server adb finds (docs/android-build.md).
 # usage: [ADB=adb] [ANDROID_SERIAL=...] scripts/seccomp-probe-app.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
-# shellcheck source=scripts/lib.sh
-. "$ROOT/scripts/lib.sh"
+# shellcheck source=scripts/android-toolchain.sh
+. "$ROOT/scripts/android-toolchain.sh"
 
 need_adb
 PKG=org.abfs.seccompprobe
 SRC=$ROOT/tools/seccomp-probe
 OUT=$ABFS/build/seccomp-probe-app
-SDK=$ABFS/sdk
-
-fetch https://dl.google.com/android/repository/build-tools_r36_linux.zip \
-  5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b "$SDK/build-tools-36"
-fetch https://dl.google.com/android/repository/platform-36_r02.zip \
-  37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e "$SDK/platform-36"
-fetch https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz \
-  18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0 "$SDK/jre-21"
-TOOLS=$SDK/build-tools-36/android-16
-ANDROID_JAR=$SDK/platform-36/android-36/android.jar
-JRE=$(echo "$SDK"/jre-21/*/bin)
+TOOLS=$ANDROID_HOME/build-tools/36.0.0
+ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar
+JDK_BIN=$JAVA_HOME/bin
 
 rm -rf "$OUT"
 mkdir -p "$OUT/lib/arm64-v8a"
@@ -39,10 +31,10 @@ mkdir -p "$OUT/lib/arm64-v8a"
 "$TOOLS/zipalign" -f 4 "$OUT/unaligned.apk" "$OUT/probe.apk"
 
 # A throwaway debug key with the usual debug password; it protects nothing.
-KEY=$SDK/debug.keystore
-[ -f "$KEY" ] || "$JRE/keytool" -genkeypair -keystore "$KEY" -storepass android -keypass android \
+KEY=$ABFS/build/seccomp-probe-debug.keystore
+[ -f "$KEY" ] || "$JDK_BIN/keytool" -genkeypair -keystore "$KEY" -storepass android -keypass android \
   -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname CN=debug 2>/dev/null
-"$JRE/java" -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android "$OUT/probe.apk"
+"$JDK_BIN/java" -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android "$OUT/probe.apk"
 
 trap '"$ADB" uninstall "$PKG"' EXIT
 "$ADB" install -r "$OUT/probe.apk"

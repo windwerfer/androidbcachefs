@@ -43,11 +43,12 @@ compare_manifest() {
   fi
 }
 
-# fetch URL SHA256 DIR: download URL into $ABFS/dl, check it against SHA256 and unpack it
-# into DIR (a zip or a tarball). Does nothing when DIR exists.
+# fetch URL SHA256 DIR [STRIP]: download URL into $ABFS/dl, check it against SHA256 and unpack it
+# into DIR (a zip or a tarball; a tarball without its first STRIP path components). Does nothing
+# when DIR exists. The one way the scripts download a file they keep.
 fetch() {
   local dl=$ABFS/dl
-  local file=$dl/${1##*/} tmp=$3.tmp
+  local file=$dl/${1##*/} tmp=$3.tmp strip=${4:-0}
   [ -d "$3" ] && return
   mkdir -p "$dl" "$(dirname "$3")"
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
@@ -57,8 +58,10 @@ fetch() {
   rm -rf "$tmp"
   mkdir "$tmp"
   case $file in
-    *.zip) unzip -q "$file" -d "$tmp" ;;
-    *)     tar xf "$file" -C "$tmp" ;;
+    *.zip)
+      [ "$strip" -eq 0 ] || { echo "fetch: cannot strip components of a zip: $file" >&2; return 1; }
+      unzip -q "$file" -d "$tmp" ;;
+    *) tar xf "$file" -C "$tmp" --strip-components="$strip" ;;
   esac
   mv "$tmp" "$3"
 }

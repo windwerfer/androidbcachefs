@@ -2,7 +2,8 @@
 
 How the Android side is built today: the smoke-test app of roadmap goal 3. No Android Studio, no
 SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downloads everything
-into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256.
+into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256 (lib.sh `fetch`, the one
+download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK and SDK.
 
 ## Pins
 

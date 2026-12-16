@@ -12,28 +12,21 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 URCU=0.15.3
 LZ4=1.10.0
 ZSTD=1.5.7
-DL=$ABFS/dl
 BUILD=$ABFS/build
 CC=$CC_aarch64_linux_android
 AR=$AR_aarch64_linux_android
 RANLIB=$(dirname "$CC")/llvm-ranlib
-mkdir -p "$DL" "$BUILD" "$SYSROOT/lib/pkgconfig" "$SYSROOT/include"
+mkdir -p "$BUILD" "$SYSROOT/lib/pkgconfig" "$SYSROOT/include"
 
 have() {
   [ "$(PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig pkg-config --modversion "$1" 2>/dev/null)" = "$2" ]
 }
 
-# unpack URL SHA256: check the download and unpack it into an empty directory, left in SRC.
+# unpack URL SHA256: a fresh copy of the source tarball at URL, checked, in SRC.
 unpack() {
-  local file=$DL/${1##*/}
-  if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
-    curl -sSfL -o "$file" "$1"
-    echo "$2  $file" | sha256sum -c --quiet
-  fi
-  SRC=$BUILD/$(basename "${file%.tar.*}")
+  SRC=$BUILD/$(basename "${1%.tar.*}")
   rm -rf "$SRC"
-  mkdir "$SRC"
-  tar xf "$file" -C "$SRC" --strip-components=1
+  fetch "$1" "$2" "$SRC" 1
 }
 
 if ! have liburcu "$URCU"; then
