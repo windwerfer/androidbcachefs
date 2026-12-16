@@ -6,6 +6,13 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: roadmap order: CI and the canary before goal 5
+
+Owner decision, answering review-1 R9. The owner wants to collect data and get familiar with the
+engine before contacting upstream. ROADMAP's "CI and an upstream canary" step moves from "before
+goal 2" to "before goal 5"; goals 2 and 3, met without it, stand by this waiver. The canary script
+is still built now and runs locally only.
+
 ## 2026-12-16: decisions and contracts
 
 Owner decision, answering review-1 R7. This file holds owner entries only; the engineering choices

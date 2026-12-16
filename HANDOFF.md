@@ -8,7 +8,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   one commit each. No device in this session: `scripts/android-smoke.sh` is not run.
 - Done: A1 (panic: catch, then poison; one engine thread, G18 rule in jni-boundary.md),
   A2 (trailers: a pattern with one tool list in docs-check.sh), A3 (decisions.md owner-only,
-  `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed).
+  `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed), A4 (CI
+  and canary step before goal 5 in ROADMAP).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178).
 
@@ -27,5 +28,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
 
 ## Exact next step
-Item A4 of the fix-3 brief: ROADMAP's CI and canary step moves to "before goal 5" (owner waiver
-for goals 2 and 3); G9 updated.
+Item A5 of the fix-3 brief: `scripts/android-smoke.sh` uninstalls the app at the end by default,
+`--keep` leaves it; test-images.md describes `adb shell -T` and run-as. Do not run the script.

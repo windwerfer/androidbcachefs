@@ -11,11 +11,6 @@ long shots. No time estimates.
   (API 29, NDK r27c). Met 2026-12-15, the first run of the script as a whole; its steps passed
   one by one on 2026-12-14 ([works](docs/works.md)).
 
-### Before goal 2: CI and an upstream canary
-- [ ] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates).
-- [ ] A canary builds against upstream's newest commit and warns; it does not fail the build
-  ([gaps](docs/gaps.md) G9).
-
 ### 2. Host smoke test
 - [x] On the host, the engine opens a bcachefs image file read-only by path, lists every directory
   and reads every file, symlink and name right; the image is unchanged; hostile copies give an
@@ -37,6 +32,14 @@ long shots. No time estimates.
 - [ ] Only after goals 2 and 3 pass: a dedicated review session against
   [docs/contracts/code-quality.md](docs/contracts/code-quality.md). Findings are recorded and fixed
   in small briefs.
+
+### Before goal 5: CI and an upstream canary
+Moved here from "before goal 2" by the owner on 2026-12-16 ([decision](docs/agents/decisions.md),
+"roadmap order"): goals 2 and 3 were met without it, by waiver. The owner collects data before
+contacting upstream; the canary script is built now and runs locally.
+- [ ] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates).
+- [ ] A canary builds against upstream's newest commit and warns; it does not fail the build
+  ([gaps](docs/gaps.md) G9).
 
 ### 5. USB OTG read-only MVP
 - [ ] A normal app reads a bcachefs USB OTG disk through the Android USB host API (SCSI over USB

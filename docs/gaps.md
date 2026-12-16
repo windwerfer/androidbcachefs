@@ -71,8 +71,8 @@ Items marked *needs owner* wait for a decision only the owner can make.
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
-- **Status:** open. The roadmap orders it before goal 2, yet goals 2 and 3 were met while it is
-  still open; whether that order stands is the owner's call.
+- **Status:** open, *fix planned* before goal 5 (owner decision 2026-12-16, "roadmap order": goals
+  2 and 3 stand by waiver).
 - No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
   warns, without failing.
 
