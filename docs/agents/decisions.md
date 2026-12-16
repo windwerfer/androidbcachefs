@@ -6,6 +6,12 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: Rust pin
+
+Owner decision, answering review-1 R14. Keep Rust 1.100.0 while nothing conflicts; move it only when
+upstream requires it or the canary shows a break, and record the reason. The policy is written in
+[android-build.md](../android-build.md).
+
 ## 2026-12-16: tablet clean-up
 
 Owner decision, answering review-1 R10. `scripts/android-smoke.sh` uninstalls the app at the end by

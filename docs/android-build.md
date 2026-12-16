@@ -26,6 +26,16 @@ platform zips under the names the plugin looks for. platform-tools is not needed
 the build still prints `Warning: License for package Android SDK Platform-Tools not accepted.`
 (the SDK has no `licenses` directory) and passes (build logs at d04a178 and 0182aec).
 
+## The Rust pin
+
+`rust-toolchain.toml` pins Rust 1.100.0 for the engine, the smoke tools and the Android target
+(owner decision 2026-12-16, "Rust pin"). It stays while nothing conflicts. It moves only when
+upstream requires a newer Rust (at a new `UPSTREAM` pin) or the upstream canary shows a break that
+a newer Rust fixes, and the commit that moves it records which of the two, with the evidence (the
+error, or upstream's requirement). A newer Rust being out is no reason. A toolchain file upstream
+adds inside `bcachefs-tools/` would win there ([gaps](gaps.md) G4); the gate logs show the
+`rustc -V` used.
+
 ## Layout
 
 | Path | What |
