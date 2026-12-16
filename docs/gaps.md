@@ -72,7 +72,8 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
 - **Status:** open, *fix planned* before goal 5 (owner decision 2026-12-16, "roadmap order": goals
-  2 and 3 stand by waiver).
+  2 and 3 stand by waiver). A local runner exists: `scripts/ci.sh` (every gate that needs no
+  device); a hosted CI waits until the repository is pushed (owner, 2026-12-16).
 - No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
   warns, without failing.
 

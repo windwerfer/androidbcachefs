@@ -12,7 +12,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
   not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
   `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded), A8 (G15, G17:
-  decide before any publication).
+  decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -33,7 +33,9 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
 - A7: `scripts/host-smoke.sh` exit 0, all hostile cases, 14 entries match the manifest; the `.so`
   builds (log `host-smoke-fix3-a7.out` under `/var/tmp/abfs/logs/`).
+- A9 at 2f54424 + ci.sh: `scripts/ci.sh` exit 0, 5 gates (log `ci-fix3-a9.log`); with a banned
+  phrase in an untracked doc it stopped at docs-check, exit 1.
 
 ## Exact next step
-Item A9 of the fix-3 brief: `scripts/ci.sh` runs every gate that needs no device, exits non-zero
-on the first failure; AGENTS gates table.
+Item A10 of the fix-3 brief: gaps.md notes that a kernel-written image is made later, once, by the
+owner on a Linux PC.

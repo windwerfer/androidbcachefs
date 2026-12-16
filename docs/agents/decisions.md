@@ -6,6 +6,12 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: CI runner: a local script first
+
+Owner decision, answering review-1 R25. First a local `scripts/ci.sh` that runs every gate that needs
+no device, in the dev container, and exits non-zero on the first failure; it is in the AGENTS.md
+gates table. GitHub Actions come later, once the repository is pushed (the owner's call).
+
 ## 2026-12-16: licences
 
 Owner answer to review-1 R18 and gaps G15 and G17: no decision yet, as nothing is distributed. The

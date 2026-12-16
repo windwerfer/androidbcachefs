@@ -65,6 +65,7 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 
 | Gate | Command |
 |---|---|
+| **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the Android smoke test, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
 | Documents and trailers | `scripts/docs-check.sh` |

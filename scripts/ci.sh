@@ -1,0 +1,47 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Every gate of AGENTS.md section 3 that needs no device, in this container, one after another.
+# Each gate's output goes to $LOG_DIR/NAME.log; the first failure stops the run with that gate's
+# exit status and the end of its log. The Android smoke test is not run (it needs the tablet).
+# Cold, the run takes as long as android-check.sh and host-smoke.sh together: run it in the
+# background with a log.
+# usage: scripts/ci.sh
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/android-env.sh
+. "$ROOT/scripts/android-env.sh"
+LOG_DIR=${LOG_DIR:-$ABFS/logs/ci}
+TAIL_LINES=30
+
+[ $# -eq 0 ] || { echo "usage: scripts/ci.sh" >&2; exit 2; }
+
+host_check() {
+  cd "$ROOT/bcachefs-tools" && cargo check --locked -p bcachefs-kernel
+}
+
+# NAME COMMAND...: in the order they run. android-check applies patches/, which host-check needs.
+GATES=(
+  "docs-check $ROOT/scripts/docs-check.sh"
+  "keyutils-check $ROOT/scripts/keyutils-check.sh"
+  "android-check $ROOT/scripts/android-check.sh"
+  "host-check host_check"
+  "host-smoke $ROOT/scripts/host-smoke.sh"
+)
+
+mkdir -p "$LOG_DIR"
+echo "ci: $(date -u +%FT%TZ), $(git -C "$ROOT" rev-parse --short HEAD), logs in $LOG_DIR"
+for gate in "${GATES[@]}"; do
+  read -r name cmd <<< "$gate"
+  log=$LOG_DIR/$name.log
+  start=$SECONDS
+  status=0
+  # shellcheck disable=SC2086 # cmd is a word list on purpose
+  ( $cmd ) > "$log" 2>&1 || status=$?
+  if [ "$status" -ne 0 ]; then
+    tail -n "$TAIL_LINES" "$log" | sed 's/^/  /'
+    echo "ci: FAIL: $name: exit $status after $((SECONDS - start)) s (log $log)"
+    exit "$status"
+  fi
+  echo "ci: ok: $name ($((SECONDS - start)) s)"
+done
+echo "ci: passed: ${#GATES[@]} gates"
