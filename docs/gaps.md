@@ -77,8 +77,15 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** open, *fix planned* before goal 5 (owner decision 2026-12-16, "roadmap order": goals
   2 and 3 stand by waiver). A local runner exists: `scripts/ci.sh` (every gate that needs no
   device); a hosted CI waits until the repository is pushed (owner, 2026-12-16).
-- No CI yet. Needs CI for the gates and a canary that builds against upstream's newest commit and
-  warns, without failing.
+- The canary exists and runs locally: `scripts/upstream-canary.sh` (scratch copy under
+  `$ABFS/canary`, exit 1 is a warning about upstream); the pin move is in
+  [android-build](android-build.md#moving-the-upstream-pin). Hosted CI and a scheduled canary are
+  still missing.
+- **Canary, 2026-12-16 at 4e07444:** upstream HEAD 66f0d49 (2026-12-15, 546 commits after the
+  pin): patch 0001 (linux-keyutils `[patch.crates-io]`) conflicts in `Cargo.toml`, because upstream
+  rewrote its patch table (new funty, fuser, walkdir entries; num-traits gone). 0002-0005 and the
+  build were not tried. Moving the pin means redoing 0001 on the new table and checking whether
+  `tools/Cargo.toml` still needs the num-traits entry ([works](works.md#upstream-canary)).
 
 ## G10: how the engine reads from a block source
 - **Status:** open (partly answered 2026-12-15); the trait half of roadmap goal 2 waits on it.

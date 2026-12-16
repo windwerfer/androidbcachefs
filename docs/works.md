@@ -63,6 +63,15 @@ The image's own bytes differ from run to run (format is not byte-reproducible); 
 manifest do not. Not proved: the [block-source](contracts/block-source.md) trait (G10), the
 syscalls the read path issues (G13). Android: see [Android smoke test](#android-smoke-test).
 
+## Upstream canary
+
+| Fact | Command | Where, when |
+|---|---|---|
+| The canary fetches upstream's HEAD into a scratch copy and names the first patch that does not apply: at 66f0d49 (2026-12-15) patch 0001 conflicts in `Cargo.toml` (exit 1, the warning) | `scripts/upstream-canary.sh` (log `/var/tmp/abfs/logs/upstream-canary-fix3.log`) | dev container, 2026-12-16 21:18 UTC, at 4e07444 plus the script |
+
+Not proved: the canary's build and host-smoke steps on a moved pin (no upstream commit since the
+pin has taken the series yet).
+
 ## Syscalls inside an Android app
 
 From [probes/seccomp.md](probes/seccomp.md): Lenovo TB336FU, Android 16 (API 36), kernel 5.15 GKI,

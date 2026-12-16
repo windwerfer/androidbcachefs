@@ -37,6 +37,23 @@ error, or upstream's requirement). A newer Rust being out is no reason. A toolch
 adds inside `bcachefs-tools/` would win there ([gaps](gaps.md) G4); the gate logs show the
 `rustc -V` used.
 
+## Moving the upstream pin
+
+`scripts/upstream-canary.sh` tries the move on a scratch copy (below `$ABFS/canary`): it applies
+`patches/` to upstream's HEAD with `git am -3`, names the first patch that does not apply, and runs
+tools-sync, android-check and host-smoke there. To move the pin in this checkout, with a clean tree:
+
+1. Set `sha`, `short` and `date` in `UPSTREAM` to the new commit.
+2. In `bcachefs-tools/`: fetch that commit, `git checkout -B android SHA`, then
+   `git am -3 ../patches/*.patch`; resolve a conflict inside the patch's own subject, never by
+   widening it (AGENTS.md section 1.4).
+3. `scripts/export-patches.sh`, and read `git diff patches/`.
+4. `tools/`: let cargo update `Cargo.lock` as little as it needs (`cargo metadata`), copy a changed
+   `[patch.crates-io]` entry from upstream, until `scripts/tools-sync.sh` passes.
+5. Rust moves only by the policy above.
+6. `scripts/ci.sh`; then correct the contracts' "at 11c35f7" facts (factual correction), works.md
+   and README, and commit `UPSTREAM`, `patches/` and `tools/Cargo.lock` together.
+
 ## Layout
 
 | Path | What |
