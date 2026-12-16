@@ -46,6 +46,8 @@ private fun readImage(dir: File): String {
         ERROR to "opening $IMAGE: ${e.message}\n".toByteArray()
     } catch (e: LinkageError) {
         ERROR to "loading the native library: $e\n".toByteArray()
+    } catch (e: Throwable) {
+        ERROR to "unexpected: $e\n".toByteArray()
     }
 
     val text = String(bytes, Charsets.UTF_8)

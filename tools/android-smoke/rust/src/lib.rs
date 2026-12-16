@@ -12,12 +12,17 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 use abfs_smoke_walk::{Entry, Result, Visit};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
 use sha2::{Digest, Sha256};
 
 const EXCEPTION_CLASS: &CStr = c"org/androidbcachefs/smoke/EngineException";
+
+/// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
+/// image takes, so only a hung engine reaches it.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The manifest's lines, each with its path to sort by.
 #[derive(Default)]
@@ -65,7 +70,13 @@ fn read_tree(fd: jint) -> Result<Vec<u8>> {
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     engine.send((fd, reply_tx))
         .map_err(|_| "the engine thread is gone".to_string())?;
-    reply_rx.recv().map_err(|_| "the engine thread is gone".to_string())?
+    match reply_rx.recv_timeout(REPLY_TIMEOUT) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err(format!("no answer from the engine thread within {} s", REPLY_TIMEOUT.as_secs()))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("the engine thread is gone".to_string()),
+    }
 }
 
 /// The engine thread: set the engine up once, then serve requests until the process ends. A panic
@@ -75,7 +86,9 @@ fn engine_thread(jobs: mpsc::Receiver<Job>) {
     for (fd, reply) in jobs {
         let result = panic::catch_unwind(|| read_image(fd))
             .unwrap_or_else(|p| Err(format!("internal error: panic: {}", panic_message(&*p))));
-        let _ = reply.send(result);
+        if reply.send(result).is_err() {
+            // The caller stopped waiting (REPLY_TIMEOUT): there is nobody to tell.
+        }
     }
 }
 
