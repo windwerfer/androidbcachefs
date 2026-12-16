@@ -13,21 +13,21 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - The app `org.androidbcachefs.smoke` is left installed on the tablet, with the 64 MiB test image
   in its own files directory (`adb uninstall org.androidbcachefs.smoke` removes both).
 
-## Fixed this session, from the device runs
-- `adb exec-in` ended before the remote `mv`: the image is now sent with `adb shell -T`
-  (2f457c2, [pitfalls](docs/pitfalls.md)).
-- G18: the app crashed (SIGSEGV in liburcu's `wait_for_readers`) after the right result: the
-  engine's set-up registers its thread with RCU for good and ran on a Kotlin thread that ended.
-  The native library now runs the engine on one thread of its own that never exits; the script
-  fails if the app is gone 10 s after its result (d04a178).
+## Fixed in fix-1 (from review-1: R4, R20, R8)
+- R4 (5f9caf9): the walk refuses a file over 256 MiB (`try_reserve`, no abort) and a directory
+  met twice or nested past 256 levels. host-smoke.sh has two new hostile trees, a 1 PiB sparse
+  file and a dirent cycle, each required to exit 1 with its error ([works](docs/works.md), G14).
+- R20 (0182aec): the JNI library checks the reply send, waits at most 600 s for the engine thread,
+  and the activity catches `Throwable` last. Built without a device; not run on the tablet.
+- R8 (b67d92d): stale statements in gaps, works, pitfalls (device runs dated 2026-12-15 UTC),
+  android-build (the platform-tools licence warning still prints), tree-manifest.py, ROADMAP.
 
-## Gates at the end of this session (dev container)
-- `scripts/android-smoke.sh`: exit 0, twice, at d04a178 (logs `android-smoke-run{3,4}.log` under
-  `/var/tmp/abfs/logs/`); negative run exit 1 (`android-smoke-negative.log`).
-- `scripts/host-smoke.sh`: exit 0 at 8fdb3f3. `scripts/docs-check.sh`: exit 0 at the last commit.
-- `scripts/android-check.sh` not rerun: no engine or patch change since 561fa29.
-- The Gradle build prints `License for package Android SDK Platform-Tools not accepted`; the
-  build still passes. Not investigated.
+## Gates (dev container, 2026-12-16)
+- At b67d92d: `scripts/host-smoke.sh` exit 0 (log `host-smoke-fix1.log` under
+  `/var/tmp/abfs/logs/`), `scripts/android-check.sh` exit 0, `scripts/keyutils-check.sh` exit 0,
+  `scripts/docs-check.sh` exit 0. The `.so` and APK built as android-smoke.sh builds them.
+- `scripts/android-smoke.sh` last ran at d04a178 (exit 0 twice, negative run exit 1); not rerun
+  after R20 (no device in fix-1).
 
 ## Open questions for the owner
 - G17: the APK bundles kotlin-stdlib (Apache-2.0) in a GPL-2.0 app. G15: uniffi and JNA licences.
@@ -38,6 +38,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (G18); proposing one is a contract change.
 
 ## Exact next step
+The rest of review-1 (`~/abfs-manager/reviews/review-1.md`, outside the repo) waits for the owner.
 Goal 3 is done. Next by the roadmap: the CI and upstream-canary work before goal 2 (G9; needs a
 runner, the toolchain scripts and a cache of the downloads), or goal 4's code-quality review
 against [docs/contracts/code-quality.md](docs/contracts/code-quality.md) (goals 2 and 3 have
