@@ -7,8 +7,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - fix-3 brief (2026-12-16): owner decisions A1-A10, then maintenance items B1-B12, one commit each.
   No device in this session: `scripts/android-smoke.sh` was not run.
 - Committed: A1 7d04222, A2 3aa2979 + badb658 (docs-check bans a trailer line, not prose), A3
-  65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36, A7 8e96995, A8 2f54424, A9 (ci.sh) and A10 0eed6b8
-  (A9's own commit is the one before it), devlog for A b65553c, B1 31797cb, B2 d1e5d54, B3 dc82f48,
+  65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36, A7 8e96995, A8 2f54424, A9 0b6259e, A10 0eed6b8,
+  devlog for A b65553c, B1 31797cb, B2 d1e5d54, B3 dc82f48,
   B4 0e4e6e3, B5 4e07444.
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
