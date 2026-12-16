@@ -24,11 +24,7 @@ use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::alloc::Flags;
 
-// The CLI's read path (bcachefs-tools/src/wrappers/io.rs), reused as it is: the CLI is a binary
-// crate, so it cannot be a dependency. Its write() is not used here.
-#[allow(dead_code)]
-#[path = "../../../bcachefs-tools/src/wrappers/io.rs"]
-mod io;
+mod read;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -98,7 +94,7 @@ fn read_piece<'b>(
     path: &Path,
 ) -> Result<&'b [u8]> {
     let aligned = (want as u64).next_multiple_of(fs.block_bytes()) as usize;
-    io::read(fs, inum, offset, bi, &mut buf[..aligned]).map_err(|e| engine_err("reading", path, e))?;
+    read::read(fs, inum, offset, bi, &mut buf[..aligned]).map_err(|e| format!("reading {}: {e}", path.display()))?;
     Ok(&buf[..want])
 }
 
@@ -127,7 +123,7 @@ impl FileData<'_> {
         if left == 0 {
             return Ok(None);
         }
-        let want = left.min(io::MAX_IO_SIZE as u64) as usize;
+        let want = left.min(read::MAX_IO_SIZE as u64) as usize;
         self.pos += want as u64;
         read_piece(self.fs, self.inum, self.bi, offset, want, self.buf, self.path).map(Some)
     }
@@ -237,8 +233,8 @@ pub fn read_image(image: &Path, visit: &mut impl Visit) -> Result<()> {
 
     let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };
     let walked = check_image_fds_read_only(image, visit).and_then(|_| {
-        let mut buf = io_buf(io::MAX_IO_SIZE, Flags::empty())
-            .map_err(|_| format!("no memory for a read buffer of {} bytes", io::MAX_IO_SIZE))?;
+        let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
+            .map_err(|_| format!("no memory for a read buffer of {} bytes", read::MAX_IO_SIZE))?;
         Walk { fs: &fs, buf: &mut buf[..], seen: HashSet::new(), visit }.dir(root, Path::new(""))
     });
     let exited = fs.exit().map_err(|e| engine_err("closing", image, e));

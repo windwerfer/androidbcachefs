@@ -6,6 +6,13 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: read path and block-source hook
+
+Owner decision, answering review-1 R21 and gap G10. Before goal 5, the file-data read moves out of
+the `#[path]` include of the CLI's `src/wrappers/io.rs` into our own crate, on the engine's public
+API; now if it is small and clear (it was: `tools/smoke-walk/src/read.rs`). The block-source hook
+(G10) will be our own patch first, offered upstream later; not built in that session.
+
 ## 2026-12-16: Rust pin
 
 Owner decision, answering review-1 R14. Keep Rust 1.100.0 while nothing conflicts; move it only when

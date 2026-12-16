@@ -95,11 +95,14 @@ Withdrawn: it concerned tooling outside this repository.
   `/proc/self/fd/N` without a patch: `tools/android-smoke/rust` does that (the engine opens the
   path again, read-only); it ran on the tablet in goal 3 ([works](works.md)). USB (goal 5) needs
   the source object.
-- The harness reads file data through the CLI's `src/wrappers/io.rs` (by `#[path]`, in
-  `tools/smoke-walk`: the CLI is a binary crate), and repeats two lines of upstream's build set-up:
-  the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the per-crate `RUSTC_BOOTSTRAP` of
-  `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`). A pin bump that changes either breaks the harness loudly. The app will
-  need the same read function; whether it belongs in the engine crate is an upstream question.
+- **Direction** (owner decision 2026-12-16, "read path and block-source hook"): the hook is our own
+  patch in `patches/` first, offered upstream later, when the owner says so. Not built yet.
+- File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
+  the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
+  not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
+  lines of upstream's build set-up: the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the
+  per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`). A pin bump
+  that changes either breaks the harness loudly.
 
 ## G11: panic = "abort" and the JNI boundary
 - **Status:** answered 2026-12-16 by the owner (decision "panic policy: catch, then poison"); built

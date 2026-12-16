@@ -10,7 +10,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   A2 (trailers: a pattern with one tool list in docs-check.sh), A3 (decisions.md owner-only,
   `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed), A4 (CI
   and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
-  not run: no device), A6 (Rust pin policy in android-build.md).
+  not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
+  `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -29,8 +30,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## Gates
 - Last full set at 2f5992e (fix-2): host-smoke, android-check, keyutils-check, docs-check exit 0.
 - A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
+- A7: `scripts/host-smoke.sh` exit 0, all hostile cases, 14 entries match the manifest; the `.so`
+  builds (log `host-smoke-fix3-a7.out` under `/var/tmp/abfs/logs/`).
 
 ## Exact next step
-Item A7 of the fix-3 brief: move the file-data read out of the `#[path]` include of the CLI's
-`src/wrappers/io.rs` into our own crate if small and clear; else record it in G10. Record G10's
-direction (own patch first, offered upstream later).
+Item A8 of the fix-3 brief: G15 and G17 say "decide before any publication".
