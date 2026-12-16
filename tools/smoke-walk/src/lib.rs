@@ -4,6 +4,7 @@
 //! descriptor on it is read-only, and walk every directory from the root, handing each entry and
 //! what the engine read for it to a [`Visit`].
 
+use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -76,12 +77,23 @@ impl dirent::DirEmit for Names {
     }
 }
 
+/// The largest file a walk reads: it holds a whole file in memory, so a larger size (a corrupt
+/// `bi_size`, or a large sparse file) is an error, not an allocation that aborts the process.
+const MAX_FILE_BYTES: u64 = 256 << 20;
+
+/// The deepest directory a walk descends into: it recurses once per level.
+const MAX_DEPTH: usize = 256;
+
 /// @len bytes of @inum from offset 0, read through the engine in block-aligned pieces of at
 /// most the engine's largest IO.
 fn read_all(fs: &Fs, inum: SubvolInum, bi: &InodeUnpacked, len: u64, path: &Path) -> Result<Vec<u8>> {
+    if len > MAX_FILE_BYTES {
+        return Err(format!("{}: size {len} is over the {MAX_FILE_BYTES} bytes a walk reads", path.display()));
+    }
     let block = fs.block_bytes();
     let len = usize::try_from(len).map_err(|_| format!("{}: size {len} too large", path.display()))?;
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).map_err(|e| format!("{}: no memory for {len} bytes: {e}", path.display()))?;
     let mut buf = io_buf(io::MAX_IO_SIZE, Flags::empty())
         .map_err(|_| format!("{}: no memory for a read buffer", path.display()))?;
     while out.len() < len {
@@ -94,8 +106,22 @@ fn read_all(fs: &Fs, inum: SubvolInum, bi: &InodeUnpacked, len: u64, path: &Path
     Ok(out)
 }
 
-/// Directory @dir (at @rel below the root), recursively.
-fn walk(fs: &Fs, dir: SubvolInum, rel: &Path, visit: &mut impl Visit) -> Result<()> {
+/// Directory @dir (at @rel below the root), recursively. @seen holds the directories walked so
+/// far: a directory has one parent, so meeting one twice (a cycle in a corrupt image) is an
+/// error, as is nesting deeper than [`MAX_DEPTH`].
+fn walk(
+    fs: &Fs,
+    dir: SubvolInum,
+    rel: &Path,
+    seen: &mut HashSet<(u64, u64)>,
+    visit: &mut impl Visit,
+) -> Result<()> {
+    if !seen.insert((dir.subvol, dir.inum)) {
+        return Err(format!("{}: directory {}:{} met twice (a cycle?)", rel.display(), dir.subvol, dir.inum));
+    }
+    if rel.components().count() > MAX_DEPTH {
+        return Err(format!("{}: nested deeper than {MAX_DEPTH} directories", rel.display()));
+    }
     let dir_bi = inode::find_by_inum(fs, dir).map_err(|e| engine_err("inode of", rel, e))?;
     let mut hash = str_hash::hash_info_init(fs, &dir_bi).map_err(|e| engine_err("hash info of", rel, e))?;
     let mut names = Names(Vec::new(), 0);
@@ -111,7 +137,7 @@ fn walk(fs: &Fs, dir: SubvolInum, rel: &Path, visit: &mut impl Visit) -> Result<
 
         if mode.is_dir() {
             visit.entry(&rel, Entry::Dir)?;
-            walk(fs, inum, &rel, visit)?;
+            walk(fs, inum, &rel, seen, visit)?;
         } else if mode.is_reg() {
             let data = read_all(fs, inum, &bi, bi.bi_size, &rel)?;
             visit.entry(&rel, Entry::File(&data))?;
@@ -173,7 +199,7 @@ pub fn read_image(image: &Path, visit: &mut impl Visit) -> Result<()> {
         .map_err(|e| engine_err("opening", image, e))?;
 
     let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };
-    let walked = check_image_fds_read_only(image, visit).and_then(|_| walk(&fs, root, Path::new(""), visit));
+    let walked = check_image_fds_read_only(image, visit).and_then(|_| walk(&fs, root, Path::new(""), &mut HashSet::new(), visit));
     let exited = fs.exit().map_err(|e| engine_err("closing", image, e));
     walked.and(exited)
 }

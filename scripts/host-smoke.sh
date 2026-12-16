@@ -3,7 +3,8 @@
 # Host smoke test (roadmap goal 2): make the test image (scripts/make-test-image.sh), read it
 # through the engine read-only (tools/host-smoke) and compare what was read with the manifest;
 # check that the image is unchanged; then feed hostile copies of it to the engine, which must
-# give an error or the right tree, never a crash or a hang. Exits non-zero on any failure.
+# give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
+# directory cycle), which must give an error. Exits non-zero on any failure.
 # Log: /var/tmp/abfs/logs/host-smoke.log.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
@@ -100,6 +101,65 @@ with open(path, "r+b") as f:
     f.write(hashlib.shake_256(b"androidbcachefs garbage-sb").digest(n))
 EOF
 for h in truncated-1m truncated-half garbage-sb; do hostile "$h"; done
+
+# Hostile trees, each in a small image of its own: the walk must refuse them with the error
+# named (exit 1), not abort the process or recurse without end.
+# expect_error NAME PATTERN: the harness on hostile/NAME/image exits 1, its last stderr line
+# matching PATTERN.
+expect_error() {
+  local name=$1 pattern=$2 dir=$OUT/hostile/$1 status said
+  status=$(run_engine "$dir/image" "$dir")
+  said=$(grep -v '^\s*$' "$dir/stderr" | tail -n 1 || true)
+  if [ "$status" -eq 1 ] && grep -qE -- "$pattern" <<< "$said"; then
+    echo "host-smoke: ok: $name: refused: $said"
+  else
+    problem "$name: exit $status, expected 1 with \"$pattern\": $said"
+  fi
+}
+# make_image NAME [FORMAT_OPTION...]: hostile/NAME/image from the tree hostile/NAME/source.
+make_image() {
+  local dir=$OUT/hostile/$1
+  shift
+  truncate -s "${HOSTILE_IMAGE_MIB}M" "$dir/image"
+  "$BCACHEFS" format --quiet "$@" --source="$dir/source" "$dir/image" > /dev/null
+}
+BCACHEFS=$CARGO_TARGET_DIR/release/bcachefs
+HOSTILE_IMAGE_MIB=64
+
+# A sparse file of 1 PiB: its size is more than a walk holds in memory.
+mkdir -p "$OUT/hostile/huge-file/source"
+echo small > "$OUT/hostile/huge-file/source/small.txt"
+truncate -s 1P "$OUT/hostile/huge-file/source/huge-sparse"
+make_image huge-file
+expect_error huge-file "huge-sparse: size [0-9]+ is over"
+
+# A directory cycle: the dirent of cycle-top/cycle-mid/cycle-back points back at cycle-top. The
+# image has no metadata checksums, so the dirent's value can be edited in place: d_inum (le64),
+# d_type (DT_DIR, 4), then the name. Every copy of it (btree node and journal) is changed.
+mkdir -p "$OUT/hostile/dir-cycle/source/cycle-top/cycle-mid/cycle-back"
+make_image dir-cycle --metadata_checksum=none
+python3 -I - "$OUT/hostile/dir-cycle/image" <<'EOF'
+import sys
+DT_DIR = b"\x04"
+path = sys.argv[1]
+with open(path, "rb") as f:
+    img = bytearray(f.read())
+def d_inum(name):
+    at = img.index(DT_DIR + name + b"\x00")
+    return bytes(img[at - 8:at])
+top, back = d_inum(b"cycle-top"), d_inum(b"cycle-back")
+pattern = back + DT_DIR + b"cycle-back\x00"
+at, edits = img.find(pattern), 0
+while at >= 0:
+    img[at:at + 8] = top
+    edits += 1
+    at = img.find(pattern, at + 1)
+if not edits:
+    sys.exit("dir-cycle: dirent of cycle-back not found")
+with open(path, "wb") as f:
+    f.write(img)
+EOF
+expect_error dir-cycle "cycle-top/cycle-mid/cycle-back: directory [0-9:]+ met twice"
 
 if [ "$fail" -ne 0 ]; then
   echo "host-smoke: FAILED (log $LOG)"

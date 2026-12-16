@@ -130,8 +130,15 @@ Withdrawn: it concerned tooling outside this repository.
 - `scripts/host-smoke.sh` has three hostile copies. Both truncations stop at a size check before
   any metadata is read (`device_size_too_small at init/dev.rs:985`); garbage over the primary
   superblock is read from the backup (`successful read from backup`) and gives the right tree, and
-  the copy stays unchanged. Corrupt btree nodes, extents, dirents or a short read in the middle of
-  the image are not tested. Needs cases that reach those (for example garbage over a btree node
+  the copy stays unchanged.
+- It also has two hostile trees in images of their own, both refused by the walk
+  (`tools/smoke-walk`) with a named error: a 1 PiB sparse file (a walk holds a whole file in
+  memory, so it reads at most 256 MiB and allocates with `try_reserve`), and a directory cycle made
+  by editing a dirent in an image without metadata checksums (the walk keeps the directories it
+  has seen and stops at 256 levels). A checksummed image cannot be edited that way without
+  recomputing the btree node's checksum, so the smoke image itself is not used.
+- Corrupt btree nodes, extents, a corrupt `bi_size` under 256 MiB, or a short read in the middle
+  of the image are not tested. Needs cases that reach those (for example garbage over a btree node
   found with `bcachefs list`), each expected to give an error, not a crash.
 
 ## G15: uniffi is not used yet; the smoke test's JNI is written by hand
