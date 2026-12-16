@@ -13,21 +13,24 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - The app `org.androidbcachefs.smoke` is left installed on the tablet, with the 64 MiB test image
   in its own files directory (`adb uninstall org.androidbcachefs.smoke` removes both).
 
-## Fixed in fix-1 (from review-1: R4, R20, R8)
-- R4 (5f9caf9): the walk refuses a file over 256 MiB (`try_reserve`, no abort) and a directory
-  met twice or nested past 256 levels. host-smoke.sh has two new hostile trees, a 1 PiB sparse
-  file and a dirent cycle, each required to exit 1 with its error ([works](docs/works.md), G14).
-- R20 (0182aec): the JNI library checks the reply send, waits at most 600 s for the engine thread,
-  and the activity catches `Throwable` last. Built without a device; not run on the tablet.
-- R8 (b67d92d): stale statements in gaps, works, pitfalls (device runs dated 2026-12-15 UTC),
-  android-build (the platform-tools licence warning still prints), tree-manifest.py, ROADMAP.
+## Done in fix-2: files are read as a stream (2f5992e)
+- `tools/smoke-walk` has no whole-file buffer and no file-size limit (`MAX_FILE_BYTES` is gone).
+  `Entry::File` carries a `FileData` the visitor pulls from (`size()`, `next_chunk()`): pieces of
+  at most 1 MiB (`io::MAX_IO_SIZE`) in the walk's one buffer. Symlink targets are read whole, at
+  most 4096 bytes (`MAX_SYMLINK_BYTES`, named error).
+- host-smoke copies and the JNI library hashes piece by piece. Peak RSS of host-smoke: 19 744 KiB
+  reading 1.3 GB of files, 19 732 KiB for one 6-byte file ([works](docs/works.md)).
+- The 1 PiB hostile file is refused by the harness's byte budget (`abfs-host-smoke --max-bytes`,
+  default 64 GiB), not by the read path. Cycle and depth guards unchanged.
+- From fix-1 (review-1 R4, R20, R8): R20's JNI changes are built but not run on the tablet.
 
 ## Gates (dev container, 2026-12-16)
-- At b67d92d: `scripts/host-smoke.sh` exit 0 (log `host-smoke-fix1.log` under
-  `/var/tmp/abfs/logs/`), `scripts/android-check.sh` exit 0, `scripts/keyutils-check.sh` exit 0,
-  `scripts/docs-check.sh` exit 0. The `.so` and APK built as android-smoke.sh builds them.
+- At 2f5992e, tree clean: `scripts/host-smoke.sh` exit 0 with all hostile cases (log
+  `host-smoke-fix2.log` under `/var/tmp/abfs/logs/`), `scripts/android-check.sh` exit 0,
+  `scripts/keyutils-check.sh` exit 0, the `.so` and APK built as android-smoke.sh builds them
+  (log `android-build-fix2.log`). `scripts/docs-check.sh` exit 0 at the docs commit.
 - `scripts/android-smoke.sh` last ran at d04a178 (exit 0 twice, negative run exit 1); not rerun
-  after R20 (no device in fix-1).
+  after fix-1 or fix-2 (no device in either).
 
 ## Open questions for the owner
 - G17: the APK bundles kotlin-stdlib (Apache-2.0) in a GPL-2.0 app. G15: uniffi and JNA licences.
@@ -38,7 +41,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (G18); proposing one is a contract change.
 
 ## Exact next step
-The rest of review-1 (`~/abfs-manager/reviews/review-1.md`, outside the repo) waits for the owner.
+The remaining review items wait for the owner. A rerun of `scripts/android-smoke.sh` on the
+tablet would cover fix-1's R20 and fix-2's streaming in the app, when a brief allows the device.
 Goal 3 is done. Next by the roadmap: the CI and upstream-canary work before goal 2 (G9; needs a
 runner, the toolchain scripts and a cache of the downloads), or goal 4's code-quality review
 against [docs/contracts/code-quality.md](docs/contracts/code-quality.md) (goals 2 and 3 have
