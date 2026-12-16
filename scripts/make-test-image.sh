@@ -4,21 +4,23 @@
 # `bcachefs format --source` (no mount, no loop device, no root), its manifest
 # (scripts/tree-manifest.py) and its sha256. Unencrypted, default options. Rebuilds from
 # scratch on every run. Rules: docs/contracts/test-images.md.
-# usage: scripts/make-test-image.sh [OUTDIR]   (default /var/tmp/abfs/images/smoke)
+# usage: scripts/make-test-image.sh [OUTDIR]   (default $ABFS/images/smoke; ABFS defaults to /var/tmp/abfs)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${1:-/var/tmp/abfs/images/smoke}
+# shellcheck source=scripts/lib.sh
+. "$ROOT/scripts/lib.sh"
+OUT=${1:-$ABFS/images/smoke}
 IMAGE_MIB=64
 UUID=8a3c1e52-6b0d-4c3f-9f1e-0123456789ab
 LABEL=abfs-smoke
 
 case "$OUT" in
-  /var/tmp/abfs/*|/tmp/*) ;;
-  *) echo "make-test-image: OUTDIR must be under /var/tmp/abfs or /tmp, not $OUT" >&2; exit 1 ;;
+  "$ABFS"/*|/tmp/*) ;;
+  *) echo "make-test-image: OUTDIR must be under $ABFS or /tmp, not $OUT" >&2; exit 1 ;;
 esac
 
 "$ROOT/scripts/apply-patches.sh"
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/var/tmp/abfs/target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
 (cd "$ROOT/bcachefs-tools" && cargo build --locked --release --quiet --bin bcachefs)
 BCACHEFS=$CARGO_TARGET_DIR/release/bcachefs
 

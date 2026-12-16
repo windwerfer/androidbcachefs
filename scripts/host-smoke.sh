@@ -5,15 +5,15 @@
 # check that the image is unchanged; then feed hostile copies of it to the engine, which must
 # give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
 # directory cycle), which must give an error. Exits non-zero on any failure.
-# Log: /var/tmp/abfs/logs/host-smoke.log.
+# Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
-OUT=/var/tmp/abfs/images/smoke
-LOG=/var/tmp/abfs/logs/host-smoke.log
+OUT=$ABFS/images/smoke
+LOG=${LOG:-$ABFS/logs/host-smoke.log}
 TIMEOUT_S=300
 EXPECT=
 
@@ -33,7 +33,7 @@ print_toolchain host-smoke "$ROOT/tools"
 IMG=$OUT/smoke.img
 EXPECT=${EXPECT:-$OUT/smoke.manifest}
 
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/var/tmp/abfs/target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
 (cd "$ROOT/tools/host-smoke" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo build --locked --release --quiet)
 SMOKE=$CARGO_TARGET_DIR/release/abfs-host-smoke
 

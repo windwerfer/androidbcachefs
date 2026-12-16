@@ -59,6 +59,20 @@ below its own data directory (`files/smoke.img`, `files/result.*`). `--keep` lea
 be looked at; start it by hand with `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`
 and remove it with **`adb uninstall org.androidbcachefs.smoke`**.
 
+## Local set-up: where things go, and adb
+
+- Everything the scripts write outside the repository goes below one root, `ABFS` (default
+  `/var/tmp/abfs`; set in `scripts/lib.sh`): downloads, toolchains, the sysroot, build output,
+  images and logs. A script's log can be moved with `LOG=...`.
+- The scripts use `$ADB` if set, else the `adb` on `PATH`; they set no adb server. adb talks to the
+  server that `ADB_SERVER_SOCKET` names (default `tcp:localhost:5037`).
+- From a container: the tablet is plugged into the host, so the adb server runs there and must
+  listen beyond the host's loopback, for example `adb -a nodaemon server start` on the host. In
+  the container, set `ADB_SERVER_SOCKET=tcp:HOST:5037`, where HOST is the name the container
+  runtime gives the host (for example `host.containers.internal` under Podman,
+  `host.docker.internal` under Docker). Use the same adb version on both sides. The server then
+  accepts connections from the network: keep it to a trusted machine.
+
 ## The JNI boundary of the smoke test
 
 One call, `Engine.readTree(fd: Int): ByteArray`, hand-written JNI over `jni-sys`, not uniffi: one

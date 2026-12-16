@@ -9,7 +9,8 @@
 # and when the app dies first (a SIGSYS from the seccomp filter, say) or within SETTLE_S seconds
 # after its result. At the end, also after a failure, uninstalls the app, which removes the image
 # and the results with it: the tablet is left as it was, unless --keep.
-# Log: /var/tmp/abfs/logs/android-smoke.log. Rules: AGENTS.md section 1.
+# Log: $ABFS/logs/android-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG. adb: $ADB or the
+# one on PATH, with the server adb finds (docs/android-build.md). Rules: AGENTS.md section 1.
 # usage: scripts/android-smoke.sh [--expect MANIFEST] [--keep]
 #        (--expect: compare against MANIFEST instead of the image's own, to show that a mismatch
 #        fails; --keep: leave the app, its image and its results installed)
@@ -22,7 +23,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 IMAGES=$ABFS/images/smoke
 OUT=$ABFS/build/android-smoke
-LOG=$ABFS/logs/android-smoke.log
+LOG=${LOG:-$ABFS/logs/android-smoke.log}
 PKG=org.androidbcachefs.smoke
 ACTIVITY=$PKG/.SmokeActivity
 TAG=abfs-smoke
@@ -30,8 +31,6 @@ TIMEOUT_S=180
 SETTLE_S=10
 EXPECT=
 KEEP=0
-ADB=${ADB:-$HOME/.local/android/platform-tools/adb}
-export ADB_SERVER_SOCKET=${ADB_SERVER_SOCKET:-tcp:host.containers.internal:5037}
 
 usage() { echo "usage: scripts/android-smoke.sh [--expect MANIFEST] [--keep]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -42,6 +41,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+need_adb
 mkdir -p "$(dirname "$LOG")" "$OUT"
 exec > >(tee "$LOG") 2>&1
 echo "android-smoke: $(date -u +%FT%TZ), $(git -C "$ROOT" rev-parse --short HEAD)"

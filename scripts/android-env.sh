@@ -3,7 +3,8 @@
 # Environment to build for aarch64-linux-android; source it. The variables are
 # per target, so host builds in the same shell are unaffected.
 
-ABFS=${ABFS:-/var/tmp/abfs}
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=/dev/null
 . "$ABFS/env.sh"
 

@@ -3,6 +3,7 @@
 # Build the seccomp probe as an APK without Java code, run it on the device,
 # print what it logged and uninstall it. The JRE and the Android SDK parts are
 # downloaded into $ABFS/sdk; nothing is installed on the host.
+# adb: $ADB or the one on PATH, with the server adb finds (docs/android-build.md).
 # usage: [ADB=adb] [ANDROID_SERIAL=...] scripts/seccomp-probe-app.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,8 +12,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 
-ADB=${ADB:-$HOME/.local/android/platform-tools/adb}
-export ADB_SERVER_SOCKET=${ADB_SERVER_SOCKET:-tcp:host.containers.internal:5037}
+need_adb
 PKG=org.abfs.seccompprobe
 SRC=$ROOT/tools/seccomp-probe
 OUT=$ABFS/build/seccomp-probe-app

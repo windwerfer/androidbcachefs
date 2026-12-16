@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: GPL-2.0
-# Helpers the scripts share; sourced after ROOT is set.
+# Helpers the scripts share; sourced after ROOT is set. Sets ABFS, the one root of everything the
+# scripts write outside the repository (AGENTS.md section 1.5).
+
+ABFS=${ABFS:-/var/tmp/abfs}
 
 # upstream_field sha|url: that field of the pin in UPSTREAM; fails when it is missing.
 upstream_field() {
@@ -40,10 +43,10 @@ compare_manifest() {
   fi
 }
 
-# fetch URL SHA256 DIR: download URL into /var/tmp/abfs/dl, check it against SHA256 and unpack it
+# fetch URL SHA256 DIR: download URL into $ABFS/dl, check it against SHA256 and unpack it
 # into DIR (a zip or a tarball). Does nothing when DIR exists.
 fetch() {
-  local dl=${ABFS:-/var/tmp/abfs}/dl
+  local dl=$ABFS/dl
   local file=$dl/${1##*/} tmp=$3.tmp
   [ -d "$3" ] && return
   mkdir -p "$dl" "$(dirname "$3")"
@@ -71,4 +74,11 @@ print_toolchain() {
     ndk="unknown (no $props)"
   fi
   echo "$1: $(cd "$2" && rustc -V), $(cd "$2" && cargo -V), NDK $ndk"
+}
+
+# need_adb: ADB is $ADB, or the adb on PATH; fails when there is none. The adb server is the one
+# adb itself finds (ADB_SERVER_SOCKET if the caller set it; docs/android-build.md).
+need_adb() {
+  ADB=${ADB:-$(command -v adb || true)}
+  [ -n "$ADB" ] || { echo "$(basename "$0"): no adb: set ADB or put adb on PATH (docs/android-build.md)" >&2; exit 1; }
 }

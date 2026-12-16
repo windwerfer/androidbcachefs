@@ -1,12 +1,11 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: GPL-2.0
 # The toolchain for the Android layer's Gradle build; source it, after lib.sh. Downloads, each at a
-# pinned sha256, into /var/tmp/abfs: a JDK, Gradle, and the SDK's build-tools and platform, laid
+# pinned sha256, into $ABFS: a JDK, Gradle, and the SDK's build-tools and platform, laid
 # out as an SDK directory for the Android Gradle plugin. Nothing is installed on the host; Gradle,
-# the plugin and Kotlin keep their files under /var/tmp/abfs. The pins: docs/android-build.md.
+# the plugin and Kotlin keep their files under $ABFS. The pins: docs/android-build.md.
 # usage: . scripts/android-toolchain.sh   (sets JAVA_HOME, ANDROID_HOME, GRADLE and Gradle's homes)
 
-ABFS=${ABFS:-/var/tmp/abfs}
 TOOLCHAIN=$ABFS/toolchain
 
 fetch https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz \

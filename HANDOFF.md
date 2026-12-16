@@ -13,7 +13,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
   `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded), A8 (G15, G17:
   decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device), A10 (kernel-written
-  image: later, by the owner; G14), B1 (toolchain versions in the gate logs; G4 answered).
+  image: later, by the owner; G14), B1 (toolchain versions in the gate logs; G4 answered), B2
+  (one `ABFS` root in lib.sh, `LOG=`, adb from `$ADB`/`PATH`, no server default; adb note).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -38,6 +39,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   phrase in an untracked doc it stopped at docs-check, exit 1.
 
 ## Exact next step
-Item B2 of the fix-3 brief: one `ABFS=${ABFS:-/var/tmp/abfs}` root in every script, `LOG`
-overridable, adb from `$ADB` or `PATH`, no default `ADB_SERVER_SOCKET`; a set-up note in
-android-build.md.
+Item B3 of the fix-3 brief: android-deps.sh downloads through lib.sh `fetch` (a strip-components
+variant); seccomp-probe-app.sh uses android-toolchain.sh's SDK and JDK.

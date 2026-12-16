@@ -28,8 +28,8 @@
   then checked by its sha256 through `run-as`. `scripts/android-smoke.sh` does this, and at the end
   uninstalls the app, which removes the image with it, unless `--keep`. The tablet's own storage
   is never formatted.
-- The adb server runs on the owner's host (`ADB_SERVER_SOCKET=tcp:host.containers.internal:5037`);
-  the owner plugs the tablet in. No emulator.
+- The adb server runs on the owner's host, which the tablet is plugged into (set-up:
+  [android-build](../android-build.md)). No emulator.
 
 ## Real USB disks (goal 5)
 
@@ -40,6 +40,7 @@
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-16 | factual correction | Images on the tablet: the adb set-up is described in android-build.md, not here |
 | 2026-12-16 | "tablet clean-up" | Images on the tablet: how the script sends them (`adb shell -T`, run-as) and removes them (uninstall unless `--keep`) |
 | 2026-12-15 | none in decisions.md: rule 3 settled as it foresaw | Rule 3: files go in with `bcachefs format --source` |
 | 2026-12-15 | "the contracts, first version" | First version |
