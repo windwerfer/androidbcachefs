@@ -126,12 +126,14 @@ make_image() {
 BCACHEFS=$CARGO_TARGET_DIR/release/bcachefs
 HOSTILE_IMAGE_MIB=64
 
-# A sparse file of 1 PiB: its size is more than a walk holds in memory.
+# A sparse file of 1 PiB: the walk streams it, so memory is no limit, but reading it would take
+# far too long. The harness refuses it up front as over its byte budget (tools/host-smoke,
+# DEFAULT_MAX_BYTES, 64 GiB): proof of no abort and no hang, with a named error.
 mkdir -p "$OUT/hostile/huge-file/source"
 echo small > "$OUT/hostile/huge-file/source/small.txt"
 truncate -s 1P "$OUT/hostile/huge-file/source/huge-sparse"
 make_image huge-file
-expect_error huge-file "huge-sparse: size [0-9]+ is over"
+expect_error huge-file "huge-sparse: size [0-9]+ is over the harness's byte budget"
 
 # A directory cycle: the dirent of cycle-top/cycle-mid/cycle-back points back at cycle-top. The
 # image has no metadata checksums, so the dirent's value can be edited in place: d_inum (le64),

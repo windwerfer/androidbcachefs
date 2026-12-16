@@ -28,8 +28,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Default)]
 struct Manifest(Vec<(Vec<u8>, Vec<u8>)>);
 
-fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Visit for Manifest {
@@ -41,8 +41,14 @@ impl Visit for Manifest {
         let path = rel.as_os_str().as_bytes();
         let (kind, size, sha, target): (&[u8], String, String, &[u8]) = match entry {
             Entry::Dir => (b"d", "-".into(), "-".into(), b"-"),
-            Entry::File(data) => (b"f", data.len().to_string(), sha256_hex(data), b"-"),
-            Entry::Symlink(t) => (b"l", t.len().to_string(), sha256_hex(t.as_bytes()), t.as_bytes()),
+            Entry::File(data) => {
+                let mut sha = Sha256::new();
+                while let Some(piece) = data.next_chunk()? {
+                    sha.update(piece);
+                }
+                (b"f", data.size().to_string(), hex(&sha.finalize()), b"-")
+            }
+            Entry::Symlink(t) => (b"l", t.len().to_string(), hex(&Sha256::digest(t.as_bytes())), t.as_bytes()),
         };
         let line = [kind, size.as_bytes(), sha.as_bytes(), path, target].join(&b'\t');
         self.0.push((path.to_vec(), line));

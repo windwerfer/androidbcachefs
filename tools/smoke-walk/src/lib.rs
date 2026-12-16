@@ -2,7 +2,8 @@
 //! The smoke tests' read of a bcachefs image (roadmap goals 2 and 3), shared by tools/host-smoke
 //! and tools/android-smoke: open the image read-only through the engine, check that every
 //! descriptor on it is read-only, and walk every directory from the root, handing each entry and
-//! what the engine read for it to a [`Visit`].
+//! what the engine reads for it to a [`Visit`]. A file's data is read as the visitor pulls it, a
+//! piece at a time into one buffer, so a walk's memory does not depend on file sizes.
 
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
@@ -32,9 +33,10 @@ mod io;
 pub type Result<T> = std::result::Result<T, String>;
 
 /// One entry of the tree, with what the engine read for it.
-pub enum Entry<'a> {
+pub enum Entry<'a, 'b> {
     Dir,
-    File(&'a [u8]),
+    /// A regular file's data, read from the image as the visitor pulls it.
+    File(&'a mut FileData<'b>),
     Symlink(&'a OsStr),
 }
 
@@ -77,80 +79,115 @@ impl dirent::DirEmit for Names {
     }
 }
 
-/// The largest file a walk reads: it holds a whole file in memory, so a larger size (a corrupt
-/// `bi_size`, or a large sparse file) is an error, not an allocation that aborts the process.
-const MAX_FILE_BYTES: u64 = 256 << 20;
+/// The longest symlink target a walk reads: Linux's PATH_MAX, the most symlink() takes (with its
+/// NUL). A target is read whole, so a larger size (a corrupt `bi_size`) is an error.
+const MAX_SYMLINK_BYTES: u64 = 4096;
 
 /// The deepest directory a walk descends into: it recurses once per level.
 const MAX_DEPTH: usize = 256;
 
-/// @len bytes of @inum from offset 0, read through the engine in block-aligned pieces of at
-/// most the engine's largest IO.
-fn read_all(fs: &Fs, inum: SubvolInum, bi: &InodeUnpacked, len: u64, path: &Path) -> Result<Vec<u8>> {
-    if len > MAX_FILE_BYTES {
-        return Err(format!("{}: size {len} is over the {MAX_FILE_BYTES} bytes a walk reads", path.display()));
-    }
-    let block = fs.block_bytes();
-    let len = usize::try_from(len).map_err(|_| format!("{}: size {len} too large", path.display()))?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(len).map_err(|e| format!("{}: no memory for {len} bytes: {e}", path.display()))?;
-    let mut buf = io_buf(io::MAX_IO_SIZE, Flags::empty())
-        .map_err(|_| format!("{}: no memory for a read buffer", path.display()))?;
-    while out.len() < len {
-        let want = (len - out.len()).min(io::MAX_IO_SIZE);
-        let aligned = (want as u64).next_multiple_of(block) as usize;
-        io::read(fs, inum, out.len() as u64, bi, &mut buf[..aligned])
-            .map_err(|e| engine_err("reading", path, e))?;
-        out.extend_from_slice(&buf[..want]);
-    }
-    Ok(out)
+/// @want bytes of @inum from @offset (a multiple of the block size), read through the engine into
+/// @buf, which is at least @want rounded up to a block.
+fn read_piece<'b>(
+    fs: &Fs,
+    inum: SubvolInum,
+    bi: &InodeUnpacked,
+    offset: u64,
+    want: usize,
+    buf: &'b mut [u8],
+    path: &Path,
+) -> Result<&'b [u8]> {
+    let aligned = (want as u64).next_multiple_of(fs.block_bytes()) as usize;
+    io::read(fs, inum, offset, bi, &mut buf[..aligned]).map_err(|e| engine_err("reading", path, e))?;
+    Ok(&buf[..want])
 }
 
-/// Directory @dir (at @rel below the root), recursively. @seen holds the directories walked so
-/// far: a directory has one parent, so meeting one twice (a cycle in a corrupt image) is an
-/// error, as is nesting deeper than [`MAX_DEPTH`].
-fn walk(
-    fs: &Fs,
-    dir: SubvolInum,
-    rel: &Path,
-    seen: &mut HashSet<(u64, u64)>,
-    visit: &mut impl Visit,
-) -> Result<()> {
-    if !seen.insert((dir.subvol, dir.inum)) {
-        return Err(format!("{}: directory {}:{} met twice (a cycle?)", rel.display(), dir.subvol, dir.inum));
-    }
-    if rel.components().count() > MAX_DEPTH {
-        return Err(format!("{}: nested deeper than {MAX_DEPTH} directories", rel.display()));
-    }
-    let dir_bi = inode::find_by_inum(fs, dir).map_err(|e| engine_err("inode of", rel, e))?;
-    let mut hash = str_hash::hash_info_init(fs, &dir_bi).map_err(|e| engine_err("hash info of", rel, e))?;
-    let mut names = Names(Vec::new(), 0);
-    dirent::readdir(fs, dir, &mut hash, &mut names).map_err(|e| engine_err("readdir", rel, e))?;
-    names.0.sort();
+/// A regular file's data, in pieces of at most the engine's largest IO, all read into the walk's
+/// one buffer: what a walk holds of a file does not depend on its size.
+pub struct FileData<'b> {
+    fs: &'b Fs,
+    inum: SubvolInum,
+    bi: &'b InodeUnpacked,
+    path: &'b Path,
+    buf: &'b mut [u8],
+    pos: u64,
+}
 
-    for name in names.0 {
-        let name = OsStr::from_bytes(&name);
-        let rel = rel.join(name);
-        let inum = dirent::lookup(fs, dir, &hash, name).map_err(|e| engine_err("lookup", &rel, e))?;
-        let bi = inode::find_by_inum(fs, inum).map_err(|e| engine_err("inode of", &rel, e))?;
-        let mode = bi.bi_mode;
+impl FileData<'_> {
+    /// The file's size in bytes, as its inode gives it: what the pieces add up to.
+    pub fn size(&self) -> u64 {
+        self.bi.bi_size
+    }
 
-        if mode.is_dir() {
-            visit.entry(&rel, Entry::Dir)?;
-            walk(fs, inum, &rel, seen, visit)?;
-        } else if mode.is_reg() {
-            let data = read_all(fs, inum, &bi, bi.bi_size, &rel)?;
-            visit.entry(&rel, Entry::File(&data))?;
-        } else if mode.is_lnk() {
-            // As the CLI's readlink: the target is the file's data, up to a NUL or its size.
-            let data = read_all(fs, inum, &bi, bi.bi_size, &rel)?;
-            let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-            visit.entry(&rel, Entry::Symlink(OsStr::from_bytes(&data[..end])))?;
-        } else {
-            return Err(format!("{}: unexpected file type, mode {:o}", rel.display(), mode.0));
+    /// The next piece of the file, in order from offset 0; None after the last one. A piece is
+    /// valid until the next call.
+    pub fn next_chunk(&mut self) -> Result<Option<&[u8]>> {
+        let offset = self.pos;
+        let left = self.size() - offset;
+        if left == 0 {
+            return Ok(None);
         }
+        let want = left.min(io::MAX_IO_SIZE as u64) as usize;
+        self.pos += want as u64;
+        read_piece(self.fs, self.inum, self.bi, offset, want, self.buf, self.path).map(Some)
     }
-    Ok(())
+}
+
+/// The walk's state: the engine, its one read buffer, the directories walked so far and the
+/// visitor.
+struct Walk<'f, V> {
+    fs: &'f Fs,
+    buf: &'f mut [u8],
+    seen: HashSet<(u64, u64)>,
+    visit: &'f mut V,
+}
+
+impl<V: Visit> Walk<'_, V> {
+    /// Directory @dir (at @rel below the root), recursively. A directory has one parent, so
+    /// meeting one twice (a cycle in a corrupt image) is an error, as is nesting deeper than
+    /// [`MAX_DEPTH`].
+    fn dir(&mut self, dir: SubvolInum, rel: &Path) -> Result<()> {
+        let fs = self.fs;
+        if !self.seen.insert((dir.subvol, dir.inum)) {
+            return Err(format!("{}: directory {}:{} met twice (a cycle?)", rel.display(), dir.subvol, dir.inum));
+        }
+        if rel.components().count() > MAX_DEPTH {
+            return Err(format!("{}: nested deeper than {MAX_DEPTH} directories", rel.display()));
+        }
+        let dir_bi = inode::find_by_inum(fs, dir).map_err(|e| engine_err("inode of", rel, e))?;
+        let mut hash = str_hash::hash_info_init(fs, &dir_bi).map_err(|e| engine_err("hash info of", rel, e))?;
+        let mut names = Names(Vec::new(), 0);
+        dirent::readdir(fs, dir, &mut hash, &mut names).map_err(|e| engine_err("readdir", rel, e))?;
+        names.0.sort();
+
+        for name in names.0 {
+            let name = OsStr::from_bytes(&name);
+            let rel = rel.join(name);
+            let inum = dirent::lookup(fs, dir, &hash, name).map_err(|e| engine_err("lookup", &rel, e))?;
+            let bi = inode::find_by_inum(fs, inum).map_err(|e| engine_err("inode of", &rel, e))?;
+            let mode = bi.bi_mode;
+
+            if mode.is_dir() {
+                self.visit.entry(&rel, Entry::Dir)?;
+                self.dir(inum, &rel)?;
+            } else if mode.is_reg() {
+                let mut data = FileData { fs, inum, bi: &bi, path: &rel, buf: &mut *self.buf, pos: 0 };
+                self.visit.entry(&rel, Entry::File(&mut data))?;
+            } else if mode.is_lnk() {
+                let len = bi.bi_size;
+                if len > MAX_SYMLINK_BYTES {
+                    return Err(format!("{}: symlink target of {len} bytes is over the {MAX_SYMLINK_BYTES} a walk reads", rel.display()));
+                }
+                // As the CLI's readlink: the target is the file's data, up to a NUL or its size.
+                let data = read_piece(fs, inum, &bi, 0, len as usize, &mut *self.buf, &rel)?;
+                let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+                self.visit.entry(&rel, Entry::Symlink(OsStr::from_bytes(&data[..end])))?;
+            } else {
+                return Err(format!("{}: unexpected file type, mode {:o}", rel.display(), mode.0));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Every descriptor this process holds on @image, from /proc/self, matched by device and inode:
@@ -199,7 +236,11 @@ pub fn read_image(image: &Path, visit: &mut impl Visit) -> Result<()> {
         .map_err(|e| engine_err("opening", image, e))?;
 
     let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };
-    let walked = check_image_fds_read_only(image, visit).and_then(|_| walk(&fs, root, Path::new(""), &mut HashSet::new(), visit));
+    let walked = check_image_fds_read_only(image, visit).and_then(|_| {
+        let mut buf = io_buf(io::MAX_IO_SIZE, Flags::empty())
+            .map_err(|_| format!("no memory for a read buffer of {} bytes", io::MAX_IO_SIZE))?;
+        Walk { fs: &fs, buf: &mut buf[..], seen: HashSet::new(), visit }.dir(root, Path::new(""))
+    });
     let exited = fs.exit().map_err(|e| engine_err("closing", image, e));
     walked.and(exited)
 }
