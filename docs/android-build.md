@@ -43,11 +43,11 @@ repository. Gradle, the plugin and Kotlin are kept out of the home directory by
 ## The app on the tablet
 
 `scripts/android-smoke.sh` builds, installs and runs it. The app is a debug build, package
-**`org.androidbcachefs.smoke`**, with no launcher entry; it is left installed after a run so it can
-be looked at. To start it by hand: `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`.
-To remove it: **`adb uninstall org.androidbcachefs.smoke`** (or run the script with `--uninstall`).
-It writes only below its own data directory (`files/smoke.img`, `files/result.*`), which goes
-with it.
+**`org.androidbcachefs.smoke`**, with no launcher entry. The script uninstalls it at the end of
+every run, also a failed one, and with it everything the run put on the tablet: the app writes only
+below its own data directory (`files/smoke.img`, `files/result.*`). `--keep` leaves it installed to
+be looked at; start it by hand with `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`
+and remove it with **`adb uninstall org.androidbcachefs.smoke`**.
 
 ## The JNI boundary of the smoke test
 

@@ -6,6 +6,13 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: tablet clean-up
+
+Owner decision, answering review-1 R10. `scripts/android-smoke.sh` uninstalls the app at the end by
+default, which removes what it put on the device (the image and the results in the app's own
+files directory); `--keep` leaves it. The test-images contract describes how the script sends an
+image today (`adb shell -T` and run-as).
+
 ## 2026-12-16: roadmap order: CI and the canary before goal 5
 
 Owner decision, answering review-1 R9. The owner wants to collect data and get familiar with the

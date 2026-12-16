@@ -9,9 +9,11 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - Done: A1 (panic: catch, then poison; one engine thread, G18 rule in jni-boundary.md),
   A2 (trailers: a pattern with one tool list in docs-check.sh), A3 (decisions.md owner-only,
   `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed), A4 (CI
-  and canary step before goal 5 in ROADMAP).
-- Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning. The app
-  `org.androidbcachefs.smoke` was left installed by the last device run (d04a178).
+  and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
+  not run: no device).
+- Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
+  `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
+  removes it.
 
 ## For the owner
 - Contract changes this session (each by an owner decision of 2026-12-16):
@@ -19,7 +21,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   never exits, G18). contracts/README.md: rule 1 (the owner hears of every change), rule 2 new
   (factual corrections need no decision). Factual corrections: jni-boundary *Checks* names
   android-smoke.sh; code-quality *Gates* points at android-build.md and G16; code-quality rule 1
-  names choices.md as a place for a workaround's reason.
+  names choices.md as a place for a workaround's reason. test-images.md: how images reach and
+  leave the tablet (decision "tablet clean-up").
 - G17 (kotlin-stdlib, Apache-2.0) and G15 (uniffi, JNA): no decision yet.
 - G2: whether and when the linux-keyutils fix is offered upstream (sessions do not file it).
 
@@ -28,5 +31,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
 
 ## Exact next step
-Item A5 of the fix-3 brief: `scripts/android-smoke.sh` uninstalls the app at the end by default,
-`--keep` leaves it; test-images.md describes `adb shell -T` and run-as. Do not run the script.
+Item A6 of the fix-3 brief: write the Rust pin policy (keep 1.100.0 until upstream or the canary
+needs a move) in android-build.md or code-quality.md.

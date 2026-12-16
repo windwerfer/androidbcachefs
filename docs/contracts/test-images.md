@@ -1,6 +1,6 @@
 # Test-images contract
 
-> **Status:** draft · **Last updated:** 2026-12-15
+> **Status:** draft · **Last updated:** 2026-12-16
 
 ## Images are files
 
@@ -22,8 +22,12 @@
 
 ## Images on the tablet
 
-- An image goes to the tablet with `adb push` into a directory the test app can read, and is
-  removed afterwards. The tablet's own storage is never formatted.
+- An image goes only into the test app's own files directory, streamed as that app:
+  `adb shell -T "run-as PKG sh -c 'cat > files/IMAGE.tmp && mv files/IMAGE.tmp files/IMAGE'" < IMAGE`
+  (`-T`: the shell protocol without a pty passes the bytes as they are and waits for the command),
+  then checked by its sha256 through `run-as`. `scripts/android-smoke.sh` does this, and at the end
+  uninstalls the app, which removes the image with it, unless `--keep`. The tablet's own storage
+  is never formatted.
 - The adb server runs on the owner's host (`ADB_SERVER_SOCKET=tcp:host.containers.internal:5037`);
   the owner plugs the tablet in. No emulator.
 
@@ -36,5 +40,6 @@
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-16 | "tablet clean-up" | Images on the tablet: how the script sends them (`adb shell -T`, run-as) and removes them (uninstall unless `--keep`) |
 | 2026-12-15 | none in decisions.md: rule 3 settled as it foresaw | Rule 3: files go in with `bcachefs format --source` |
 | 2026-12-15 | "the contracts, first version" | First version |

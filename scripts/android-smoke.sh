@@ -7,11 +7,12 @@
 # it with the image's manifest (the comparison of scripts/host-smoke.sh) and checks that the image
 # on the tablet still has the host image's sha256. Fails on any difference, on an error result,
 # and when the app dies first (a SIGSYS from the seccomp filter, say) or within SETTLE_S seconds
-# after its result. Leaves the app installed unless --uninstall.
+# after its result. At the end, also after a failure, uninstalls the app, which removes the image
+# and the results with it: the tablet is left as it was, unless --keep.
 # Log: /var/tmp/abfs/logs/android-smoke.log. Rules: AGENTS.md section 1.
-# usage: scripts/android-smoke.sh [--expect MANIFEST] [--uninstall]
+# usage: scripts/android-smoke.sh [--expect MANIFEST] [--keep]
 #        (--expect: compare against MANIFEST instead of the image's own, to show that a mismatch
-#        fails; --uninstall: remove the app at the end)
+#        fails; --keep: leave the app, its image and its results installed)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/android-env.sh
@@ -28,15 +29,15 @@ TAG=abfs-smoke
 TIMEOUT_S=180
 SETTLE_S=10
 EXPECT=
-UNINSTALL=0
+KEEP=0
 ADB=${ADB:-$HOME/.local/android/platform-tools/adb}
 export ADB_SERVER_SOCKET=${ADB_SERVER_SOCKET:-tcp:host.containers.internal:5037}
 
-usage() { echo "usage: scripts/android-smoke.sh [--expect MANIFEST] [--uninstall]" >&2; exit 2; }
+usage() { echo "usage: scripts/android-smoke.sh [--expect MANIFEST] [--keep]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --expect) [ $# -ge 2 ] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
-    --uninstall) UNINSTALL=1; shift ;;
+    --keep) KEEP=1; shift ;;
     *) usage ;;
   esac
 done
@@ -78,7 +79,19 @@ echo "android-smoke: device $SERIAL: $("$ADB" shell getprop ro.product.model)," 
   "Android $("$ADB" shell getprop ro.build.version.release)" \
   "(API $("$ADB" shell getprop ro.build.version.sdk)), $("$ADB" shell getprop ro.product.cpu.abi)"
 
-# On the tablet: only the app, and only its own files directory (AGENTS.md section 1).
+# On the tablet: only the app, and only its own files directory (AGENTS.md section 1). Uninstalling
+# it removes everything the script put there.
+cleanup() {
+  if [ "$KEEP" -eq 1 ]; then
+    echo "android-smoke: $PKG left installed (--keep); remove it with: adb uninstall $PKG"
+  elif "$ADB" uninstall "$PKG" > /dev/null; then
+    echo "android-smoke: $PKG uninstalled, with its image and results"
+  else
+    echo "android-smoke: FAIL: could not uninstall $PKG; remove it with: adb uninstall $PKG"
+    exit 1
+  fi
+}
+trap cleanup EXIT
 "$ADB" install -r "$APK" > /dev/null
 "$ADB" shell am force-stop "$PKG"
 as_app() { "$ADB" shell run-as "$PKG" "$@"; }
@@ -148,13 +161,6 @@ if [ "$after" = "$IMG_SHA" ]; then
   echo "android-smoke: ok: image on the tablet unchanged, sha256 $after"
 else
   problem "image on the tablet changed: sha256 $IMG_SHA before, $after after"
-fi
-
-if [ "$UNINSTALL" -eq 1 ]; then
-  "$ADB" uninstall "$PKG" > /dev/null
-  echo "android-smoke: $PKG uninstalled"
-else
-  echo "android-smoke: $PKG left installed; remove it with: adb uninstall $PKG"
 fi
 
 if [ "$fail" -ne 0 ]; then
