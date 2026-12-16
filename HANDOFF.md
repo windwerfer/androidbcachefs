@@ -11,7 +11,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed), A4 (CI
   and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
   not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
-  `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded).
+  `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded), A8 (G15, G17:
+  decide before any publication).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -24,7 +25,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   android-smoke.sh; code-quality *Gates* points at android-build.md and G16; code-quality rule 1
   names choices.md as a place for a workaround's reason. test-images.md: how images reach and
   leave the tablet (decision "tablet clean-up").
-- G17 (kotlin-stdlib, Apache-2.0) and G15 (uniffi, JNA): no decision yet.
+- G17 (kotlin-stdlib, Apache-2.0) and G15 (uniffi, JNA): decide before any publication.
 - G2: whether and when the linux-keyutils fix is offered upstream (sessions do not file it).
 
 ## Gates
@@ -34,4 +35,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   builds (log `host-smoke-fix3-a7.out` under `/var/tmp/abfs/logs/`).
 
 ## Exact next step
-Item A8 of the fix-3 brief: G15 and G17 say "decide before any publication".
+Item A9 of the fix-3 brief: `scripts/ci.sh` runs every gate that needs no device, exits non-zero
+on the first failure; AGENTS gates table.

@@ -149,7 +149,8 @@ Withdrawn: it concerned tooling outside this repository.
   found with `bcachefs list`), each expected to give an error, not a crash.
 
 ## G15: uniffi is not used yet; the smoke test's JNI is written by hand
-- **Status:** open, needs owner (licences).
+- **Status:** open, needs owner (licences): no decision yet; nothing is distributed. Decide before
+  any publication (owner, 2026-12-16, "licences").
 - [jni-boundary](contracts/jni-boundary.md) prefers uniffi. The smoke test has one call
   (`Engine.readTree(fd): ByteArray`) over `jni-sys` (MIT OR Apache-2.0), because uniffi brings a
   bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
@@ -164,7 +165,8 @@ Withdrawn: it concerned tooling outside this repository.
   lint in a script, as code-quality.md's *Gates* section foresees.
 
 ## G17: the APK carries kotlin-stdlib (Apache-2.0)
-- **Status:** open, needs owner.
+- **Status:** open, needs owner: no decision yet; nothing is distributed. Decide before any
+  publication (owner, 2026-12-16, "licences").
 - Any Kotlin APK bundles the Kotlin standard library, Apache-2.0. The FSF holds Apache-2.0 to be
   incompatible with GPL-2.0-only; the engine is GPL-2.0. The founding decisions chose Kotlin for
   the Android layer, so this is the owner's question, not a session's: whether the app is

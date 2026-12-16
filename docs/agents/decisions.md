@@ -6,6 +6,13 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: licences
+
+Owner answer to review-1 R18 and gaps G15 and G17: no decision yet, as nothing is distributed. The
+licence questions (kotlin-stdlib's Apache-2.0 in the APK, uniffi's and JNA's licences) are decided
+before any publication. An inventory of what the `.so` and the APK contain is made now
+(`docs/licences.md`).
+
 ## 2026-12-16: read path and block-source hook
 
 Owner decision, answering review-1 R21 and gap G10. Before goal 5, the file-data read moves out of
