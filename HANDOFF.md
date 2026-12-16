@@ -3,45 +3,47 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goals 1, 2 (host half) and 3 met; session fix-3 in progress
-- fix-3 brief (2026-12-16): owner decisions A1-A10, then maintenance items B1-B12, in that order,
-  one commit each. No device in this session: `scripts/android-smoke.sh` is not run.
-- Done: A1 (panic: catch, then poison; one engine thread, G18 rule in jni-boundary.md),
-  A2 (trailers: a pattern with one tool list in docs-check.sh), A3 (decisions.md owner-only,
-  `docs/agents/choices.md`, contract-correction rule, three stale contract lines fixed), A4 (CI
-  and canary step before goal 5 in ROADMAP), A5 (android-smoke.sh uninstalls by default, `--keep`;
-  not run: no device), A6 (Rust pin policy in android-build.md), A7 (file-data read in
-  `tools/smoke-walk/src/read.rs`, no `#[path]` include; G10's direction recorded), A8 (G15, G17:
-  decide before any publication), A9 (`scripts/ci.sh`: 5 gates, no device), A10 (kernel-written
-  image: later, by the owner; G14), B1 (toolchain versions in the gate logs; G4 answered), B2
-  (one `ABFS` root in lib.sh, `LOG=`, adb from `$ADB`/`PATH`, no server default; adb note), B3
-  (all downloads through `fetch`; the probe app on android-toolchain.sh's SDK and JDK), B4
-  (`scripts/android-build.sh`, a gate and in ci.sh), B5 (`scripts/tools-sync.sh` in android-check
-  and host-smoke).
+## State: goals 1, 2 (host half) and 3 met; session fix-3 stopped by the usage limit in B6
+- fix-3 brief (2026-12-16): owner decisions A1-A10, then maintenance items B1-B12, one commit each.
+  No device in this session: `scripts/android-smoke.sh` was not run.
+- Committed: A1 7d04222, A2 3aa2979 + badb658 (docs-check bans a trailer line, not prose), A3
+  65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36, A7 8e96995, A8 2f54424, A9 (ci.sh) and A10 0eed6b8
+  (A9's own commit is the one before it), devlog for A b65553c, B1 31797cb, B2 d1e5d54, B3 dc82f48,
+  B4 0e4e6e3, B5 4e07444.
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
 
+## Uncommitted (B6, half done; continue from the tree as it is)
+- `scripts/upstream-canary.sh` (new): scratch copy under `$ABFS/canary`, upstream HEAD,
+  `git am -3` each patch, re-export, tools lockfile, then tools-sync, android-check and host-smoke
+  with their own ABFS and target.
+- `docs/android-build.md`: the "Moving the upstream pin" section.
+- Ran once, 2026-12-16 21:18 UTC, at 4e07444 (log `upstream-canary-fix3.log` under
+  `/var/tmp/abfs/logs/`): exit 1. Upstream HEAD 66f0d49 (2026-12-15), 546 commits after the pin.
+  **0001 (linux-keyutils `[patch.crates-io]`) conflicts in `Cargo.toml`**: upstream rewrote its
+  patch table (funty, fuser, walkdir entries; the num-traits entry is gone). Patches 0002-0005
+  and the build were not tried.
+
 ## For the owner
-- Contract changes this session (each by an owner decision of 2026-12-16):
-  jni-boundary.md: Errors (a caught panic poisons the engine), Threading (one engine thread that
-  never exits, G18). contracts/README.md: rule 1 (the owner hears of every change), rule 2 new
-  (factual corrections need no decision). Factual corrections: jni-boundary *Checks* names
-  android-smoke.sh; code-quality *Gates* points at android-build.md and G16; code-quality rule 1
-  names choices.md as a place for a workaround's reason. test-images.md: how images reach and
-  leave the tablet (decision "tablet clean-up").
+- Contract changes this session: jni-boundary.md Errors (a caught panic poisons the engine) and
+  Threading (one engine thread that never exits, G18); contracts/README.md rule 1 (the owner hears
+  of every change) and rule 2 (factual corrections need no decision); test-images.md (how images
+  reach and leave the tablet), all by owner decisions of 2026-12-16. Factual corrections:
+  jni-boundary *Checks*, code-quality *Gates*, test-images adb set-up. code-quality rule 1 names
+  choices.md as a place for a workaround's reason.
+- The canary result above: moving the pin means redoing 0001 against upstream's new patch table
+  and checking whether `tools/Cargo.toml` still needs the num-traits entry.
 - G17 (kotlin-stdlib, Apache-2.0) and G15 (uniffi, JNA): decide before any publication.
 - G2: whether and when the linux-keyutils fix is offered upstream (sessions do not file it).
 
-## Gates
-- Last full set at 2f5992e (fix-2): host-smoke, android-check, keyutils-check, docs-check exit 0.
-- A1: the `.so` builds for aarch64-linux-android; docs-check exit 0.
-- A7: `scripts/host-smoke.sh` exit 0, all hostile cases, 14 entries match the manifest; the `.so`
-  builds (log `host-smoke-fix3-a7.out` under `/var/tmp/abfs/logs/`).
-- A9 at 2f54424 + ci.sh: `scripts/ci.sh` exit 0, 5 gates (log `ci-fix3-a9.log`); with a banned
-  phrase in an untracked doc it stopped at docs-check, exit 1.
+## Gates (dev container, 2026-12-16)
+- At 2f54424 + ci.sh: `scripts/ci.sh` exit 0 (5 gates); it stopped at docs-check with exit 1 when
+  an untracked doc had a banned phrase.
+- At 4e07444: android-check.sh and host-smoke.sh exit 0 with tools-sync; android-build.sh exit 0
+  at 0e4e6e3; docs-check exit 0. ci.sh was not rerun after B1-B5.
 
 ## Exact next step
-Item B6 of the fix-3 brief: `scripts/upstream-canary.sh` (scratch clone under `$ABFS`, upstream
-HEAD, `git am -3` the series, build and host-smoke if it applies), a "moving the pin" procedure;
-run it once and record the result.
+Finish B6: write the canary result into works.md (the run) and gaps.md G9 (0001 conflicts at
+66f0d49), then commit the script, the android-build.md section and those docs. Then B7-B12 in order,
+then `scripts/ci.sh` in the background with a log.
