@@ -86,7 +86,8 @@ ASSISTED_RE="^Assisted-by: ($(IFS='|'; echo "${ASSISTED_TOOLS[*]}")) $ASSISTED_R
 trailer_problems() {
   local body n
   body=$(git log -1 --format=%B "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-  ! grep -qiE '^co-authored-by:|generated with' <<< "$body" || echo "has a Co-Authored-By or Generated-with line"
+  # A line that is such a trailer (an emoji may lead it), not prose that names one.
+  ! grep -qiE '^co-authored-by:|^[^[:alnum:]]*generated with' <<< "$body" || echo "has a Co-Authored-By or Generated-with line"
   n=$(grep -c '^Assisted-by:' <<< "$body" || true)
   [ "$n" -gt 0 ] || return 0
   grep '^Assisted-by:' <<< "$body" | grep -vE "$ASSISTED_RE" | sed 's/^/not an allowed tool and role: /' || true
