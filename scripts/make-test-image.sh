@@ -8,6 +8,7 @@
 #   compressed  the smoke tree and compressible files, zstd compression
 #   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
 #               OUTDIR/passphrase, a fixed test passphrase that protects nothing
+#   many        the smoke tree and 10 000 small files in one directory
 # usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]
 #        (KIND defaults to smoke, OUTDIR to $ABFS/images/KIND; ABFS defaults to /var/tmp/abfs)
 set -euo pipefail
@@ -33,6 +34,7 @@ case "$KIND" in
   # A passphrase at format time makes format skip --source (docs/pitfalls.md): the key is stored
   # unwrapped, the tree copied, then the passphrase set.
   encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
+  many) FORMAT_OPTS=() ;;
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
 esac
 
@@ -79,6 +81,10 @@ if kind == "compressed":
     put("compressible/text-4m.txt", lines)
     put("compressible/zeroes-3m.bin", bytes(3 << 20))
     put("compressible/mixed.bin", noise("mixed", 300000) + lines[:700000])
+if kind == "many":
+    # One directory over many btree nodes of dirents; each file holds its own name.
+    for i in range(10000):
+        put("many/file-%05d" % i, b"file %d\n" % i)
 EOF
 
 IMG=$OUT/$KIND.img

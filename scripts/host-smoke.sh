@@ -117,6 +117,15 @@ if [ "$zstd_extents" -gt 0 ]; then
 else
   problem "compressed: no extent is compressed with zstd"
 fi
+# 10 000 entries in one directory: its dirents must fill more than one btree node.
+kind many
+dirent_nodes=$("$CARGO_TARGET_DIR/release/bcachefs" list -b dirents -m nodes "$ABFS/images/many/many.img" 2>/dev/null |
+  grep -c 'type btree_ptr_v2' || true)
+if [ "$dirent_nodes" -gt 1 ]; then
+  echo "host-smoke: many: ok: the dirents fill $dirent_nodes btree nodes"
+else
+  problem "many: the dirents fill $dirent_nodes btree node(s), not more than one"
+fi
 # Unlocked by the passphrase's key handed to the engine's open, no keyring. The data is not in
 # the image in the clear; a wrong passphrase, or none, is a clean error.
 ENC=$ABFS/images/encrypted
