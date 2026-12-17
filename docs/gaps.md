@@ -8,7 +8,9 @@ Items marked *needs owner* wait for a decision only the owner can make.
 ## G1: Android's seccomp kills on io_uring and keyring syscalls
 - **Status:** closed 2026-12-15 by patches 0004 and 0005 (commit 05c9753), proved by
   `scripts/android-smoke.sh` passing twice on the tablet at d04a178 ([works](works.md)): no SIGSYS.
-  The keyring path of 0005 is not reached by the unencrypted test image.
+  The keyring path of 0005 is not reached on the tablet: the app reads the unencrypted image. On
+  the host (2026-12-17) the encrypted test image is read with the key passed to the engine's
+  open, and without a key it reaches `request_key` and fails cleanly ([works](works.md)).
 - **Question was:** does the app's seccomp filter return an error, so the engine's fallbacks run,
   or kill the process?
 - **Answer:** it kills (SIGSYS) on `io_uring_setup`, `io_uring_enter`, `io_uring_register`,

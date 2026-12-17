@@ -4,9 +4,10 @@
 //! directories as directories, regular files with the bytes the engine reads, symlinks with their
 //! target. Prints one line per entry; `--manifest FILE` writes the tree's manifest as the walk
 //! read it (tools/smoke-walk's `Manifest`). scripts/host-smoke.sh compares the copy's manifest
-//! with the image's, and with FILE byte for byte.
+//! with the image's, and with FILE byte for byte. `--passphrase-file FILE` unlocks an encrypted
+//! image with the passphrase in FILE (its first line, as `bcachefs format --passphrase_file`).
 //!
-//! usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] IMAGE OUTDIR
+//! usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] [--passphrase-file FILE] IMAGE OUTDIR
 
 use std::ffi::OsString;
 use std::fs;
@@ -15,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use abfs_smoke_walk::{Entry, Manifest, Result, Visit};
+use bcachefs_kernel::util::prompt::without_line_ending;
 
-const USAGE: &str = "usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] IMAGE OUTDIR";
+const USAGE: &str = "usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] [--passphrase-file FILE] IMAGE OUTDIR";
 
 /// The harness's byte budget: the most file data one run copies out, `--max-bytes` to change it.
 /// A property of this test harness, not of the read path (which streams a file of any size): it
@@ -69,14 +71,19 @@ impl Visit for CopyOut<'_> {
     }
 }
 
-fn run(image: &Path, out: &Path, budget: u64, manifest: Option<&Path>) -> Result<()> {
+fn run(args: &Args) -> Result<()> {
+    let out = &args.out;
     if out.exists() {
         return Err(format!("{} exists; give a new directory", out.display()));
     }
+    let passphrase = match &args.passphrase_file {
+        Some(path) => Some(fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?),
+        None => None,
+    };
     fs::create_dir_all(out).map_err(|e| format!("mkdir {}: {e}", out.display()))?;
-    let mut copy = CopyOut { out, budget, copied: 0, manifest: Manifest::default() };
-    abfs_smoke_walk::read_image(image, &mut copy)?;
-    match manifest {
+    let mut copy = CopyOut { out, budget: args.budget, copied: 0, manifest: Manifest::default() };
+    abfs_smoke_walk::read_image(&args.image, passphrase.as_deref().map(without_line_ending), &mut copy)?;
+    match args.manifest.as_deref() {
         Some(path) => fs::write(path, copy.manifest.into_bytes()).map_err(|e| format!("writing {}: {e}", path.display())),
         None => Ok(()),
     }
@@ -86,6 +93,7 @@ fn run(image: &Path, out: &Path, budget: u64, manifest: Option<&Path>) -> Result
 struct Args {
     budget: u64,
     manifest: Option<PathBuf>,
+    passphrase_file: Option<PathBuf>,
     image: PathBuf,
     out: PathBuf,
 }
@@ -93,16 +101,18 @@ struct Args {
 fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
     let mut budget = DEFAULT_MAX_BYTES;
     let mut manifest = None;
+    let mut passphrase_file = None;
     loop {
         match args.first().and_then(|a| a.to_str()) {
             Some("--max-bytes") => budget = args.get(1)?.to_str()?.parse().ok()?,
             Some("--manifest") => manifest = Some(PathBuf::from(args.get(1)?)),
+            Some("--passphrase-file") => passphrase_file = Some(PathBuf::from(args.get(1)?)),
             _ => break,
         }
         args.drain(..2);
     }
     let [image, out] = <[OsString; 2]>::try_from(args).ok()?;
-    Some(Args { budget, manifest, image: image.into(), out: out.into() })
+    Some(Args { budget, manifest, passphrase_file, image: image.into(), out: out.into() })
 }
 
 fn main() -> ExitCode {
@@ -113,7 +123,7 @@ fn main() -> ExitCode {
 
     abfs_smoke_walk::init();
 
-    match run(&args.image, &args.out, args.budget, args.manifest.as_deref()) {
+    match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("abfs-host-smoke: {e}");

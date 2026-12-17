@@ -92,3 +92,12 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   in every script that sources it.
 - **Fix:** never start a comment line with the word `shellcheck` unless it is a directive;
   `scripts/lint.sh` catches it (3588cec).
+
+## `bcachefs format` with a passphrase ignores `--source`
+- **Seen:** 2026-12-17, upstream 11c35f7: `format --encrypted --passphrase_file=F --source=DIR`
+  exits 0 but leaves an uninitialised filesystem without the tree; opening it read-only
+  "initializes a new filesystem" in memory, and the walk finds only `lost+found`.
+- **Cause:** `cmd_format` sets `initialize = false` whenever a passphrase is given
+  (`src/commands/format.rs`), and `--source` needs the initialised filesystem.
+- **Fix:** `scripts/make-test-image.sh --kind encrypted` formats with `--no_passphrase`, copies the
+  tree, then sets the passphrase with `bcachefs set-passphrase` on the image file.

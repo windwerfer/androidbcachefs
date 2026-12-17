@@ -6,6 +6,8 @@
 # Rebuilds from scratch on every run. Rules: docs/contracts/test-images.md. The kinds:
 #   smoke       the smoke tree, default options
 #   compressed  the smoke tree and compressible files, zstd compression
+#   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
+#               OUTDIR/passphrase, a fixed test passphrase that protects nothing
 # usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]
 #        (KIND defaults to smoke, OUTDIR to $ABFS/images/KIND; ABFS defaults to /var/tmp/abfs)
 set -euo pipefail
@@ -28,6 +30,9 @@ LABEL=abfs-$KIND
 case "$KIND" in
   smoke) FORMAT_OPTS=() ;;
   compressed) FORMAT_OPTS=(--compression=zstd) ;;
+  # A passphrase at format time makes format skip --source (docs/pitfalls.md): the key is stored
+  # unwrapped, the tree copied, then the passphrase set.
+  encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
 esac
 
@@ -79,6 +84,11 @@ EOF
 IMG=$OUT/$KIND.img
 truncate -s "${IMAGE_MIB}M" "$IMG"
 "$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" "${FORMAT_OPTS[@]}" --source="$TREE" "$IMG"
+if [ "$KIND" = encrypted ]; then
+  echo "androidbcachefs test passphrase" > "$OUT/passphrase"
+  # set-passphrase reads the new passphrase twice from stdin.
+  cat "$OUT/passphrase" "$OUT/passphrase" | "$BCACHEFS" set-passphrase "$IMG" > /dev/null
+fi
 
 python3 -I "$ROOT/scripts/tree-manifest.py" "$TREE" > "$OUT/$KIND.manifest"
 sha256sum "$IMG" | cut -d' ' -f1 > "$IMG.sha256"

@@ -42,11 +42,25 @@ fail=0
 problem() { echo "host-smoke: FAIL: $*"; fail=1; }
 
 # run_engine IMAGE DIR [HARNESS_OPTION...]: the harness on IMAGE, its tree copied to DIR/tree and
-# its own manifest in DIR/manifest.rust; prints its exit status.
+# its own manifest in DIR/manifest.rust; prints its exit status. No stdin: nothing may prompt.
 run_engine() {
   local status=0
-  timeout "$TIMEOUT_S" "$SMOKE" "${@:3}" --manifest "$2/manifest.rust" "$1" "$2/tree" > "$2/listing" 2> "$2/stderr" || status=$?
+  timeout "$TIMEOUT_S" "$SMOKE" "${@:3}" --manifest "$2/manifest.rust" "$1" "$2/tree" \
+    < /dev/null > "$2/listing" 2> "$2/stderr" || status=$?
   echo "$status"
+}
+
+# expect_refusal NAME PATTERN IMAGE DIR [HARNESS_OPTION...]: the harness on IMAGE (output in DIR)
+# exits 1, its last stderr line matching PATTERN: an error named, not a crash or a hang.
+expect_refusal() {
+  local name=$1 pattern=$2 status said
+  status=$(run_engine "$3" "$4" "${@:5}")
+  said=$(grep -v '^\s*$' "$4/stderr" | tail -n 1 || true)
+  if [ "$status" -eq 1 ] && grep -qE -- "$pattern" <<< "$said"; then
+    echo "host-smoke: ok: $name: refused: $said"
+  else
+    problem "$name: exit $status, expected 1 with \"$pattern\": $said"
+  fi
 }
 
 # check_read NAME IMAGE EXPECT DIR [HARNESS_OPTION...]: IMAGE read through the engine into the new
@@ -103,6 +117,20 @@ if [ "$zstd_extents" -gt 0 ]; then
 else
   problem "compressed: no extent is compressed with zstd"
 fi
+# Unlocked by the passphrase's key handed to the engine's open, no keyring. The data is not in
+# the image in the clear; a wrong passphrase, or none, is a clean error.
+ENC=$ABFS/images/encrypted
+kind encrypted --passphrase-file "$ENC/passphrase"
+if grep -qaF "Hello from androidbcachefs" "$ENC/encrypted.img"; then
+  problem "encrypted: hello.txt's text is in the image in the clear"
+else
+  echo "host-smoke: encrypted: ok: hello.txt's text is not in the image in the clear"
+fi
+echo "not the passphrase" > "$ENC/wrong.passphrase"
+mkdir -p "$ENC/read-wrong" "$ENC/read-none"
+expect_refusal wrong-passphrase incorrect_encryption_key "$ENC/encrypted.img" "$ENC/read-wrong" \
+  --passphrase-file "$ENC/wrong.passphrase"
+expect_refusal no-passphrase no_encryption_key "$ENC/encrypted.img" "$ENC/read-none"
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic
 # (101) or the timeout (124) is a failure.
@@ -146,14 +174,7 @@ for h in truncated-1m truncated-half garbage-sb; do hostile "$h"; done
 # expect_error NAME PATTERN: the harness on hostile/NAME/image exits 1, its last stderr line
 # matching PATTERN.
 expect_error() {
-  local name=$1 pattern=$2 dir=$OUT/hostile/$1 status said
-  status=$(run_engine "$dir/image" "$dir")
-  said=$(grep -v '^\s*$' "$dir/stderr" | tail -n 1 || true)
-  if [ "$status" -eq 1 ] && grep -qE -- "$pattern" <<< "$said"; then
-    echo "host-smoke: ok: $name: refused: $said"
-  else
-    problem "$name: exit $status, expected 1 with \"$pattern\": $said"
-  fi
+  expect_refusal "$1" "$2" "$OUT/hostile/$1/image" "$OUT/hostile/$1"
 }
 # make_image NAME [FORMAT_OPTION...]: hostile/NAME/image from the tree hostile/NAME/source.
 make_image() {

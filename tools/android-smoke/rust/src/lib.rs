@@ -88,7 +88,7 @@ fn read_image(fd: jint) -> Result<Vec<u8>> {
     // again, read-only (docs/gaps.md G10).
     let image = PathBuf::from(format!("/proc/self/fd/{fd}"));
     let mut manifest = Manifest::default();
-    abfs_smoke_walk::read_image(&image, &mut manifest)?;
+    abfs_smoke_walk::read_image(&image, None, &mut manifest)?;
     Ok(manifest.into_bytes())
 }
 

@@ -15,12 +15,14 @@ use std::path::Path;
 use std::sync::Once;
 
 use bcachefs_kernel::errcode::BchError;
+use bcachefs_kernel::format::Key;
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::Opts;
 use bcachefs_kernel::os::bio::io_buf;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::posix::{dirent, inode, str_hash};
+use bcachefs_kernel::sb::io::read_super;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::alloc::Flags;
@@ -223,16 +225,27 @@ fn check_image_fds_read_only(image: &Path, visit: &mut impl Visit) -> Result<()>
     Ok(())
 }
 
+/// The key that unlocks encrypted @image (@dev): derived from @passphrase with the scrypt
+/// parameters in its superblock, as `bcachefs unlock` derives it.
+fn passphrase_key(image: &Path, dev: &CString, opts: &mut Opts, passphrase: &[u8]) -> Result<Key> {
+    let sb = read_super(dev, opts, None).map_err(|e| engine_err("reading the superblock of", image, e))?;
+    let crypt = sb.sb().crypt()
+        .ok_or_else(|| format!("{}: a passphrase was given, but the image is not encrypted", image.display()))?;
+    crypt.derive_passphrase(passphrase).map_err(|e| engine_err("deriving the key of", image, e))
+}
+
 /// Open @image read-only through the engine, check its descriptors, walk it into @visit and close
-/// it. Call [`init`] first.
-pub fn read_image(image: &Path, visit: &mut impl Visit) -> Result<()> {
+/// it. An encrypted image is unlocked with the key derived from @passphrase, handed to the
+/// engine's open: no keyring is asked (docs/gaps.md G1). Call [`init`] first.
+pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
     // Read-only: nochanges opens the image O_RDONLY and issues no writes, journal replay included.
     let mut opts = Opts::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
 
     let dev = CString::new(image.as_os_str().as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
-    let fs = OpenFs::open([dev.as_c_str()].into_iter(), &mut opts, None)
+    let key = passphrase.map(|p| passphrase_key(image, &dev, &mut opts, p)).transpose()?;
+    let fs = OpenFs::open([dev.as_c_str()].into_iter(), &mut opts, key.as_ref())
         .map_err(|e| engine_err("opening", image, e))?;
 
     let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };

@@ -8,3 +8,4 @@ description = "Host smoke test: read a bcachefs image file through the engine, r
 
 [dependencies]
 abfs-smoke-walk = { path = "../smoke-walk" }
+bcachefs-kernel = { path = "../../bcachefs-tools/fs" }

@@ -15,6 +15,7 @@ name = "abfs-host-smoke"
 version = "0.1.0"
 dependencies = [
  "abfs-smoke-walk",
+ "bcachefs-kernel",
 ]
 
 [[package]]
