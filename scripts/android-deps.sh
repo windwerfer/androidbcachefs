@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Cross-build the C libraries os/linux_user/shim/build.rs asks pkg-config for
 # into $ABFS/sysroot: liburcu, lz4, zstd. zlib is the NDK's and only needs a .pc.
 # A library is skipped when the installed one has the pinned version.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //! The Android smoke test's native library (roadmap goal 3). One JNI call,
 //! `org.androidbcachefs.smoke.Engine.readTree(fd)`: read the bcachefs image open on descriptor `fd`
 //! through the engine (tools/smoke-walk, the walk of tools/host-smoke) and return the tree's

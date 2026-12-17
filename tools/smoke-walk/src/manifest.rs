@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //! The manifest of a walked tree, in the format scripts/tree-manifest.py defines: one line per
 //! entry, sorted by path, tab-separated: type, size, sha256, path, symlink target. Written by the
 //! Android smoke test's library and by tools/host-smoke, whose run compares it with the Python

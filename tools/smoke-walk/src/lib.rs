@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //! The smoke tests' read of a bcachefs image (roadmap goals 2 and 3), shared by tools/host-smoke
 //! and tools/android-smoke: open the image read-only through the engine, check that every
 //! descriptor on it is read-only, and walk every directory from the root, handing each entry and

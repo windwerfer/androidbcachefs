@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Android smoke test (roadmap goal 3): the walk of the host smoke test, inside an app on the
 # owner's tablet over adb. Builds the native library and the debug APK (scripts/android-build.sh),
 # installs it, streams the smoke-test image into the app's own files

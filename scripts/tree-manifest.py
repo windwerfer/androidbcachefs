@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The manifest of a directory tree, on stdout: one line per entry below DIR, sorted by path,
 # tab-separated: type (d, f, l), size in bytes (- for a directory), sha256 (of the content; of the
 # target for a symlink; - for a directory), path relative to DIR, symlink target (- otherwise).

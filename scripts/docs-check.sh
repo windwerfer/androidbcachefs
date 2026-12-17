@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The documents gate: required files, size limits, no promise of write support or time
 # estimates, and the Assisted-by trailers of every commit since BASE. Rules: AGENTS.md sections 4
 # and 10.

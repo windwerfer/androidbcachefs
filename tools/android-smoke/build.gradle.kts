@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 // Every dependency, the plugins' included, is locked to the versions in the lockfiles and checked
 // against gradle/verification-metadata.xml (sha256). Rewrite both with
 // scripts/android-build.sh --write-locks (docs/android-build.md).

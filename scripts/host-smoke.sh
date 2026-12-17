@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Host smoke test (roadmap goal 2): make the test image (scripts/make-test-image.sh), read it
 # through the engine read-only (tools/host-smoke) and compare what was read with the manifest;
 # check that the image is unchanged; then feed hostile copies of it to the engine, which must

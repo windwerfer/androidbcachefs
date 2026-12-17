@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Build tools/seccomp-probe/probe.c and run it on the device as the shell user.
 # This is the baseline only: an app has a stricter filter, see seccomp-probe-app.sh.
 # adb: $ADB or the one on PATH, with the server adb finds (docs/android-build.md).

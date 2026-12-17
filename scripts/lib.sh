@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the variables set here are for the scripts that source this file
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Helpers the scripts share; sourced after ROOT is set. Sets ABFS, the one root of everything the
 # scripts write outside the repository (AGENTS.md section 1.5).
 

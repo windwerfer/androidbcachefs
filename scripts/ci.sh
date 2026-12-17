@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Every gate of AGENTS.md section 3 that needs no device, in this container, one after another.
 # Each gate's output goes to $LOG_DIR/NAME.log; the first failure stops the run with that gate's
 # exit status and the end of its log. The Android smoke test is not run (it needs the tablet).

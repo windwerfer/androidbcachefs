@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /* The probe in an app process, which has the seccomp filter zygote installs. */
 #include <android/native_activity.h>
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The Android NDK at a pinned sha256 into $ABFS/toolchain, and $ABFS/env.sh, the environment every
 # Android build sources (scripts/android-env.sh): the NDK, the API 29 compiler and archiver for
 # aarch64-linux-android, and CARGO_TARGET_DIR. Writes env.sh on every run. Linux x86_64 only: the

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # What goes into the Android smoke test's native library and APK, with licences, for
 # docs/licences.md: the Rust crates linked into libabfs_android_smoke.so (cargo metadata for
 # aarch64-linux-android, normal dependencies; proc-macro crates and what only they use run at

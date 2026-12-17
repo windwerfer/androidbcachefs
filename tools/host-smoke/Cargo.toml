@@ -2,7 +2,7 @@
 name = "abfs-host-smoke"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0"
+license = "GPL-2.0-only"
 publish = false
 description = "Host smoke test: read a bcachefs image file through the engine, read-only, and copy its tree out"
 

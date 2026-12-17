@@ -39,4 +39,4 @@ Contributors: [AGENTS.md](AGENTS.md).
 
 ## Licence
 
-GPL-2.0, as the engine ([LICENSE](LICENSE)). `third_party/linux-keyutils` is Apache-2.0 OR MIT.
+GPL-2.0-only, as the engine ([LICENSE](LICENSE)). `third_party/linux-keyutils` is Apache-2.0 OR MIT.

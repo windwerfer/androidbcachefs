@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Build the Android smoke test without a device: the native library (tools/android-smoke/rust)
 # for aarch64-linux-android and the debug APK with it (tools/android-smoke), from the pinned
 # toolchain (docs/android-build.md). Checks that the library exports the JNI function the app

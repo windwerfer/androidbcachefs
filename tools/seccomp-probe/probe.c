@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Which syscalls does Android let through, refuse with an errno, or kill the
  * process for? Each test runs in a forked child, so a kill only ends the child.

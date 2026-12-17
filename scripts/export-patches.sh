@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Export the commits of bcachefs-tools/ above the pinned SHA into patches/.
 # Replaces the old series.
 # usage: scripts/export-patches.sh

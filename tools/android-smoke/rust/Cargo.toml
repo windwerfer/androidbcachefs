@@ -2,7 +2,7 @@
 name = "abfs-android-smoke"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0"
+license = "GPL-2.0-only"
 publish = false
 description = "Android smoke test: the walk of tools/smoke-walk behind one JNI call, returning the tree's manifest"
 

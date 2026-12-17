@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Make a test image: a fixed tree, put into a bcachefs image file by the engine's own
 # `bcachefs format --source` (no mount, no loop device, no root), its manifest
 # (scripts/tree-manifest.py) and its sha256, as OUTDIR/KIND.img, KIND.manifest, KIND.img.sha256.

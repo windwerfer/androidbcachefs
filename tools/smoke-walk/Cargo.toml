@@ -2,7 +2,7 @@
 name = "abfs-smoke-walk"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0"
+license = "GPL-2.0-only"
 publish = false
 description = "The smoke tests' read of a bcachefs image: open it read-only through the engine and walk its tree"
 

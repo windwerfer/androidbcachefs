@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Build bcachefs-tools/ = pinned upstream (UPSTREAM) + patches/*.patch.
 # Clones the pinned SHA if bcachefs-tools/ is missing. Refuses a clone with
 # changes that are not in patches/.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //! Host smoke test (roadmap goal 2): open a bcachefs image file read-only through the engine,
 //! walk every directory from the root (tools/smoke-walk), and copy each entry out to OUTDIR:
 //! directories as directories, regular files with the bytes the engine reads, symlinks with their

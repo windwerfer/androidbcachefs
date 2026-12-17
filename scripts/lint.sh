@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The lint gate: clippy on the tools/ workspace (every target, warnings are errors) and shellcheck
 # on scripts/*.sh. shellcheck (GPL-3.0, a development tool, never shipped) is downloaded once at a
 # pinned sha256 into $ABFS/toolchain, for Linux x86_64 only.

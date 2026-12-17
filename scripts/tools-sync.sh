@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Check that the tools/ workspace still builds the engine as bcachefs-tools/ (UPSTREAM + patches/)
 # does; tools/ repeats parts of upstream's set-up that a path dependency does not carry over
 # (docs/gaps.md G10, docs/pitfalls.md):

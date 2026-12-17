@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Environment to build for aarch64-linux-android; source it. The variables are
 # per target, so host builds in the same shell are unaffected.
 

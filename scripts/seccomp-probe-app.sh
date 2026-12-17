@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Build the seccomp probe as an APK without Java code, run it on the device,
 # print what it logged and uninstall it. The JDK and the SDK's build-tools and platform are
 # android-toolchain.sh's (pinned, in $ABFS/toolchain); nothing is installed on the host.

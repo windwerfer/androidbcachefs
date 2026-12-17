@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The gate: the engine crate type-checks for aarch64-linux-android.
 # usage: scripts/android-check.sh [cargo check options]
 set -euo pipefail

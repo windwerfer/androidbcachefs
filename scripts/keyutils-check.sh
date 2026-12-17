@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Check third_party/linux-keyutils against a fresh download of the crate: after the
 # differences PROVENANCE lists, only src/errors.rs may differ, and only by bionic's errno.
 # usage: scripts/keyutils-check.sh

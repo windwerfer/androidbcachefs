@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the variables set here are for the scripts that source this file
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The toolchain for the Android layer's Gradle build; source it, after lib.sh. Downloads, each at a
 # pinned sha256, into $ABFS: a JDK, Gradle, and the SDK's build-tools and platform, laid
 # out as an SDK directory for the Android Gradle plugin. Nothing is installed on the host; Gradle,

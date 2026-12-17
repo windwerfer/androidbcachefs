@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The upstream canary (ROADMAP, before goal 5; docs/gaps.md G9): does patches/ still apply to
 # upstream's newest commit, and does the result still build and read the smoke image? Works on a
 # scratch copy only, never on this checkout: $CANARY/repo is the committed tree of this repository

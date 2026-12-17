@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 package org.androidbcachefs.smoke
 
 /** The engine, through the native library built from tools/android-smoke/rust. */

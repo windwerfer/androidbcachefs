@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 //! A file's data, read through the engine's public API. Mirrors the CLI's `read()` in
 //! bcachefs-tools/src/wrappers/io.rs (at 11c35f7): the read path runs on one of the engine's
 //! tasks and the caller waits for it. Unlike the CLI's, a task that ends without a result is an
