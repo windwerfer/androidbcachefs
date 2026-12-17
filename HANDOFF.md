@@ -12,7 +12,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - Committed: A1 7d04222, A2 3aa2979 + badb658, A3 65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36,
   A7 8e96995, A8 2f54424, A9 0b6259e, A10 0eed6b8, B1 31797cb, B2 d1e5d54, B3 dc82f48,
   B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 3874c7b + 0237e35 (lint gate `scripts/lint.sh`),
-  B8 3cc9cb5, B9 a3cbdc2 + 3588cec.
+  B8 3cc9cb5, B9 a3cbdc2 + 3588cec, B10 1e51fe9 (zstd) + 9037aaf (encrypted) + 27f571e (10k
+  entries); subvolume/snapshot and older-tools images not made (G19).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -23,6 +24,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   and unused, removable.
 
 ## For the owner
+- Upstream bug found (B10, pitfalls): `bcachefs format` with a passphrase silently skips
+  `--source` (exit 0, empty filesystem). Not reported (AGENTS.md section 7).
 - Contract changes this session: jni-boundary.md Errors (a caught panic poisons the engine) and
   Threading (one engine thread that never exits, G18); contracts/README.md rule 1 (the owner hears
   of every change) and rule 2 (factual corrections need no decision); test-images.md (how images
@@ -42,5 +45,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (logs `host-smoke-fix4-b7.log`, `android-build-fix4-b7.out`). ci.sh not rerun since 2f54424.
 
 ## Exact next step
-B10 (wider test images), then B11, B12, the two owner entries (decisions.md, G17, the Kotlin
-growth rule), and `scripts/ci.sh` in the background with a log.
+B11 (`docs/licences.md`, the R22 note), then B12, the two owner entries (decisions.md, G17, the
+Kotlin growth rule), and `scripts/ci.sh` in the background with a log.

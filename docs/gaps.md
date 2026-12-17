@@ -199,3 +199,15 @@ Withdrawn: it concerned tooling outside this repository.
   the script fails when the app is gone 10 s after its result. The rule is in the
   [JNI boundary contract](contracts/jni-boundary.md) since 2026-12-16 (owner decision); the real
   app (goal 5) follows it.
+
+## G19: no test image with a subvolume or snapshot, or from older tools
+- **Status:** open.
+- The kinds of `scripts/make-test-image.sh` (smoke, compressed, encrypted, many) cover one
+  subvolume only. `bcachefs subvolume create` and `snapshot` work through an ioctl on a mounted
+  filesystem (upstream `src/commands/subvolume.rs` at 11c35f7), and `format --source` fills subvolume
+  1 only, so without a mount (test-images rule 3) there is no way to make one today. The walk also
+  reads only the root subvolume (`tools/smoke-walk`): a snapshot's dirent would need handling.
+  Needs: an offline maker built on the engine's subvolume code, or an image the owner makes with a
+  mount (as the kernel-written one in G14), and the walk following subvolume dirents.
+- An image from an older tools tag: `format --version` cannot be combined with `--source`, and
+  building an older tag is a second full engine build at another pin. Not cheap; not made.
