@@ -3,4 +3,5 @@
 /.claude/*
 /tools/android-smoke/.gradle/
 /tools/android-smoke/.kotlin/
+/tools/android-smoke/build/
 /tools/android-smoke/local.properties

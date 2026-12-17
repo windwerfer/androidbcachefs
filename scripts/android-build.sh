@@ -4,14 +4,21 @@
 # for aarch64-linux-android and the debug APK with it (tools/android-smoke), from the pinned
 # toolchain (docs/android-build.md). Checks that the library exports the JNI function the app
 # calls and needs no shared library outside NEEDED_OK. Output below $ABFS/build/android-smoke;
-# scripts/android-smoke.sh runs this first.
-# usage: scripts/android-build.sh
+# scripts/android-smoke.sh runs this first. Gradle resolves only the locked versions and checks
+# every file it downloads against tools/android-smoke/gradle/verification-metadata.xml;
+# --write-locks rewrites the lockfiles and that file instead (after a pin change; review the diff).
+# usage: scripts/android-build.sh [--write-locks]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 
-[ $# -eq 0 ] || { echo "usage: scripts/android-build.sh" >&2; exit 2; }
+GRADLE_LOCKS=()
+case "${1-}" in
+  --write-locks) GRADLE_LOCKS=(--rerun-tasks --write-locks --write-verification-metadata sha256) ;;
+  "") ;;
+  *) echo "usage: scripts/android-build.sh [--write-locks]" >&2; exit 2 ;;
+esac
 
 JNI_EXPORT=Java_org_androidbcachefs_smoke_Engine_readTree
 # What the library may link against: the system libraries every app has.
@@ -42,6 +49,6 @@ cp "$SO" "$ANDROID_SMOKE_OUT/jniLibs/arm64-v8a/"
 "$GRADLE" -q -p "$ROOT/tools/android-smoke" --no-daemon --console=plain \
   --project-cache-dir "$ANDROID_SMOKE_OUT/project-cache" -PabfsOut="$ANDROID_SMOKE_OUT" \
   -Pkotlin.project.persistent.dir="$ANDROID_SMOKE_OUT/kotlin" \
-  assembleDebug
+  "${GRADLE_LOCKS[@]}" assembleDebug
 [ -f "$ANDROID_SMOKE_APK" ] || { echo "android-build: FAIL: no APK at $ANDROID_SMOKE_APK" >&2; exit 1; }
 echo "android-build: $ANDROID_SMOKE_APK ($(stat -c %s "$ANDROID_SMOKE_APK") bytes)"

@@ -27,6 +27,15 @@ platform zips under the names the plugin looks for. platform-tools is not needed
 the build still prints `Warning: License for package Android SDK Platform-Tools not accepted.`
 (the SDK has no `licenses` directory) and passes (build logs at d04a178 and 0182aec).
 
+Every Gradle dependency, the plugins' included, is locked (`buildscript-gradle.lockfile`,
+`app/gradle.lockfile`) and every downloaded file is checked against the sha256 in
+`gradle/verification-metadata.xml`, all under `tools/android-smoke/` and committed. A file that
+does not match fails the build. After a change of the plugin, Kotlin or a dependency,
+`scripts/android-build.sh --write-locks` rewrites the three files (it reruns every task, so a
+dependency an up-to-date task would skip is still recorded); review their diff before committing.
+A failed check writes Gradle's report below `tools/android-smoke/build/` (ignored by git): the
+report's place is fixed before the build script moves the build directory.
+
 ## The Rust pin
 
 `rust-toolchain.toml` pins Rust 1.100.0 for the engine, the smoke tools and the Android target
