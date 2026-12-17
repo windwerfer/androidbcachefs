@@ -13,7 +13,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   A7 8e96995, A8 2f54424, A9 0b6259e, A10 0eed6b8, B1 31797cb, B2 d1e5d54, B3 dc82f48,
   B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 3874c7b + 0237e35 (lint gate `scripts/lint.sh`),
   B8 3cc9cb5, B9 a3cbdc2 + 3588cec, B10 1e51fe9 (zstd) + 9037aaf (encrypted) + 27f571e (10k
-  entries); subvolume/snapshot and older-tools images not made (G19).
+  entries); subvolume/snapshot and older-tools images not made (G19). B11 9724955 (licences.md,
+  scripts/licences.sh, R22 note) + 8ec53aa (SPDX `GPL-2.0-only`, notation only).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
@@ -24,6 +25,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   and unused, removable.
 
 ## For the owner
+- Contract change (B11, by the brief, R22): block-source.md *Read-only* now requires one
+  constructor for every engine open (today `read_image` in `tools/smoke-walk`).
 - Upstream bug found (B10, pitfalls): `bcachefs format` with a passphrase silently skips
   `--source` (exit 0, empty filesystem). Not reported (AGENTS.md section 7).
 - Contract changes this session: jni-boundary.md Errors (a caught panic poisons the engine) and
@@ -45,5 +48,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (logs `host-smoke-fix4-b7.log`, `android-build-fix4-b7.out`). ci.sh not rerun since 2f54424.
 
 ## Exact next step
-B11 (`docs/licences.md`, the R22 note), then B12, the two owner entries (decisions.md, G17, the
-Kotlin growth rule), and `scripts/ci.sh` in the background with a log.
+B12 (AGENTS.md reading guide, shorter closed gaps), then the two owner entries (decisions.md,
+G17, the Kotlin growth rule), and `scripts/ci.sh` in the background with a log.
