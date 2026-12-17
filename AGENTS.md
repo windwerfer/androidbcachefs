@@ -30,6 +30,18 @@ joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [REA
 | [docs/probes/](docs/probes/) | measurements on the tablet |
 | The code you will touch | read it before you edit |
 
+What to read before a kind of change, beyond the list above:
+
+| Change | Read |
+|---|---|
+| The engine, `patches/`, the pin | section 1.4, [android-build](docs/android-build.md) (*Moving the upstream pin*), upstream's `AGENTS.md`, G9 |
+| `tools/smoke-walk`, the read path | [block-source](docs/contracts/block-source.md), G10, G13 |
+| The JNI library or the Kotlin app | [jni-boundary](docs/contracts/jni-boundary.md), [code-quality](docs/contracts/code-quality.md) (Kotlin rules), section 2 (Kotlin growth) |
+| Test images, host-smoke | [test-images](docs/contracts/test-images.md), G14, G19 |
+| `scripts/`, gates, downloads | code-quality rule 7, section 3, [android-build](docs/android-build.md) |
+| A dependency (crate, Gradle, C library) | section 1.6, [licences](docs/licences.md), G15, G17 |
+| Anything on the tablet | sections 1.2 and 1.3, [test-images](docs/contracts/test-images.md), [probes](docs/probes/) |
+
 ## 1. Never break these
 
 1. **Read-only.** Nothing we build writes to a disk the user plugged in.

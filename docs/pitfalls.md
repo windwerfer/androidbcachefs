@@ -7,8 +7,17 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Cause:** the app's seccomp filter answers `io_uring_setup`, `io_uring_enter`,
   `io_uring_register`, `keyctl`, `add_key` and `request_key` with SIGSYS, not with an errno. The
   engine's fallbacks (synchronous IO, the passphrase) are reached only after the call that kills it.
-- **Fix:** on Android, do not make those calls (decision 2026-12-15, gap G1): patches 0004 and
-  0005, proved by the Android smoke test 2026-12-15. A SIGSYS handler is rejected.
+- **Where:** `IoUring::new` runs at start-up, before any filesystem is opened:
+  `os::shrinker::linux_shrinkers_init()` calls `blkdev::init()`. `request_key` is reached from
+  `fs/data/checksum.rs` only when the superblock key is passphrase-encrypted and no key was passed.
+  In the dev container `io_uring_setup` returns ENOSYS (its own seccomp filter), so the host runs
+  the synchronous path the app takes.
+- **Fix:** on Android, do not make those calls (decision 2026-12-15, gap G1): patch 0004,
+  `blkdev::init()` returns before `IoUring::new` (synchronous IO, no ring, no completion thread);
+  patch 0005, `keyring::request_key` returns ENOKEY without a syscall; the app passes keys
+  directly. `revoke_key` keeps its keyring use: only the CLI's `bcachefs set-passphrase` calls it.
+  Non-Android code is unchanged. Proved by the Android smoke test 2026-12-15. A SIGSYS handler is
+  rejected.
 - **Trap:** the adb shell user has no seccomp filter at all, so a test run with `adb shell` proves
   nothing about an app.
 

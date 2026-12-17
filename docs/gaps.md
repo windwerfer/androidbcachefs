@@ -6,33 +6,13 @@ be open), *fix planned* (with the roadmap goal that carries it), *closed* (with 
 Items marked *needs owner* wait for a decision only the owner can make.
 
 ## G1: Android's seccomp kills on io_uring and keyring syscalls
-- **Status:** closed 2026-12-15 by patches 0004 and 0005 (commit 05c9753), proved by
-  `scripts/android-smoke.sh` passing twice on the tablet at d04a178 ([works](works.md)): no SIGSYS.
-  The keyring path of 0005 is not reached on the tablet: the app reads the unencrypted image. On
-  the host (2026-12-17) the encrypted test image is read with the key passed to the engine's
-  open, and without a key it reaches `request_key` and fails cleanly ([works](works.md)).
-- **Question was:** does the app's seccomp filter return an error, so the engine's fallbacks run,
-  or kill the process?
-- **Answer:** it kills (SIGSYS) on `io_uring_setup`, `io_uring_enter`, `io_uring_register`,
-  `keyctl`, `add_key`, `request_key`. Everything else tested works. Probe and limits (one device,
-  Android 16 only, API 29 to 35 untested): [probes/seccomp.md](probes/seccomp.md).
-- **Fix:** on Android, `os/linux_user/blkdev.rs` takes synchronous IO without trying
-  `IoUring::new`; `request_key` in `os/linux_user/keyring.rs` returns ENOKEY without `keyctl`
-  (`revoke_key` in `fs/data/checksum.rs` touches the keyring too); the app passes keys directly.
-  No SIGSYS handler (decision 2026-12-15). Proven in the Android smoke test, not separately.
-- **Seen in the host smoke test** (2026-12-15, read in the code, not traced, see G13):
-  `IoUring::new` is reached at start-up, before any filesystem is opened:
-  `os::shrinker::linux_shrinkers_init()` calls `blkdev::init()`. The harness and the CLI both call
-  it first, so on Android the app would die there. In the dev container `io_uring_setup` returns
-  ENOSYS (the container has its own seccomp filter) and the engine runs synchronous IO, the path
-  goal 3 will take. `request_key` is reached only from `fs/data/checksum.rs` when the superblock key
-  is passphrase-encrypted and no key was passed; the test image is unencrypted (no crypt field;
-  crc32c checksums, no compression, block size 512, version 1.40), so it is not reached there.
-- **The patches** (2026-12-15): 0004, `blkdev::init()` returns before `IoUring::new` on Android, so
-  IO is synchronous and no ring or completion thread exists; 0005, `keyring::request_key` returns
-  ENOKEY on Android without a syscall. `revoke_key` keeps its keyring use: only the CLI's
-  `bcachefs set-passphrase` calls it. Non-Android code is unchanged. The proof is
-  `scripts/android-smoke.sh` passing on the tablet (2026-12-15, see Status).
+- **Status:** closed 2026-12-15 by patches 0004 and 0005 (05c9753), proved by
+  `scripts/android-smoke.sh` on the tablet at d04a178 ([works](works.md#android-smoke-test)): no
+  SIGSYS. Probe: [probes/seccomp.md](probes/seccomp.md); cause, code paths and fix:
+  [pitfalls](pitfalls.md#inside-an-app-io_uring-and-keyring-syscalls-kill-the-process-sigsys).
+- Left: the keyring path of 0005 is not reached on the tablet (the app reads an unencrypted
+  image). On the host the encrypted test image is read with the key passed to the engine's open,
+  and without a key reaches `request_key` and fails cleanly ([works](works.md#host-smoke-test)).
 
 ## G2: linux-keyutils upstream fix for bionic's errno
 - **Status:** open, needs owner.
@@ -192,16 +172,10 @@ Withdrawn: it concerned tooling outside this repository.
   GPL-2.0-or-later, carries an exception, or something else. Nothing is distributed meanwhile.
 
 ## G18: the app's engine thread exited while registered with RCU
-- **Status:** closed 2026-12-15 by d04a178.
-- **Seen:** the second `scripts/android-smoke.sh` run on the tablet (at 2f457c2) read the right
-  manifest, then the app died: SIGSEGV, null pointer, in liburcu's `call_rcu_thread` ->
-  `urcu_memb_synchronize_rcu` -> `wait_for_readers` (`adb logcat -d -b crash`). Not G1's class.
-- **Cause:** `linux_shrinkers_init()` registers its caller with RCU for the life of the process;
-  the app called it on a Kotlin thread that then ended ([pitfalls](pitfalls.md)).
-- **Fix:** the native library does all engine work on one thread of its own that never exits;
-  the script fails when the app is gone 10 s after its result. The rule is in the
-  [JNI boundary contract](contracts/jni-boundary.md) since 2026-12-16 (owner decision); the real
-  app (goal 5) follows it.
+- **Status:** closed 2026-12-15 by d04a178: the native library does all engine work on one thread
+  that never exits, and the script fails when the app is gone 10 s after its result. Cause and
+  fix: [pitfalls](pitfalls.md#a-thread-registered-with-rcu-must-not-exit-registered-sigsegv-in-wait_for_readers);
+  the rule: [jni-boundary](contracts/jni-boundary.md) (owner decision 2026-12-16).
 
 ## G19: no test image with a subvolume or snapshot, or from older tools
 - **Status:** open.
