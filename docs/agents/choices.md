@@ -5,6 +5,22 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-17: taken by session g10-s1
+
+- `block_source::bio::submit` prints nothing: it returns `Submitted` (`Done`, `Refused { op }`,
+  `Malformed`, `Failed(SourceError)`) after completing the bio, and its caller (S2's
+  `submit_bio`, which has the device) prints "refused" once per device. An out-of-range read stays
+  quiet, as `blkdev.rs` keeps probes quiet.
+- A bio whose segments do not add up to `bi_size` is refused (`Malformed`, `BLK_STS_IOERR`)
+  before any read.
+- One helper `bounce(len)` in `mod.rs` (`try_reserve_exact`, failure `Io(NoMemory)`) serves
+  `Aligned` and `bio::submit`; the `NoMemory` test calls it with `usize::MAX`, since a real
+  allocation failure cannot be forced in a unit test.
+- A bad geometry (block size, size 0, `blocks * block size` overflow, transfer limit 0) is
+  `OutOfRange` (errno `EINVAL`): no new error kind.
+- `bio::submit` has no unit test in S1 (building a `Bio` with segments in a test was not tried);
+  S3's fault source tests it through the engine.
+
 ## 2026-12-17: taken by session fix-5
 
 - The JNI export `Java_org_androidbcachefs_smoke_Engine_readTree` is an `unsafe extern "system"`

@@ -90,7 +90,11 @@ Withdrawn: it concerned tooling outside this repository.
   path again, read-only); it ran on the tablet in goal 3 ([works](works.md)). USB (goal 5) needs
   the source object.
 - **Direction** (owner decision 2026-12-16, "read path and block-source hook"): the hook is our own
-  patch in `patches/` first, offered upstream later, when the owner says so. Not built yet.
+  patch in `patches/` first, offered upstream later, when the owner says so. Designed in
+  [plan-g10](agents/plan-g10.md) (owner decisions D1-D9, 2026-12-17). S1 built: patch 0006 adds
+  `os/block_source/` (the trait, `SourceError` and `errno()`, range and geometry checks, `Aligned`,
+  `bio::submit`), unit-tested, called by nothing yet. S2-S4 (open, entry points, `FileSource`,
+  Android) not built.
 - File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
   the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
   not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two

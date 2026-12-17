@@ -1,0 +1,639 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Thu, 17 Dec 2026 15:50:29 +0100
+Subject: [PATCH] os: block_source, a read-only byte source
+
+A device that has no path - a USB disk read over the Android USB host
+API, a file descriptor handed in by an app - cannot be opened by
+open_by_path(). This adds what such a device is read through, for a
+user-space backend of any OS (nothing in it is Linux's):
+
+- BlockSource: size, logical block size and read_at(), nothing else -
+  no write, flush, discard or ioctl. Size and block size are checked
+  once by the source's constructor; it is closed as it drops.
+- SourceError, and errno(): the one errno each kind is for the engine.
+- check_range() (checked arithmetic, never wrapping), check_geometry(),
+  bounce() (an allocation failure an IO error, not an abort).
+- Aligned: any byte range of a device that reads whole blocks only, its
+  reads split at the device's transfer limit.
+- bio::submit(): a bio done by a source - a read by one read_at(), a
+  flush by nothing, anything else refused with BLK_STS_IOERR.
+
+Nothing calls it yet.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ os/block_source/aligned.rs | 244 +++++++++++++++++++++++++++++++++++++
+ os/block_source/bio.rs     | 100 +++++++++++++++
+ os/block_source/mod.rs     | 229 ++++++++++++++++++++++++++++++++++
+ os/linux_user/mod.rs       |   2 +
+ 4 files changed, 575 insertions(+)
+ create mode 100644 os/block_source/aligned.rs
+ create mode 100644 os/block_source/bio.rs
+ create mode 100644 os/block_source/mod.rs
+
+diff --git a/os/block_source/aligned.rs b/os/block_source/aligned.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..13247600d002f7c1fbdf44b9c5708fdc3ef99a05
+--- /dev/null
++++ b/os/block_source/aligned.rs
+@@ -0,0 +1,244 @@
++// SPDX-License-Identifier: GPL-2.0
++
++//! Byte ranges from a device that reads whole blocks only - USB mass
++//! storage, a raw disk: the covering blocks read, the part asked for copied.
++
++use super::{bounce, check_geometry, check_range, BlockSource, SourceError};
++
++/// A device that reads whole blocks only.
++pub trait BlockRead: Send + Sync {
++    /// Its block in bytes.
++    fn block_size(&self) -> u32;
++    /// How many blocks it has.
++    fn blocks(&self) -> u64;
++    /// The most blocks one read takes: its transfer limit.
++    fn max_blocks_per_read(&self) -> u32;
++    /// Whole blocks from @lba: @buf's length is a multiple of the block
++    /// size, and at most max_blocks_per_read() blocks.
++    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), SourceError>;
++}
++
++/// A BlockRead as a BlockSource: any range, read as whole blocks.
++pub struct Aligned<R> {
++    inner: R,
++    size:  u64,
++}
++
++impl<R: BlockRead> Aligned<R> {
++    /// @inner, its geometry checked: blocks times block size without
++    /// overflow, non-zero, a block size check_geometry() takes, a transfer
++    /// limit of at least one block.
++    pub fn new(inner: R) -> Result<Self, SourceError> {
++        let bs = inner.block_size();
++        let blocks = inner.blocks();
++        let size = blocks.checked_mul(u64::from(bs)).ok_or(SourceError::OutOfRange {
++            offset: 0,
++            len:    u64::from(bs),
++            size:   blocks,
++        })?;
++        check_geometry(size, bs)?;
++        if inner.max_blocks_per_read() == 0 {
++            return Err(SourceError::OutOfRange { offset: 0, len: 0, size });
++        }
++        Ok(Aligned { inner, size })
++    }
++
++    /// The device it reads.
++    pub fn inner(&self) -> &R {
++        &self.inner
++    }
++
++    /// The part of block @lba from @skip into @out, by @scratch.
++    fn read_part(&self, lba: u64, skip: usize, out: &mut [u8], scratch: &mut Option<Vec<u8>>)
++        -> Result<(), SourceError>
++    {
++        let block = match scratch {
++            Some(b) => b,
++            None    => scratch.insert(bounce(self.inner.block_size() as usize)?),
++        };
++        self.inner.read_blocks(lba, block)?;
++        out.copy_from_slice(&block[skip..skip + out.len()]);
++        Ok(())
++    }
++}
++
++impl<R: BlockRead> BlockSource for Aligned<R> {
++    fn size(&self) -> u64 {
++        self.size
++    }
++
++    fn logical_block_size(&self) -> u32 {
++        self.inner.block_size()
++    }
++
++    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError> {
++        check_range(self.size, offset, buf.len())?;
++        let bs = u64::from(self.inner.block_size());
++        let bs_bytes = self.inner.block_size() as usize;
++        let mut scratch = None;
++        let mut lba = offset / bs;
++        let mut rest = buf;
++
++        /* A partial head block */
++        let skip = (offset % bs) as usize;
++        if !rest.is_empty() && (skip != 0 || rest.len() < bs_bytes) {
++            let n = rest.len().min(bs_bytes - skip);
++            let (head, tail) = rest.split_at_mut(n);
++            self.read_part(lba, skip, head, &mut scratch)?;
++            rest = tail;
++            lba += 1;
++        }
++
++        /* The whole blocks, straight into @buf, a transfer at a time */
++        let max = self.inner.max_blocks_per_read() as usize;
++        while rest.len() >= bs_bytes {
++            let blocks = (rest.len() / bs_bytes).min(max);
++            let (piece, tail) = rest.split_at_mut(blocks * bs_bytes);
++            self.inner.read_blocks(lba, piece)?;
++            rest = tail;
++            lba += blocks as u64;
++        }
++
++        /* A partial tail block */
++        if !rest.is_empty() {
++            self.read_part(lba, 0, rest, &mut scratch)?;
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{IoCause, SourceError};
++    use super::*;
++    use std::sync::Mutex;
++
++    /// Blocks whose every byte is its device offset's, mod 251, and the reads
++    /// it was asked for: (lba, blocks).
++    struct Fake {
++        bs:     u32,
++        blocks: u64,
++        max:    u32,
++        reads:  Mutex<Vec<(u64, u64)>>,
++        fail:   Option<SourceError>,
++    }
++
++    fn byte(pos: u64) -> u8 {
++        (pos % 251) as u8
++    }
++
++    fn fake(bs: u32, blocks: u64, max: u32) -> Fake {
++        Fake { bs, blocks, max, reads: Mutex::new(Vec::new()), fail: None }
++    }
++
++    impl BlockRead for Fake {
++        fn block_size(&self) -> u32 { self.bs }
++        fn blocks(&self) -> u64 { self.blocks }
++        fn max_blocks_per_read(&self) -> u32 { self.max }
++
++        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), SourceError> {
++            let bs = u64::from(self.bs);
++            let n = buf.len() as u64 / bs;
++            assert_eq!(buf.len() as u64 % bs, 0, "a read of part of a block");
++            assert!(n >= 1 && n <= u64::from(self.max), "a read of {n} blocks");
++            assert!(lba + n <= self.blocks, "a read past the end");
++            self.reads.lock().unwrap().push((lba, n));
++            if let Some(e) = &self.fail {
++                return Err(e.clone());
++            }
++            for (i, b) in buf.iter_mut().enumerate() {
++                *b = byte(lba * bs + i as u64);
++            }
++            Ok(())
++        }
++    }
++
++    fn read(src: &Aligned<Fake>, offset: u64, len: usize) -> Vec<(u64, u64)> {
++        src.inner().reads.lock().unwrap().clear();
++        let mut buf = vec![0xaa; len];
++        src.read_at(offset, &mut buf).unwrap();
++        for (i, b) in buf.iter().enumerate() {
++            assert_eq!(*b, byte(offset + i as u64), "byte {i} of {len} at {offset}");
++        }
++        src.inner().reads.lock().unwrap().clone()
++    }
++
++    #[test]
++    fn whole_blocks() {
++        let src = Aligned::new(fake(512, 64, 128)).unwrap();
++        assert_eq!(src.size(), 64 * 512);
++        assert_eq!(src.logical_block_size(), 512);
++        assert_eq!(read(&src, 0, 512), [(0, 1)]);
++        assert_eq!(read(&src, 1024, 4096), [(2, 8)]);
++        assert_eq!(read(&src, 0, 64 * 512), [(0, 64)]);
++    }
++
++    #[test]
++    fn head_middle_tail() {
++        let src = Aligned::new(fake(4096, 16, 128)).unwrap();
++        /* head only, inside one block */
++        assert_eq!(read(&src, 100, 200), [(0, 1)]);
++        /* head to the block's end */
++        assert_eq!(read(&src, 4000, 96), [(0, 1)]);
++        /* head and tail, no middle */
++        assert_eq!(read(&src, 4000, 200), [(0, 1), (1, 1)]);
++        /* head, middle, tail */
++        assert_eq!(read(&src, 4096 + 10, 3 * 4096), [(1, 1), (2, 2), (4, 1)]);
++        /* aligned start, tail */
++        assert_eq!(read(&src, 8192, 4096 + 1), [(2, 1), (3, 1)]);
++        /* less than a block at a block's start */
++        assert_eq!(read(&src, 8192, 1), [(2, 1)]);
++        /* the last byte */
++        assert_eq!(read(&src, 16 * 4096 - 1, 1), [(15, 1)]);
++        /* nothing */
++        assert!(read(&src, 16 * 4096, 0).is_empty());
++    }
++
++    #[test]
++    fn split_at_transfer_limit() {
++        let src = Aligned::new(fake(512, 100, 8)).unwrap();
++        assert_eq!(read(&src, 0, 8 * 512), [(0, 8)]);
++        assert_eq!(read(&src, 0, 9 * 512), [(0, 8), (8, 1)]);
++        assert_eq!(read(&src, 0, 20 * 512), [(0, 8), (8, 8), (16, 4)]);
++        assert_eq!(read(&src, 1, 17 * 512), [(0, 1), (1, 8), (9, 8), (17, 1)]);
++
++        let one = Aligned::new(fake(512, 4, 1)).unwrap();
++        assert_eq!(read(&one, 0, 4 * 512), [(0, 1), (1, 1), (2, 1), (3, 1)]);
++    }
++
++    #[test]
++    fn out_of_range_reads_nothing() {
++        let src = Aligned::new(fake(512, 4, 8)).unwrap();
++        let mut buf = [0; 2];
++        assert_eq!(src.read_at(2047, &mut buf),
++                   Err(SourceError::OutOfRange { offset: 2047, len: 2, size: 2048 }));
++        assert_eq!(src.read_at(u64::MAX, &mut buf),
++                   Err(SourceError::OutOfRange { offset: u64::MAX, len: 2, size: 2048 }));
++        assert!(src.inner().reads.lock().unwrap().is_empty());
++    }
++
++    #[test]
++    fn errors_pass_through() {
++        let mut f = fake(512, 4, 8);
++        f.fail = Some(SourceError::Gone);
++        let src = Aligned::new(f).unwrap();
++        let mut buf = [0; 10];
++        assert_eq!(src.read_at(3, &mut buf), Err(SourceError::Gone));
++        assert_eq!(src.read_at(0, &mut [0; 1024]), Err(SourceError::Gone));
++
++        let mut f = fake(512, 4, 8);
++        f.fail = Some(SourceError::Io(IoCause::Sense { key: 3, asc: 0x11, ascq: 0 }));
++        let src = Aligned::new(f).unwrap();
++        assert_eq!(src.read_at(0, &mut buf), Err(SourceError::Io(IoCause::Sense { key: 3, asc: 0x11, ascq: 0 })));
++    }
++
++    #[test]
++    fn geometry_checked() {
++        assert!(Aligned::new(fake(512, 0, 8)).is_err());
++        assert!(Aligned::new(fake(520, 4, 8)).is_err());
++        assert!(Aligned::new(fake(256, 4, 8)).is_err());
++        assert!(Aligned::new(fake(512, 4, 0)).is_err());
++        assert!(Aligned::new(fake(4096, u64::MAX / 2, 8)).is_err());
++        assert!(Aligned::new(fake(4096, u64::MAX / 4096, 8)).is_ok());
++    }
++}
+diff --git a/os/block_source/bio.rs b/os/block_source/bio.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..20031b34cf9fad23c638664f5af1af4bcabe57c7
+--- /dev/null
++++ b/os/block_source/bio.rs
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0
++
++//! A bio done by a block source: a read by read_at(), a flush by nothing -
++//! nothing was written - and anything else refused. Synchronous: the bio's
++//! endio runs before submit() returns.
++
++use super::{bounce, check_range, BlockSource, SourceError};
++use crate::c;
++use crate::os::bio::Bio;
++
++/// What became of a bio: its block status says it to the engine, this to
++/// the caller, which says what it wants of it to the user.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Submitted {
++    /// Read, or a flush with nothing to do
++    Done,
++    /// A write, a discard or another op a read-only source doesn't do
++    Refused { op: u32 },
++    /// Segments not adding up to the bio's size
++    Malformed,
++    /// The source's error
++    Failed(SourceError),
++}
++
++/// @bio done by @src, and completed.
++///
++/// # Safety
++/// @bio is ours, ready, and nothing touches it till its endio - which this
++/// calls, so nothing of it is used after.
++pub unsafe fn submit(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {
++    let op = unsafe { (*bio).bi_opf } & ((1 << c::REQ_OP_BITS) - 1);
++
++    /*
++     * A flush, and a read's REQ_PREFLUSH or REQ_FUA: nothing was written, so
++     * there's nothing to make durable.
++     */
++    let ret = match op {
++        c::req_op_REQ_OP_READ  => unsafe { read(bio, src) },
++        c::req_op_REQ_OP_FLUSH => Submitted::Done,
++        _                      => Submitted::Refused { op },
++    };
++
++    if ret != Submitted::Done {
++        unsafe { (*bio).bi_status = c::BLK_STS_IOERR };
++    }
++    unsafe { crate::os::bio::sys::endio(bio) };
++    ret
++}
++
++/// @bio's range read from @src: into its one segment, or through one bounce
++/// for several, so the source sees one read per bio.
++unsafe fn read(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {
++    let b = unsafe { &*bio };
++    let len = b.bi_iter.bi_size as usize;
++    let Some(offset) = b.bi_iter.bi_sector.checked_mul(512) else {
++        return Submitted::Failed(SourceError::OutOfRange { offset: u64::MAX, len: len as u64, size: src.size() });
++    };
++    if let Err(e) = check_range(src.size(), offset, len) {
++        return Submitted::Failed(e);
++    }
++
++    let range = || unsafe { Bio::from_raw(bio) }.range();
++    let (mut segs, mut total) = (0usize, 0usize);
++    for chunk in range() {
++        segs += 1;
++        total = total.saturating_add(chunk.len() as usize);
++    }
++    if total != len {
++        return Submitted::Malformed;
++    }
++
++    let res = match segs {
++        0 => Ok(()),
++        1 => match range().into_iter().next() {
++            Some(chunk) => chunk.with_mapped(|p, n| {
++                /* SAFETY: the bio's segment, @n bytes mapped at @p, ours till endio */
++                src.read_at(offset, unsafe { core::slice::from_raw_parts_mut(p, n) })
++            }),
++            None => return Submitted::Malformed,
++        },
++        _ => bounce(len).and_then(|mut buf| {
++            src.read_at(offset, &mut buf)?;
++            let mut done = 0;
++            for chunk in range() {
++                chunk.with_mapped(|p, n| {
++                    if let Some(part) = buf.get(done..done + n) {
++                        /* SAFETY: as above; @part is @n bytes of @buf */
++                        unsafe { core::ptr::copy_nonoverlapping(part.as_ptr(), p, n) };
++                    }
++                    done += n;
++                });
++            }
++            Ok(())
++        }),
++    };
++    match res {
++        Ok(()) => Submitted::Done,
++        Err(e) => Submitted::Failed(e),
++    }
++}
+diff --git a/os/block_source/mod.rs b/os/block_source/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a277b5016218a973d6823e91e02c409044c052c
+--- /dev/null
++++ b/os/block_source/mod.rs
+@@ -0,0 +1,229 @@
++// SPDX-License-Identifier: GPL-2.0
++
++//! A block source: where a device's bytes come from when the engine is given
++//! a reader instead of a path - read-only, nothing but reads. Nothing here is
++//! an OS's: a user-space backend of any OS includes it as it is.
++
++pub mod aligned;
++pub mod bio;
++
++use crate::util::alloc::Arc;
++use crate::util::errno::Errno;
++use core::fmt;
++use std::ffi::CString;
++
++pub use aligned::{Aligned, BlockRead};
++
++/// Where the engine's bytes come from: read-only, nothing but reads. It's
++/// closed as its last holder drops it.
++pub trait BlockSource: Send + Sync {
++    /// Its length in bytes: fixed, checked when it was made.
++    fn size(&self) -> u64;
++    /// Its logical block in bytes: a power of two, at least 512, checked when
++    /// it was made.
++    fn logical_block_size(&self) -> u32;
++    /// @buf filled from byte @offset, whole, or an error: any offset, any
++    /// length.
++    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError>;
++}
++
++/// Why a source failed: errno() is what the engine sees of it, Display what
++/// a user does.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum SourceError {
++    /// [@offset, @offset + @len) isn't inside @size
++    OutOfRange { offset: u64, len: u64, size: u64 },
++    Io(IoCause),
++    /// The file or device is no longer there
++    Gone,
++    Timeout,
++    /// The device or the system refused access
++    Refused,
++}
++
++/// What an Io error was.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum IoCause {
++    /// The OS's error number
++    Os(i32),
++    /// SCSI sense data
++    Sense { key: u8, asc: u8, ascq: u8 },
++    /// The medium ended @done bytes into the range
++    Short { done: u64 },
++    /// A bounce buffer couldn't be had
++    NoMemory,
++}
++
++/// The one errno a source's error is, for the engine.
++pub fn errno(e: &SourceError) -> Errno {
++    match e {
++        SourceError::OutOfRange { .. }            => Errno::EINVAL,
++        SourceError::Io(_) | SourceError::Timeout => Errno::EIO,
++        SourceError::Gone                         => Errno::ENODEV,
++        SourceError::Refused                      => Errno::EACCES,
++    }
++}
++
++impl From<SourceError> for Errno {
++    fn from(e: SourceError) -> Self {
++        errno(&e)
++    }
++}
++
++impl fmt::Display for IoCause {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            IoCause::Os(e) => match Errno::new(*e) {
++                Some(errno) => write!(f, "{errno}"),
++                None        => write!(f, "os error {e}"),
++            },
++            IoCause::Sense { key, asc, ascq } =>
++                write!(f, "sense key {key:#04x}, asc {asc:#04x}, ascq {ascq:#04x}"),
++            IoCause::Short { done } => write!(f, "the medium ended after {done} bytes"),
++            IoCause::NoMemory       => write!(f, "out of memory for a bounce buffer"),
++        }
++    }
++}
++
++impl fmt::Display for SourceError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            SourceError::OutOfRange { offset, len, size } =>
++                write!(f, "read of {len} bytes at {offset} is outside the source's {size} bytes"),
++            SourceError::Io(cause) => write!(f, "read error: {cause}"),
++            SourceError::Gone      => write!(f, "the device is gone"),
++            SourceError::Timeout   => write!(f, "the device did not answer in time"),
++            SourceError::Refused   => write!(f, "access refused"),
++        }
++    }
++}
++
++/// [@offset, @offset + @len) inside @size: checked arithmetic, never wrapping.
++pub fn check_range(size: u64, offset: u64, len: usize) -> Result<(), SourceError> {
++    let len = u64::try_from(len).unwrap_or(u64::MAX);
++    match offset.checked_add(len) {
++        Some(end) if end <= size => Ok(()),
++        _ => Err(SourceError::OutOfRange { offset, len, size }),
++    }
++}
++
++/// A size and block size as a source's constructor checks them: the block
++/// size a power of two, at least 512; the size non-zero. A device's blocks
++/// times its block size is the caller's checked_mul().
++pub fn check_geometry(size: u64, block_size: u32) -> Result<(), SourceError> {
++    if size == 0 || block_size < 512 || !block_size.is_power_of_two() {
++        return Err(SourceError::OutOfRange { offset: 0, len: u64::from(block_size), size });
++    }
++    Ok(())
++}
++
++/// A zeroed buffer of @len bytes, or NoMemory: an allocation failure is an
++/// IO error, not an abort.
++pub fn bounce(len: usize) -> Result<Vec<u8>, SourceError> {
++    let mut buf = Vec::new();
++    buf.try_reserve_exact(len).map_err(|_| SourceError::Io(IoCause::NoMemory))?;
++    buf.resize(len, 0);
++    Ok(buf)
++}
++
++/// A source and the name the engine prints for it: "fd:42", "usb:1-1.2".
++pub struct NamedSource {
++    pub name:   CString,
++    pub source: Arc<dyn BlockSource>,
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn range_inside() {
++        assert_eq!(check_range(4096, 0, 4096), Ok(()));
++        assert_eq!(check_range(4096, 4096, 0), Ok(()));
++        assert_eq!(check_range(4096, 1, 4095), Ok(()));
++        assert_eq!(check_range(0, 0, 0), Ok(()));
++    }
++
++    #[test]
++    fn range_one_past() {
++        assert_eq!(check_range(4096, 1, 4096),
++                   Err(SourceError::OutOfRange { offset: 1, len: 4096, size: 4096 }));
++        assert_eq!(check_range(4096, 4097, 0),
++                   Err(SourceError::OutOfRange { offset: 4097, len: 0, size: 4096 }));
++    }
++
++    #[test]
++    fn range_at_u64_max() {
++        let max = u64::MAX;
++        /* ends exactly at the size */
++        assert_eq!(check_range(max, max - 10, 10), Ok(()));
++        assert_eq!(check_range(max, max, 0), Ok(()));
++        /* one past */
++        assert!(check_range(max, max - 10, 11).is_err());
++        assert!(check_range(max - 1, max - 1, 1).is_err());
++        /* would wrap */
++        assert_eq!(check_range(max, max, 1),
++                   Err(SourceError::OutOfRange { offset: max, len: 1, size: max }));
++        assert!(check_range(max, max - 1, usize::MAX).is_err());
++        #[cfg(target_pointer_width = "64")]
++        assert!(check_range(max, 1, usize::MAX).is_err());
++    }
++
++    #[test]
++    fn errno_table() {
++        let table = [
++            (SourceError::OutOfRange { offset: 0, len: 1, size: 0 }, Errno::EINVAL),
++            (SourceError::Io(IoCause::Os(5)), Errno::EIO),
++            (SourceError::Io(IoCause::Sense { key: 3, asc: 0x11, ascq: 0 }), Errno::EIO),
++            (SourceError::Io(IoCause::Short { done: 7 }), Errno::EIO),
++            (SourceError::Io(IoCause::NoMemory), Errno::EIO),
++            (SourceError::Gone, Errno::ENODEV),
++            (SourceError::Timeout, Errno::EIO),
++            (SourceError::Refused, Errno::EACCES),
++        ];
++        for (e, want) in table {
++            assert_eq!(errno(&e).get(), want.get(), "{e:?}");
++            assert_eq!(Errno::from(e).get(), want.get());
++        }
++    }
++
++    #[test]
++    fn display_every_kind() {
++        let all = [
++            SourceError::OutOfRange { offset: 1, len: 2, size: 3 },
++            SourceError::Io(IoCause::Os(5)),
++            SourceError::Io(IoCause::Os(0)),
++            SourceError::Io(IoCause::Sense { key: 3, asc: 0x11, ascq: 0 }),
++            SourceError::Io(IoCause::Short { done: 7 }),
++            SourceError::Io(IoCause::NoMemory),
++            SourceError::Gone,
++            SourceError::Timeout,
++            SourceError::Refused,
++        ];
++        for e in all {
++            assert!(!e.to_string().is_empty());
++        }
++    }
++
++    #[test]
++    fn bounce_no_memory() {
++        assert_eq!(bounce(usize::MAX), Err(SourceError::Io(IoCause::NoMemory)));
++        assert_eq!(bounce(16), Ok(vec![0; 16]));
++        assert_eq!(bounce(0), Ok(Vec::new()));
++    }
++
++    #[test]
++    fn geometry() {
++        assert_eq!(check_geometry(1 << 20, 512), Ok(()));
++        assert_eq!(check_geometry(1, 4096), Ok(()));
++        assert_eq!(check_geometry(u64::MAX, 1 << 31), Ok(()));
++        /* not a power of two */
++        assert!(check_geometry(1 << 20, 520).is_err());
++        assert!(check_geometry(1 << 20, 3 * 512).is_err());
++        /* below 512 */
++        assert!(check_geometry(1 << 20, 256).is_err());
++        assert!(check_geometry(1 << 20, 0).is_err());
++        /* size 0 */
++        assert!(check_geometry(0, 512).is_err());
++    }
++}
+diff --git a/os/linux_user/mod.rs b/os/linux_user/mod.rs
+index c2239f791f62f37bb00379c457a0ce5fa7c49096..6f5eb6ad5e6800ca74c297337df1cfbf934f6c06 100644
+--- a/os/linux_user/mod.rs
++++ b/os/linux_user/mod.rs
+@@ -5,6 +5,8 @@ pub mod alloc_tag;
+ #[path = "../bio/mod.rs"]
+ pub mod bio;
+ pub mod blkdev;
++#[path = "../block_source/mod.rs"]
++pub mod block_source;
+ pub mod c;
+ pub mod checksum;
+ pub mod compress;
