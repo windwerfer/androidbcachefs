@@ -1,18 +1,35 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# Make the smoke-test image: a fixed tree, put into a bcachefs image file by the engine's own
+# Make a test image: a fixed tree, put into a bcachefs image file by the engine's own
 # `bcachefs format --source` (no mount, no loop device, no root), its manifest
-# (scripts/tree-manifest.py) and its sha256. Unencrypted, default options. Rebuilds from
-# scratch on every run. Rules: docs/contracts/test-images.md.
-# usage: scripts/make-test-image.sh [OUTDIR]   (default $ABFS/images/smoke; ABFS defaults to /var/tmp/abfs)
+# (scripts/tree-manifest.py) and its sha256, as OUTDIR/KIND.img, KIND.manifest, KIND.img.sha256.
+# Rebuilds from scratch on every run. Rules: docs/contracts/test-images.md. The kinds:
+#   smoke       the smoke tree, default options
+#   compressed  the smoke tree and compressible files, zstd compression
+# usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]
+#        (KIND defaults to smoke, OUTDIR to $ABFS/images/KIND; ABFS defaults to /var/tmp/abfs)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
-OUT=${1:-$ABFS/images/smoke}
+USAGE="usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]"
+KIND=smoke
+if [ "${1-}" = --kind ]; then
+  [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
+  KIND=$2
+  shift 2
+fi
+[ $# -le 1 ] || { echo "$USAGE" >&2; exit 2; }
+OUT=${1:-$ABFS/images/$KIND}
 IMAGE_MIB=64
 UUID=8a3c1e52-6b0d-4c3f-9f1e-0123456789ab
-LABEL=abfs-smoke
+LABEL=abfs-$KIND
+# What each kind adds to the smoke tree (the Python below), and its format options.
+case "$KIND" in
+  smoke) FORMAT_OPTS=() ;;
+  compressed) FORMAT_OPTS=(--compression=zstd) ;;
+  *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
+esac
 
 case "$OUT" in
   "$ABFS"/*|/tmp/*) ;;
@@ -29,9 +46,9 @@ mkdir -p "$OUT/tree"
 TREE=$OUT/tree
 
 # The tree. Pseudo-random data is SHAKE-256 of a fixed seed: the same bytes on every host.
-python3 -I - "$TREE" <<'EOF'
+python3 -I - "$TREE" "$KIND" <<'EOF'
 import hashlib, os, sys
-tree = sys.argv[1]
+tree, kind = sys.argv[1], sys.argv[2]
 def put(path, data):
     full = os.path.join(tree, path)
     os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -51,11 +68,18 @@ put("grüße-日本.txt", "Grüße, 日本\n".encode())
 os.symlink("hello.txt", os.path.join(tree, "link-to-hello"))
 # Every bcachefs has an empty lost+found from format; copying skips the source's.
 os.mkdir(os.path.join(tree, "lost+found"))
+if kind == "compressed":
+    # Text that compresses well, over several of the engine's extents; and a file that does not.
+    lines = b"".join(b"line %06d: the same words again and again\n" % i for i in range(100000))
+    put("compressible/text-4m.txt", lines)
+    put("compressible/zeroes-3m.bin", bytes(3 << 20))
+    put("compressible/mixed.bin", noise("mixed", 300000) + lines[:700000])
 EOF
 
-truncate -s "${IMAGE_MIB}M" "$OUT/smoke.img"
-"$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" --source="$TREE" "$OUT/smoke.img"
+IMG=$OUT/$KIND.img
+truncate -s "${IMAGE_MIB}M" "$IMG"
+"$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" "${FORMAT_OPTS[@]}" --source="$TREE" "$IMG"
 
-python3 -I "$ROOT/scripts/tree-manifest.py" "$TREE" > "$OUT/smoke.manifest"
-sha256sum "$OUT/smoke.img" | cut -d' ' -f1 > "$OUT/smoke.img.sha256"
-echo "make-test-image: $OUT/smoke.img ($IMAGE_MIB MiB), $(wc -l < "$OUT/smoke.manifest") manifest entries"
+python3 -I "$ROOT/scripts/tree-manifest.py" "$TREE" > "$OUT/$KIND.manifest"
+sha256sum "$IMG" | cut -d' ' -f1 > "$IMG.sha256"
+echo "make-test-image: $IMG ($IMAGE_MIB MiB, $KIND), $(wc -l < "$OUT/$KIND.manifest") manifest entries"

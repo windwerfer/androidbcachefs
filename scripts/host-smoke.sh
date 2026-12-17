@@ -41,39 +41,67 @@ SMOKE=$CARGO_TARGET_DIR/release/abfs-host-smoke
 fail=0
 problem() { echo "host-smoke: FAIL: $*"; fail=1; }
 
-# run_engine IMAGE DIR: the harness on IMAGE, its tree copied to DIR/tree and its own manifest in
-# DIR/manifest.rust; prints its exit status.
+# run_engine IMAGE DIR [HARNESS_OPTION...]: the harness on IMAGE, its tree copied to DIR/tree and
+# its own manifest in DIR/manifest.rust; prints its exit status.
 run_engine() {
   local status=0
-  timeout "$TIMEOUT_S" "$SMOKE" --manifest "$2/manifest.rust" "$1" "$2/tree" > "$2/listing" 2> "$2/stderr" || status=$?
+  timeout "$TIMEOUT_S" "$SMOKE" "${@:3}" --manifest "$2/manifest.rust" "$1" "$2/tree" > "$2/listing" 2> "$2/stderr" || status=$?
   echo "$status"
 }
 
-# The image, read through the engine.
-before=$(sha256sum "$IMG" | cut -d' ' -f1)
-[ "$before" = "$(cat "$OUT/smoke.img.sha256")" ] || problem "image changed between making and reading it"
-mkdir -p "$OUT/read"
-status=$(run_engine "$IMG" "$OUT/read")
-sed 's/^/  engine: /' "$OUT/read/listing"
-tail -n 20 "$OUT/read/stderr" | sed 's/^/  stderr: /'
-if [ "$status" -ne 0 ]; then
-  problem "reading $IMG: exit $status"
-else
-  python3 -I "$ROOT/scripts/tree-manifest.py" "$OUT/read/tree" > "$OUT/read/manifest"
-  compare_manifest host-smoke "$EXPECT" "$OUT/read/manifest" || problem "what the engine read differs from $EXPECT"
-  # The Rust manifest (tools/smoke-walk, as the Android library writes it) is the Python one.
-  if cmp -s "$OUT/read/manifest" "$OUT/read/manifest.rust"; then
-    echo "host-smoke: ok: the Rust manifest is the Python manifest, byte for byte"
+# check_read NAME IMAGE EXPECT DIR [HARNESS_OPTION...]: IMAGE read through the engine into the new
+# DIR; what it read must match the manifest EXPECT, the Rust manifest the Python one, and IMAGE
+# must be unchanged.
+check_read() {
+  local name=$1 img=$2 expect=$3 dir=$4 before after status
+  shift 4
+  before=$(sha256sum "$img" | cut -d' ' -f1)
+  [ "$before" = "$(cat "$img.sha256")" ] || problem "$name: image changed between making and reading it"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  status=$(run_engine "$img" "$dir" "$@")
+  tail -n 20 "$dir/stderr" | sed "s/^/  $name stderr: /"
+  if [ "$status" -ne 0 ]; then
+    problem "$name: reading $img: exit $status"
   else
-    diff -u "$OUT/read/manifest" "$OUT/read/manifest.rust" | head -n 20 || true
-    problem "the Rust manifest differs from the Python manifest of the copy"
+    python3 -I "$ROOT/scripts/tree-manifest.py" "$dir/tree" > "$dir/manifest"
+    compare_manifest "host-smoke: $name" "$expect" "$dir/manifest" || problem "$name: what the engine read differs from $expect"
+    # The Rust manifest (tools/smoke-walk, as the Android library writes it) is the Python one.
+    if cmp -s "$dir/manifest" "$dir/manifest.rust"; then
+      echo "host-smoke: $name: ok: the Rust manifest is the Python manifest, byte for byte"
+    else
+      diff -u "$dir/manifest" "$dir/manifest.rust" | head -n 20 || true
+      problem "$name: the Rust manifest differs from the Python manifest of the copy"
+    fi
   fi
-fi
-after=$(sha256sum "$IMG" | cut -d' ' -f1)
-if [ "$before" = "$after" ]; then
-  echo "host-smoke: ok: image unchanged, sha256 $after"
+  after=$(sha256sum "$img" | cut -d' ' -f1)
+  if [ "$before" = "$after" ]; then
+    echo "host-smoke: $name: ok: image unchanged, sha256 $after"
+  else
+    problem "$name: image changed: sha256 $before before, $after after"
+  fi
+}
+
+# The image, read through the engine.
+check_read smoke "$IMG" "$EXPECT" "$OUT/read"
+sed 's/^/  engine: /' "$OUT/read/listing"
+
+# The other kinds of image (scripts/make-test-image.sh), each read the same way.
+# kind KIND [HARNESS_OPTION...]: make the image of KIND and check its read.
+kind() {
+  local kind=$1 dir=$ABFS/images/$1
+  shift
+  "$ROOT/scripts/make-test-image.sh" --kind "$kind" "$dir" | tail -n 1
+  check_read "$kind" "$dir/$kind.img" "$dir/$kind.manifest" "$dir/read" "$@"
+}
+# zstd: some extents must be compressed (bcachefs list shows them), so the read decompresses.
+kind compressed
+zstd_extents=$("$CARGO_TARGET_DIR/release/bcachefs" list -b extents "$ABFS/images/compressed/compressed.img" 2>/dev/null |
+  grep -c 'compress zstd' || true)
+if [ "$zstd_extents" -gt 0 ]; then
+  echo "host-smoke: compressed: ok: $zstd_extents extents compressed with zstd"
 else
-  problem "image changed: sha256 $before before, $after after"
+  problem "compressed: no extent is compressed with zstd"
 fi
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic
