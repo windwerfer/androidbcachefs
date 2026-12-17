@@ -96,7 +96,9 @@ Withdrawn: it concerned tooling outside this repository.
   `BLK_OPEN_WRITE` unless `nochanges` is set (`read_only` alone still opens `O_RDWR`, and falls
   back to read-only only on EACCES). With `read_only` + `nochanges` the image is opened `O_RDONLY`
   (fdinfo flags `0o100000`), without `O_DIRECT` (the engine picks `nodirect_io` for it), and the
-  journal is replayed in memory only. No patch was needed.
+  journal is replayed in memory only. No patch was needed. So read-only depends on the one
+  constructor that sets both options (`read_image` in `tools/smoke-walk`; review R22): the
+  [block-source](contracts/block-source.md#read-only) contract keeps it to one.
 - **Not proved:** nothing of the [block-source](contracts/block-source.md) trait is in that path.
   The engine's IO is `preadv` on the `BlockDevice`'s own fd (`submit_sync`, or the io_uring), its
   size `fstat`/`BLKGETSIZE64`, its block size `BLKSSZGET`.
@@ -166,7 +168,7 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G15: uniffi is not used yet; the smoke test's JNI is written by hand
 - **Status:** open, needs owner (licences): no decision yet; nothing is distributed. Decide before
-  any publication (owner, 2026-12-16, "licences").
+  any publication (owner, 2026-12-16, "licences"). Inventory: [licences](licences.md).
 - [jni-boundary](contracts/jni-boundary.md) prefers uniffi. The smoke test has one call
   (`Engine.readTree(fd): ByteArray`) over `jni-sys` (MIT OR Apache-2.0), because uniffi brings a
   bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
@@ -183,6 +185,7 @@ Withdrawn: it concerned tooling outside this repository.
 ## G17: the APK carries kotlin-stdlib (Apache-2.0)
 - **Status:** open, needs owner: no decision yet; nothing is distributed. Decide before any
   publication (owner, 2026-12-16, "licences").
+  Inventory of the APK and the library: [licences](licences.md).
 - Any Kotlin APK bundles the Kotlin standard library, Apache-2.0. The FSF holds Apache-2.0 to be
   incompatible with GPL-2.0-only; the engine is GPL-2.0. The founding decisions chose Kotlin for
   the Android layer, so this is the owner's question, not a session's: whether the app is

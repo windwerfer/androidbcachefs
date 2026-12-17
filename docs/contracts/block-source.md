@@ -1,6 +1,6 @@
 # Block-source contract
 
-> **Status:** draft · **Last updated:** 2026-12-15
+> **Status:** draft · **Last updated:** 2026-12-17
 
 A block source is where the engine's bytes come from. There are two:
 
@@ -46,6 +46,10 @@ Rules:
 - The USB source sends only commands that read the device or its state, from an allow-list kept in
   the source. A command that changes the medium is never built, so it cannot be sent by mistake.
 - Neither source holds a write handle to anything the user owns.
+- Read-only rests on one constructor: today `read_image` in `tools/smoke-walk` sets `read_only` and
+  `nochanges` before `OpenFs::open` (`read_only` alone opens the image `O_RDWR`, [gaps](../gaps.md)
+  G10) and checks every descriptor on the image in `/proc/self/fdinfo`. Every open of the engine
+  goes through one such function, never a second copy of the options.
 
 ## Error model
 
@@ -76,4 +80,5 @@ Every operation returns a `Result`. The error says which of these it is:
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-17 | none: the brief (review R22), see HANDOFF "For the owner" | Read-only: it rests on one constructor |
 | 2026-12-15 | "the contracts, first version" | First version |

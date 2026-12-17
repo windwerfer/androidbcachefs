@@ -1,0 +1,73 @@
+# Licences
+
+What the Android smoke test's native library (`libabfs_android_smoke.so`) and its APK contain,
+with the licence of each part. An inventory, not a decision: nothing is distributed, and the
+owner decides the open questions before any publication ([gaps](gaps.md) G15, G17). The Rust
+and Java lists come from `scripts/licences.sh` (cargo metadata and the Gradle lockfile); run it
+after a dependency change and update this file. Taken 2026-12-17, at upstream 11c35f7 with
+`patches/`.
+
+## Our code and the engine
+
+| Part | Licence (SPDX) | Note |
+|---|---|---|
+| This repository's code (`scripts/`, `tools/`) | `GPL-2.0-only` | the app follows the engine (AGENTS.md section 1.6) |
+| bcachefs-tools at the pin, and `patches/` (crates `bcachefs-kernel`, `-errno`, `-futex`, `-shim`, `-vstructs`) | `GPL-2.0-only` | `COPYING` is GPL v2; the files say `GPL-2.0`, the old id for the same; the crates' `Cargo.toml` name none |
+| `pin-init` (the kernel's, vendored by upstream under `os/linux_kernel/vendor/pin-init`) | `Apache-2.0 OR MIT` | its sources' SPDX lines; upstream's `Cargo.toml` for it carries a `GPL-2.0` comment |
+| `third_party/linux-keyutils` 0.2.6, with one change ([PROVENANCE](../third_party/linux-keyutils/PROVENANCE)) | `Apache-2.0 OR MIT` | |
+
+## Rust crates linked into the .so
+
+63 crates reach the library as normal dependencies for `aarch64-linux-android` (the linker may
+drop unused code; this counts what can be linked). Apart from the parts above, every one is
+under a permissive licence, each expression offering MIT:
+
+| Licence (as the crate states it) | Crates |
+|---|---|
+| `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 47, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, num-traits (upstream's git fork) |
+| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linux-raw-sys, rustix |
+| `MIT` | owo-colors, twox-hash |
+| `0BSD OR MIT OR Apache-2.0` | adler2 |
+| `BSD-2-Clause OR Apache-2.0 OR MIT` | zerocopy |
+| `MIT OR Zlib OR Apache-2.0` | miniz_oxide |
+| `Unlicense OR MIT` | memchr |
+
+Build time only, not in the library: 14 proc-macro crates and their dependencies (syn, quote,
+proc-macro2, unicode-ident `(MIT OR Apache-2.0) AND Unicode-3.0`, bitfield-struct and nestify
+`MIT`, upstream's `bcachefs-cstruct-macros` and `pin-init-internal`, and others `MIT OR
+Apache-2.0`). The full lists, crate by crate: `scripts/licences.sh`.
+
+## Linked from the toolchain
+
+| Part | Licence (SPDX) | How |
+|---|---|---|
+| Rust's standard library (1.100.0) | `MIT OR Apache-2.0` | static |
+| LLVM libunwind and compiler-rt builtins, from NDK r27c | `Apache-2.0 WITH LLVM-exception` | static (the library defines `_Unwind_*`) |
+| libc, libdl, libz (the device's) | Android's system libraries | dynamic, not in the APK (`android-build.sh` checks the `NEEDED` list) |
+
+## C libraries linked statically
+
+Built by `scripts/android-deps.sh` from the pinned sources; licences from their `LICENSE` files.
+
+| Library | Version | Licence (SPDX) | Note |
+|---|---|---|---|
+| liburcu (`urcu`, `urcu-common`) | 0.15.3 | `LGPL-2.1-or-later` | static linking into a GPL-2.0 program is allowed: the LGPL lets the work be conveyed under the GPL |
+| lz4 (the library) | 1.10.0 | `BSD-2-Clause` | |
+| zstd | 1.5.7 | `BSD-3-Clause OR GPL-2.0-only` | |
+
+## The APK
+
+| Part | Licence (SPDX) | Note |
+|---|---|---|
+| The app's Kotlin (2 files) and resources | `GPL-2.0-only` | |
+| `org.jetbrains.kotlin:kotlin-stdlib` 2.5.0 | `Apache-2.0` | G17: Apache-2.0 with GPL-2.0-only is the open question |
+| `org.jetbrains:annotations` 13.0 | `Apache-2.0` | annotations only |
+| `libabfs_android_smoke.so` | as above | |
+
+No AndroidX library is in the APK. The Kotlin layer's size and the APK's runtime libraries are
+printed by `scripts/licences.sh`; their growth goes to the owner (AGENTS.md section 2).
+
+## Not distributed
+
+The development tools are not shipped and are not in this inventory: the JDK, Gradle, the
+Android Gradle plugin, the SDK and NDK, shellcheck (GPL version 3), Python.
