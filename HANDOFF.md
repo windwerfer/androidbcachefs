@@ -11,13 +11,16 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   No device in either session: `scripts/android-smoke.sh` not run.
 - Committed: A1 7d04222, A2 3aa2979 + badb658, A3 65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36,
   A7 8e96995, A8 2f54424, A9 0b6259e, A10 0eed6b8, B1 31797cb, B2 d1e5d54, B3 dc82f48,
-  B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 3874c7b + 0237e35 (lint gate `scripts/lint.sh`).
+  B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 3874c7b + 0237e35 (lint gate `scripts/lint.sh`),
+  B8 3cc9cb5, B9 a3cbdc2 + 3588cec.
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
 - Canary (B6), 2026-12-16 at 4e07444: upstream HEAD 66f0d49, 546 commits after the pin; patch 0001
   conflicts in `Cargo.toml` (upstream rewrote its `[patch.crates-io]` table). gaps.md G9.
 - Uncommitted: none. shellcheck v0.10.0 is fetched by `scripts/lint.sh` (GPL-3.0, dev-only).
+- The NDK now lives in `$ABFS/toolchain/ndk-r27c` (B9); the hand-made `$ABFS/ndk` is identical
+  and unused, removable.
 
 ## For the owner
 - Contract changes this session: jni-boundary.md Errors (a caught panic poisons the engine) and
@@ -39,5 +42,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (logs `host-smoke-fix4-b7.log`, `android-build-fix4-b7.out`). ci.sh not rerun since 2f54424.
 
 ## Exact next step
-B8 (Gradle verification metadata and locking), then B9-B12, the two owner entries (decisions.md,
-G17, the Kotlin growth rule), and `scripts/ci.sh` in the background with a log.
+B10 (wider test images), then B11, B12, the two owner entries (decisions.md, G17, the Kotlin
+growth rule), and `scripts/ci.sh` in the background with a log.

@@ -85,3 +85,10 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Seen:** 2026-12-15, cold target: the release CLI took 13 min 41 s, the harness 4 min 42 s;
   warm, the whole script ran in about 6 s.
 - **Fix:** run it cold in the background with its log, as android-check.sh.
+
+## A comment that starts with "shellcheck" is a directive
+- **Seen:** 2026-12-17, a3cbdc2: a wrapped comment in `scripts/lib.sh` began a line with
+  `# shellcheck downloads ...`; shellcheck parsed it as a directive (SC1073) and gave up on lib.sh
+  in every script that sources it.
+- **Fix:** never start a comment line with the word `shellcheck` unless it is a directive;
+  `scripts/lint.sh` catches it (3588cec).
