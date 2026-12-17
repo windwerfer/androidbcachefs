@@ -7,6 +7,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=/dev/null
 . "$ABFS/env.sh"
+# The compiler and archiver for the C code, from env.sh; named here so a missing one fails clearly.
+CC_aarch64_linux_android=${CC_aarch64_linux_android:?"not set by $ABFS/env.sh"}
+AR_aarch64_linux_android=${AR_aarch64_linux_android:?"not set by $ABFS/env.sh"}
 
 SYSROOT=$ABFS/sysroot
 export PKG_CONFIG_ALLOW_CROSS_aarch64_linux_android=1

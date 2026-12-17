@@ -64,6 +64,12 @@ The image's own bytes differ from run to run (format is not byte-reproducible); 
 manifest do not. Not proved: the [block-source](contracts/block-source.md) trait (G10), the
 syscalls the read path issues (G13). Android: see [Android smoke test](#android-smoke-test).
 
+## Lint
+
+| Fact | Command | Where, when |
+|---|---|---|
+| The `tools/` workspace (every target) has no clippy warning, and `scripts/*.sh` (19 scripts) have no shellcheck finding (shellcheck 0.10.0, clippy 0.1.100) | `scripts/lint.sh` (exit 0; inside `scripts/ci.sh`) | dev container, 2026-12-17, at 7174130 plus the gate (log `/var/tmp/abfs/logs/lint-fix5.log`) |
+
 ## Upstream canary
 
 | Fact | Command | Where, when |

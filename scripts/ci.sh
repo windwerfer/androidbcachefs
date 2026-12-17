@@ -19,13 +19,15 @@ host_check() {
   cd "$ROOT/bcachefs-tools" && cargo check --locked -p bcachefs-kernel
 }
 
-# NAME COMMAND...: in the order they run. android-check applies patches/, which host-check needs.
+# NAME COMMAND...: in the order they run. android-check applies patches/, which host-check and
+# lint need.
 GATES=(
   "docs-check $ROOT/scripts/docs-check.sh"
   "keyutils-check $ROOT/scripts/keyutils-check.sh"
   "android-check $ROOT/scripts/android-check.sh"
   "android-build $ROOT/scripts/android-build.sh"
   "host-check host_check"
+  "lint $ROOT/scripts/lint.sh"
   "host-smoke $ROOT/scripts/host-smoke.sh"
 )
 

@@ -128,7 +128,7 @@ else
   crashes=$("$ADB" logcat -d -b crash -T "$since" | grep -F "$PKG" || true)
 fi
 if [ -n "$crashes" ]; then
-  sed 's/^/  crash: /' <<<"$crashes"
+  printf '%s\n' "$crashes" | sed 's/^/  crash: /'
   problem "the app crashed (pid ${pid:-unknown})"
 fi
 "$ADB" logcat -d -v raw -T "$since" -s "$TAG" | sed 's/^/  logcat: /'

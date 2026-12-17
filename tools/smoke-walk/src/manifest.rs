@@ -46,7 +46,7 @@ impl Manifest {
     /// a newline.
     pub fn into_bytes(mut self) -> Vec<u8> {
         self.0.sort();
-        self.0.into_iter().flat_map(|(_, line)| line.into_iter().chain([b'\n'])).collect()
+        self.0.into_iter().flat_map(|(_, line)| line.into_iter().chain(*b"\n")).collect()
     }
 }
 

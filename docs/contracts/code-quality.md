@@ -77,8 +77,10 @@ The Android layer is thin: USB permission, the DocumentsProvider and the UI.
 ## Gates
 
 The Android toolchain's pins (JDK, Gradle, AGP, Kotlin, SDK, minSdk 29) are in
-[docs/android-build.md](../android-build.md). There are no Kotlin gates yet: no formatter and no
-lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md section 3, and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
+[docs/android-build.md](../android-build.md). Rust in `tools/` passes `cargo clippy` with warnings
+as errors, and `scripts/*.sh` pass shellcheck (`scripts/lint.sh`). There are no Kotlin gates yet:
+no formatter and no lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md
+section 3, and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
 
 ## How a change is judged
 
@@ -90,5 +92,6 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-17 | factual correction | *Gates*: the lint gate (clippy, shellcheck) |
 | 2026-12-16 | factual correction; "decisions and contracts" | *Gates*: where the pins are, G16; rule 1 names choices.md as a place for a reason |
 | 2026-12-15 | "the contracts, first version" | First version, adapted from winbcachefs, plus Kotlin and shell rules |

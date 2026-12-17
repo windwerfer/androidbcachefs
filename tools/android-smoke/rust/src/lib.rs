@@ -138,14 +138,17 @@ unsafe fn throw(env: *mut JNIEnv, msg: &str) {
 }
 
 /// `Engine.readTree(fd: Int): ByteArray`. @fd stays the caller's: it is neither kept nor closed.
+///
+/// # Safety
+/// Called by the JVM only: @env is the calling thread's JNIEnv, with no exception pending.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_androidbcachefs_smoke_Engine_readTree(
+pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_Engine_readTree(
     env: *mut JNIEnv,
     _class: jclass,
     fd: jint,
 ) -> jbyteArray {
     match unpoisoned(|| read_tree(fd)) {
-        // SAFETY: the JVM passes the calling thread's env, with no exception pending.
+        // SAFETY: as this function's.
         Ok(bytes) => unsafe { new_byte_array(env, &bytes) },
         Err(e) => {
             // SAFETY: as above.
