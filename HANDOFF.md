@@ -13,12 +13,14 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - Gates this session: `cargo test --locked -p bcachefs-kernel block_source` 13 passed;
   `cargo check --locked -p bcachefs-kernel` exit 0; `scripts/android-check.sh` exit 0 (6 patches);
   `scripts/export-patches.sh` (0001-0005 unchanged); `scripts/docs-check.sh` exit 0.
-  `scripts/ci.sh`: running when this was written (log `/var/tmp/abfs/logs/ci-g10-s1.log`).
+  `scripts/ci.sh` exit 0, "passed: 7 gates" (docs-check, keyutils-check, android-check,
+  android-build, host-check, lint, host-smoke; log `/var/tmp/abfs/logs/ci-g10-s1.log`), started
+  at 868ffab with patch 0006 already in the clone and `patches/` (committed in b3f2c89 during it).
 - `bio::submit` has no unit test (S3's fault source covers it through the engine).
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
   `org.androidbcachefs.smoke` still installed on the tablet. Canary at 4e07444: patch 0001
   conflicts in `Cargo.toml` at upstream 66f0d49 (G9). G19 images not made.
-- Uncommitted: nothing, if the commit with this text landed.
+- Uncommitted: nothing.
 
 ## For the owner
 - Nothing new from g10-s1.
