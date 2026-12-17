@@ -3,7 +3,7 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goals 1, 2 (host half) and 3 met; session fix-4 stopped by the usage limit in B7
+## State: goals 1, 2 (host half) and 3 met; session fix-5 (2026-12-17) continues from B7
 - fix-3 brief (2026-12-16): owner decisions A1-A10, then maintenance items B1-B12, one commit each.
   fix-4 (2026-12-16) continues from B6; it must also record two owner entries (G17: a UI leaving
   Kotlin becomes Rust/egui plus minimal Java glue; Kotlin growth rule: report new Kotlin files,
@@ -11,17 +11,13 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   No device in either session: `scripts/android-smoke.sh` not run.
 - Committed: A1 7d04222, A2 3aa2979 + badb658, A3 65a426d, A4 1786e72, A5 14a5dc3, A6 d675f36,
   A7 8e96995, A8 2f54424, A9 0b6259e, A10 0eed6b8, B1 31797cb, B2 d1e5d54, B3 dc82f48,
-  B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 first commit (shared Rust manifest) 3874c7b.
+  B4 0e4e6e3, B5 4e07444, B6 f87105f, B7 3874c7b + 0237e35 (lint gate `scripts/lint.sh`).
 - Not run on the tablet: fix-1's R20, fix-2's streaming, A1's poisoning, A5's uninstall. The app
   `org.androidbcachefs.smoke` was left installed by the last device run (d04a178); the next run
   removes it.
 - Canary (B6), 2026-12-16 at 4e07444: upstream HEAD 66f0d49, 546 commits after the pin; patch 0001
   conflicts in `Cargo.toml` (upstream rewrote its `[patch.crates-io]` table). gaps.md G9.
-- Uncommitted: none. B7's second commit (clippy and shellcheck gates) not started in the tree.
-  Found for it: shellcheck is not installed; release v0.10.0
-  `shellcheck-v0.10.0.linux.x86_64.tar.xz` from koalaman/shellcheck's GitHub releases has sha256
-  `6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87` (downloaded once, not kept),
-  usable through lib.sh `fetch` with strip 1. shellcheck is GPL-3.0, a dev-only tool, not shipped.
+- Uncommitted: none. shellcheck v0.10.0 is fetched by `scripts/lint.sh` (GPL-3.0, dev-only).
 
 ## For the owner
 - Contract changes this session: jni-boundary.md Errors (a caught panic poisons the engine) and
@@ -43,7 +39,5 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   (logs `host-smoke-fix4-b7.log`, `android-build-fix4-b7.out`). ci.sh not rerun since 2f54424.
 
 ## Exact next step
-B7 second commit: a lint gate (`cargo clippy --locked` on `tools/` with `RUSTC_BOOTSTRAP`, and
-shellcheck fetched as above, on `scripts/*.sh`), added to ci.sh and the AGENTS gates table. Then
-B8-B12, the two owner entries (decisions.md, G17, AGENTS.md or code-quality.md), and
-`scripts/ci.sh` in the background with a log.
+B8 (Gradle verification metadata and locking), then B9-B12, the two owner entries (decisions.md,
+G17, the Kotlin growth rule), and `scripts/ci.sh` in the background with a log.
