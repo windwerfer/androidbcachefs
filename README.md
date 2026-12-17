@@ -40,3 +40,4 @@ Contributors: [AGENTS.md](AGENTS.md).
 ## Licence
 
 GPL-2.0-only, as the engine ([LICENSE](LICENSE)). `third_party/linux-keyutils` is Apache-2.0 OR MIT.
+What the library and the APK contain, with licences: [docs/licences.md](docs/licences.md).

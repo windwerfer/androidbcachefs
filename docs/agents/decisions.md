@@ -6,6 +6,21 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-16: the Kotlin layer stays thin, and its growth is reported
+
+Owner addition to the review-1 answers. Any new Kotlin file, any growth of the Kotlin layer beyond
+the thin smoke activity, and any new AndroidX or Apache-2.0 dependency in the APK is reported in
+HANDOFF.md's "For the owner" section. Reason: the Apache-2.0 question (G17) is open, and the layer
+must stay easy to replace. The rule is in AGENTS.md section 2; `scripts/licences.sh` prints the
+Kotlin line count and the APK's libraries, and `scripts/ci.sh` prints that at its end.
+
+## 2026-12-16: licences: if the app leaves Kotlin, Rust with egui
+
+Owner addition to the "licences" answer below (G17). If the app leaves Kotlin because of the
+Apache-2.0 question, the UI becomes Rust with egui plus a minimal Java glue (USB permission, file
+picker), not Java Views. Kotlin stays while it is a thin layer and easy to replace. Recorded in
+gaps.md G17.
+
 ## 2026-12-16: CI runner: a local script first
 
 Owner decision, answering review-1 R25. First a local `scripts/ci.sh` that runs every gate that needs

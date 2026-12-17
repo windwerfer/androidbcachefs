@@ -68,6 +68,10 @@ What to read before a kind of change, beyond the list above:
 - **Report only what ran**, where and when. A flake is recorded with its numbers; never silently
   rerun a gate until it passes.
 - Keep docs in sync in the same commit as the change they describe.
+- **The Kotlin layer stays thin** (decision 2026-12-16): a new Kotlin file, growth of the Kotlin
+  layer beyond the thin smoke activity, or a new AndroidX or Apache-2.0 dependency in the APK goes
+  in HANDOFF.md's "For the owner" section. `scripts/licences.sh` prints the Kotlin line count and
+  the APK's libraries.
 - **The bcachefs-tools clone is not usable standalone**: patch 0001 points at
   `../third_party/linux-keyutils`. Build it only inside this repo, after `scripts/apply-patches.sh`.
 - **android-check.sh takes about 5 minutes cold**: run it in the background with a log

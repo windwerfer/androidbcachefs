@@ -170,6 +170,10 @@ Withdrawn: it concerned tooling outside this repository.
   incompatible with GPL-2.0-only; the engine is GPL-2.0. The founding decisions chose Kotlin for
   the Android layer, so this is the owner's question, not a session's: whether the app is
   GPL-2.0-or-later, carries an exception, or something else. Nothing is distributed meanwhile.
+- **Direction** (owner, 2026-12-16, "if the app leaves Kotlin, Rust with egui"): if the app leaves
+  Kotlin over this question, the UI becomes Rust with egui plus a minimal Java glue (USB
+  permission, file picker), not Java Views. Kotlin stays while it is thin and easy to replace;
+  its growth is reported to the owner (AGENTS.md section 2).
 
 ## G18: the app's engine thread exited while registered with RCU
 - **Status:** closed 2026-12-15 by d04a178: the native library does all engine work on one thread
