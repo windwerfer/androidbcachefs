@@ -87,8 +87,8 @@ need_adb() {
   [ -n "$ADB" ] || { echo "$(basename "$0"): no adb: set ADB or put adb on PATH (docs/android-build.md)" >&2; exit 1; }
 }
 
-# need_linux_x86_64: fails unless this is a Linux x86_64 host, the one host the pinned NDK, JDK and
-# shellcheck downloads are built for (docs/android-build.md).
+# need_linux_x86_64: fails unless this is a Linux x86_64 host, the one host the pinned downloads
+# (NDK, JDK, shellcheck) are built for (docs/android-build.md).
 need_linux_x86_64() {
   local host
   host="$(uname -s) $(uname -m)"
