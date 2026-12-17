@@ -6,6 +6,33 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-17: block-source hook, plan-g10 D1-D9
+
+Owner answers to D1-D9 of [plan-g10.md](plan-g10.md) (*Decisions for the owner*). D1-D4 and D6-D9
+follow the plan's recommendation; D5 takes the alternative. D1 and D2 are contract changes the
+owner accepted; the text of [block-source.md](../contracts/block-source.md) is updated in S3, not
+before. Reason: the plan's reasons for each; for D5, a panic poisons the engine (jni-boundary.md),
+so a source-backed device must not panic on `fd()`.
+
+- **D1 (contract change, S1):** `size()` and `logical_block_size()` are plain values, checked once
+  at construction (the constructor returns the `Result`); only `read_at` returns a `Result`.
+- **D2 (contract change, S1):** `close` is `Drop` only: the last holder's drop releases the file or
+  USB interface; a release error is logged by the source, not returned.
+- **D3 (S1):** the trait and the bio layer live in new upstream files `os/block_source/` in our
+  patch series; our sources (`FileSource`, later USB) live in our own crate `tools/block-source`.
+- **D4 (S2):** an open asking `BLK_OPEN_WRITE` on a source gets `EACCES`, so the engine's own
+  fallback retries read-only.
+- **D5 (S2):** `BlockDevice::fd()` returns `Option<BorrowedFd>` (`None` for a source-backed
+  device). No panic. The four CLI call sites (`src/commands/dump.rs`, `image.rs`,
+  `kill_btree_node.rs`, `src/wrappers/sb_display.rs`) are updated in S2.
+- **D6 (S2):** a flush bio (or `REQ_PREFLUSH`/`REQ_FUA`) on a source completes as success with no
+  IO; writes, discards and other ops fail with `BLK_STS_IOERR`.
+- **D7 (S4):** Android `FileSource` reopens `/proc/self/fd/N` with `std::fs::File::open`
+  (`O_RDONLY`, std only, no new dependency); the caller's descriptor is untouched.
+- **D8 (S3):** the block-source.md *Read-only* section is updated in S3 as a factual correction.
+- **D9 (S3):** the `Source` arm is `#[cfg(not(kernel))]`; the kernel build of `fs/` stays unchecked
+  until the hook is offered upstream.
+
 ## 2026-12-16: the Kotlin layer stays thin, and its growth is reported
 
 Owner addition to the review-1 answers. Any new Kotlin file, any growth of the Kotlin layer beyond
