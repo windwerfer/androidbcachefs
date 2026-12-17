@@ -5,6 +5,8 @@
 
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+[ -f "$ABFS/env.sh" ] ||
+  { echo "$(basename "$0"): no $ABFS/env.sh: run scripts/android-ndk.sh (docs/android-build.md)" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$ABFS/env.sh"
 # The compiler and archiver for the C code, from env.sh; named here so a missing one fails clearly.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # The lint gate: clippy on the tools/ workspace (every target, warnings are errors) and shellcheck
 # on scripts/*.sh. shellcheck (GPL-3.0, a development tool, never shipped) is downloaded once at a
-# pinned sha256 into $ABFS/toolchain. Linux x86_64 only, like the other pinned tools.
+# pinned sha256 into $ABFS/toolchain, for Linux x86_64 only.
 # usage: scripts/lint.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,6 +10,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/lib.sh"
 
 [ $# -eq 0 ] || { echo "usage: scripts/lint.sh" >&2; exit 2; }
+need_linux_x86_64
 
 SHELLCHECK_VERSION=v0.10.0
 SHELLCHECK_DIR=$ABFS/toolchain/shellcheck-$SHELLCHECK_VERSION

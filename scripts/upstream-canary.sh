@@ -23,7 +23,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export GIT_PAGER=cat GIT_EDITOR=true
 
 [ $# -eq 0 ] || { echo "usage: scripts/upstream-canary.sh" >&2; exit 2; }
-[ -f "$ABFS/env.sh" ] || { echo "upstream-canary: no $ABFS/env.sh (docs/android-build.md)" >&2; exit 1; }
+[ -f "$ABFS/env.sh" ] || { echo "upstream-canary: no $ABFS/env.sh: run scripts/android-ndk.sh" >&2; exit 1; }
 
 CANARY=${CANARY:-$ABFS/canary}
 case "$CANARY" in

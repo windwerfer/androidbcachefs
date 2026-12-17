@@ -8,6 +8,7 @@ been run is a gap ([gaps](gaps.md)), not a line here. Remove a line when it stop
 | Fact | Command | Where, when |
 |---|---|---|
 | The engine type-checks for Android (upstream 11c35f7 + `patches/`, 5 patches with G1's 0004 and 0005, linux-keyutils 0.2.6) | `scripts/android-check.sh` (exit 0) | dev container, 2026-12-15, at 561fa29 |
+| The NDK r27c zip (663 987 688 bytes, sha1 as in Google's SDK repository manifest) is fetched at a pinned sha256 and `/var/tmp/abfs/env.sh` written from it; its tree is identical (`diff -rq`) to the NDK set up by hand before; without env.sh, android-env.sh stops naming the script | `scripts/android-ndk.sh` (exit 0); `scripts/android-build.sh` without env.sh (exit 1, once) | dev container, 2026-12-17, at 3cc9cb5 plus B9 |
 | The engine type-checks for the host (x86_64), patched tree | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` (exit 0) | dev container, 2026-12-14 and 2026-12-15 |
 | The engine builds for Android and links as a shared library (API 29, `-z defs`) | by hand in session android-compile-1, not scripted | dev container, 2026-12-14 |
 | The C libraries build for Android as static PIC libraries: liburcu 0.15.3, lz4 1.10.0, zstd 1.5.7 (zlib is the NDK's) | `scripts/android-deps.sh` (inside android-check.sh) | dev container, 2026-12-14 and 2026-12-15 |

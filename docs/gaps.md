@@ -40,9 +40,8 @@ Items marked *needs owner* wait for a decision only the owner can make.
 - Needs: the owner decides whether and when the fix is offered upstream. Sessions do not file it.
 
 ## G3: the NDK setup lives only in /var/tmp/abfs/env.sh
-- **Status:** open.
-- NDK r27c and the API 29 compiler paths are set in a file outside the repo, made by hand. Needs
-  `scripts/android-ndk.sh` that downloads the NDK at a pinned sha256 and writes that file.
+- **Status:** closed 2026-12-17 by `scripts/android-ndk.sh` ([android-build](android-build.md),
+  [works](works.md#engine)).
 
 ## G4: which rust-toolchain.toml wins inside bcachefs-tools/
 - **Status:** answered 2026-12-16: the logs show it.

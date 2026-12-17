@@ -4,6 +4,10 @@ How the Android side is built today: the smoke-test app of roadmap goal 3. No An
 SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downloads everything
 into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256 (lib.sh `fetch`, the one
 download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK and SDK.
+`scripts/android-ndk.sh` does the same for the NDK and writes `/var/tmp/abfs/env.sh`, the
+environment `scripts/android-env.sh` sources (and fails without, naming the script). The pinned
+NDK, JDK and shellcheck are Linux x86_64 builds: the scripts that fetch them stop on any other
+host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 
 ## Pins
 
@@ -17,7 +21,8 @@ download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK 
 | SDK build-tools | 36.0.0 | `scripts/android-toolchain.sh` (sha256); `buildToolsVersion` in `app/build.gradle.kts` |
 | minSdk / targetSdk / compileSdk | 29 / 36 / 36 | `tools/android-smoke/app/build.gradle.kts` |
 | ABI | arm64-v8a only | `abiFilters` in `app/build.gradle.kts` |
-| NDK, Rust | r27c, see `rust-toolchain.toml` | `/var/tmp/abfs/env.sh` (by hand, [gaps](gaps.md) G3) |
+| NDK | r27c (27.2.12479018), compiler for API 29 | `scripts/android-ndk.sh` (sha256), which writes `/var/tmp/abfs/env.sh` |
+| Rust | 1.100.0 | `rust-toolchain.toml` (policy below) |
 
 The plugin and Kotlin come from Google's Maven and Maven Central at build time; Gradle keeps them
 in `/var/tmp/abfs/toolchain/gradle-home`. No Gradle wrapper is checked in: the script runs the

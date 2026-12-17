@@ -8,6 +8,7 @@
 # usage: scripts/ci.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+"$ROOT/scripts/android-ndk.sh"
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 LOG_DIR=${LOG_DIR:-$ABFS/logs/ci}

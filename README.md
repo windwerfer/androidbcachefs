@@ -24,10 +24,12 @@ Write to a disk. It also does not use root, Shizuku, FUSE or kernel modules, and
 
 ## Building
 
-Not usable by others yet: the Android toolchain is set up by hand
-([gaps](docs/gaps.md) G3). With `/var/tmp/abfs/env.sh` in place:
+On Linux x86_64 only (the pinned NDK, JDK and shellcheck are built for it). Every download is
+checked against a pinned sha256 and goes below `/var/tmp/abfs`:
 
 ```
+scripts/android-ndk.sh      # the NDK, and /var/tmp/abfs/env.sh, which the Android builds source
+scripts/ci.sh               # every gate that needs no device (it runs android-ndk.sh first)
 scripts/android-check.sh    # rebuild bcachefs-tools/ from UPSTREAM and patches/, check for Android
 scripts/host-smoke.sh       # make a test image, read it through the engine on the host
 scripts/android-smoke.sh    # the same in an app on a tablet over adb (see AGENTS.md first)
