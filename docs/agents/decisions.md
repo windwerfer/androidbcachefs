@@ -27,6 +27,10 @@ so a source-backed device must not panic on `fd()`.
   `kill_btree_node.rs`, `src/wrappers/sb_display.rs`) are updated in S2.
 - **D6 (S2):** a flush bio (or `REQ_PREFLUSH`/`REQ_FUA`) on a source completes as success with no
   IO; writes, discards and other ops fail with `BLK_STS_IOERR`.
+  - *Added 2026-12-18 22:58 CET (owner, "ok, dann der patch"):* the engine's flush, an empty
+    `REQ_OP_WRITE` with `REQ_PREFLUSH`, is treated as a flush, by a new patch (0009) in
+    `os/block_source/bio.rs` only; a write that carries data stays refused, with or without
+    `REQ_PREFLUSH`.
 - **D7 (S4):** Android `FileSource` reopens `/proc/self/fd/N` with `std::fs::File::open`
   (`O_RDONLY`, std only, no new dependency); the caller's descriptor is untouched.
 - **D8 (S3):** the block-source.md *Read-only* section is updated in S3 as a factual correction.

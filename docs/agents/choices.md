@@ -5,6 +5,14 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-18: taken by session g10-flush
+
+- Since 0009 the engine's flush (an empty `REQ_PREFLUSH` write) is done silently, like a
+  `REQ_OP_FLUSH`: it is not said, so the "op N refused" line of g10-s3 below now catches only
+  writes with data, empty writes without `REQ_PREFLUSH`, discards and other ops. No counter added.
+- The rule is `REQ_OP_WRITE`, `REQ_PREFLUSH` set, `bi_size` 0, other flags ignored: the engine's
+  two flush forms (`write_preflush` with `REQ_SYNC|REQ_IDLE|REQ_META`, `dev_flush` bare) both match.
+
 ## 2026-12-18: taken by session g10-s3
 
 - The plan's `DevRef` is named `DevSpec` (`fs/sb/io.rs`): `fs::DevRef` (`sb/members.rs`,

@@ -53,8 +53,9 @@ Through the trait the engine opens nothing itself. Read-only rests on these laye
    built, so it cannot be sent by mistake.
 2. **Open:** a device opened from a source with `BLK_OPEN_WRITE` gets `EACCES`; with `read_only`
    the engine's own fallback then opens it read-only and sets `nochanges`.
-3. **Bio:** any bio but a read or a flush fails before the source is called, and is said once per
-   device ("read-only source: op N refused").
+3. **Bio:** any bio but a read or a flush (`REQ_OP_FLUSH`, or an empty write with `REQ_PREFLUSH`,
+   the engine's flush, D6) fails before the source is called, and is said once per device
+   ("read-only source: op N refused"). A write with data is refused, `REQ_PREFLUSH` or not.
 4. **One constructor:** every open of the engine goes through one function, never a second copy of
    the options: `open_devs` in `tools/smoke-walk` sets `read_only` and `nochanges` (no write asked
    of a device, no journal replay that writes back) and calls `read_super_dev` and

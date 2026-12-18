@@ -101,8 +101,8 @@ Withdrawn: it concerned tooling outside this repository.
   `tools/block-source` (`FileSource`), smoke-walk's one constructor; host-smoke reads every image
   through `FileSource` ([works](works.md#host-smoke-test)). S4 (Android through `from_fd`) not
   built: the app still hands the engine `/proc/self/fd/N`. The engine's flush is an empty write
-  with `REQ_PREFLUSH`, which a source refuses (D6 meant it to succeed); none was sent in any read
-  measured (HANDOFF, "For the owner").
+  with `REQ_PREFLUSH`; patch 0009 completes it on a source as a flush (D6), a write with data
+  stays refused.
 - File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
   the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
   not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
