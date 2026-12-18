@@ -7,5 +7,6 @@ publish = false
 description = "Host smoke test: read a bcachefs image file through the engine, read-only, and copy its tree out"
 
 [dependencies]
+abfs-block-source = { path = "../block-source" }
 abfs-smoke-walk = { path = "../smoke-walk" }
 bcachefs-kernel = { path = "../../bcachefs-tools/fs" }

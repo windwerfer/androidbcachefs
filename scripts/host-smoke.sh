@@ -1,8 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Host smoke test (roadmap goal 2): make the test image (scripts/make-test-image.sh), read it
-# through the engine read-only (tools/host-smoke) and compare what was read with the manifest;
-# check that the image is unchanged; then feed hostile copies of it to the engine, which must
+# through the engine read-only from a block source (tools/host-smoke, tools/block-source's
+# FileSource) and compare what was read with the manifest; check that the image is unchanged and
+# that the engine opening it by its path reads the same; make the source gone mid-walk, which
+# must give an error, not a crash; then feed hostile copies of it to the engine, which must
 # give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
 # directory cycle), which must give an error. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
@@ -75,6 +77,10 @@ check_read() {
   mkdir -p "$dir"
   status=$(run_engine "$img" "$dir" "$@")
   tail -n 20 "$dir/stderr" | sed "s/^/  $name stderr: /"
+  # A write, discard or flush bio that reached a source is refused, and said (os/linux_user/blkdev.rs).
+  if grep -q "read-only source:" "$dir/stderr"; then
+    problem "$name: the engine sent a source a bio that is not a read: $(grep -m 1 "read-only source:" "$dir/stderr")"
+  fi
   if [ "$status" -ne 0 ]; then
     problem "$name: reading $img: exit $status"
   else
@@ -96,9 +102,44 @@ check_read() {
   fi
 }
 
-# The image, read through the engine.
+# The image, read through the engine from a FileSource.
 check_read smoke "$IMG" "$EXPECT" "$OUT/read"
 sed 's/^/  engine: /' "$OUT/read/listing"
+
+# The engine opening the image by its path itself (as the Android smoke test still does) reads
+# the same tree. A file's logical block differs: FileSource says 512 bytes, the path open the
+# file's st_blksize; the options the engine ended with show whether it retried buffered.
+check_read smoke-by-path "$IMG" "$EXPECT" "$OUT/read-by-path" --by-path
+if cmp -s "$OUT/read/manifest.rust" "$OUT/read-by-path/manifest.rust"; then
+  echo "host-smoke: smoke: ok: the manifest by source is the manifest by path, byte for byte"
+else
+  problem "smoke: the manifest by source differs from the manifest by path"
+fi
+for d in read read-by-path; do
+  echo "host-smoke: $d: engine $(grep -m 1 -o 'with options: .*' "$OUT/$d/stderr" || echo 'with options: (not printed)')"
+done
+
+# The source gone mid-walk (tools/host-smoke's fault source): a clean error exit (1), not a panic
+# (101), a signal or a hang. The walk's reads are counted first; the source goes at half of them.
+FAULT=$OUT/fault
+rm -rf "$FAULT"
+mkdir -p "$FAULT/count" "$FAULT/gone"
+status=$(run_engine "$IMG" "$FAULT/count" --count-reads)
+reads=$(sed -n 's/^# source reads: \([0-9]*\)$/\1/p' "$FAULT/count/listing")
+if [ "$status" -ne 0 ] || [ -z "$reads" ] || [ "$reads" -lt 2 ]; then
+  problem "fault: counting the walk's reads: exit $status, reads '${reads:-none}'"
+else
+  status=$(run_engine "$IMG" "$FAULT/gone" --gone-after $((reads / 2)))
+  said=$(grep -v '^\s*$' "$FAULT/gone/stderr" | tail -n 1 || true)
+  if [ "$status" -eq 1 ] && grep -q "^# source reads: [0-9]*, gone$" "$FAULT/gone/listing"; then
+    echo "host-smoke: fault: ok: gone after $((reads / 2)) of $reads reads: clean error: $said"
+  else
+    problem "fault: gone after $((reads / 2)) of $reads reads: exit $status (expected 1, gone): $said"
+  fi
+  if grep -q "read-only source:" "$FAULT/gone/stderr"; then
+    problem "fault: the engine sent the source a bio that is not a read: $(grep -m 1 "read-only source:" "$FAULT/gone/stderr")"
+  fi
+fi
 
 # The other kinds of image (scripts/make-test-image.sh), each read the same way.
 # kind KIND [HARNESS_OPTION...]: make the image of KIND and check its read.

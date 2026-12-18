@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The smoke tests' read of a bcachefs image (roadmap goals 2 and 3), shared by tools/host-smoke
-//! and tools/android-smoke: open the image read-only through the engine, check that every
-//! descriptor on it is read-only, and walk every directory from the root, handing each entry and
-//! what the engine reads for it to a [`Visit`]. A file's data is read as the visitor pulls it, a
+//! and tools/android-smoke: open the image read-only through the engine, from a block source
+//! ([`read_source`]) or by its path ([`read_image`]), check that every descriptor on it is
+//! read-only, and walk every directory from the root, handing each entry and what the engine reads
+//! for it to a [`Visit`]; then check that the engine wrote nothing. A file's data is read as the visitor pulls it, a
 //! piece at a time into one buffer, so a walk's memory does not depend on file sizes. [`Manifest`]
 //! turns a walk into the manifest of scripts/tree-manifest.py.
 
@@ -19,10 +20,11 @@ use bcachefs_kernel::format::Key;
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::Opts;
 use bcachefs_kernel::os::bio::io_buf;
+use bcachefs_kernel::os::kernel::WRITE;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::posix::{dirent, inode, str_hash};
-use bcachefs_kernel::sb::io::read_super;
+use bcachefs_kernel::sb::io::{read_super_dev, DevSpec};
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::alloc::Flags;
@@ -30,6 +32,7 @@ use bcachefs_kernel::util::alloc::Flags;
 mod manifest;
 mod read;
 
+pub use bcachefs_kernel::os::block_source::NamedSource;
 pub use manifest::Manifest;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -192,19 +195,19 @@ impl<V: Visit> Walk<'_, V> {
     }
 }
 
-/// Every descriptor this process holds on @image, from /proc/self, matched by device and inode:
-/// each must be read-only. None is an error, as the check would prove nothing.
-fn check_image_fds_read_only(image: &Path, visit: &mut impl Visit) -> Result<()> {
+/// Every descriptor this process holds on the image @label, the file with device and inode
+/// @identity, from /proc/self: each must be read-only. None is an error, as the check would prove
+/// nothing.
+fn check_image_fds_read_only(label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
     const O_ACCMODE: u32 = 0o3;
     const O_RDONLY: u32 = 0o0;
-    let meta = fs::metadata(image).map_err(|e| format!("{}: {e}", image.display()))?;
     let fds = fs::read_dir("/proc/self/fd").map_err(|e| format!("/proc/self/fd: {e}"))?;
     let mut found = 0;
     for fd in fds {
         let fd = fd.map_err(|e| format!("/proc/self/fd: {e}"))?.file_name();
         // A descriptor closed since the listing (read_dir's own) is not there any more.
         let Ok(target) = fs::metadata(Path::new("/proc/self/fd").join(&fd)) else { continue };
-        if (target.dev(), target.ino()) != (meta.dev(), meta.ino()) {
+        if (target.dev(), target.ino()) != identity {
             continue;
         }
         let info_path = Path::new("/proc/self/fdinfo").join(&fd);
@@ -220,40 +223,80 @@ fn check_image_fds_read_only(image: &Path, visit: &mut impl Visit) -> Result<()>
         found += 1;
     }
     if found == 0 {
-        return Err(format!("no descriptor open on {}", image.display()));
+        return Err(format!("no descriptor open on {}", label.display()));
     }
     Ok(())
 }
 
-/// The key that unlocks encrypted @image (@dev): derived from @passphrase with the scrypt
-/// parameters in its superblock, as `bcachefs unlock` derives it.
-fn passphrase_key(image: &Path, dev: &CString, opts: &mut Opts, passphrase: &[u8]) -> Result<Key> {
-    let sb = read_super(dev, opts, None).map_err(|e| engine_err("reading the superblock of", image, e))?;
+/// The key that unlocks the encrypted image @label (@dev): derived from @passphrase with the
+/// scrypt parameters in its superblock, as `bcachefs unlock` derives it.
+fn passphrase_key(label: &Path, dev: DevSpec<'_>, opts: &mut Opts, passphrase: &[u8]) -> Result<Key> {
+    let sb = read_super_dev(dev, opts, None).map_err(|e| engine_err("reading the superblock of", label, e))?;
     let crypt = sb.sb().crypt()
-        .ok_or_else(|| format!("{}: a passphrase was given, but the image is not encrypted", image.display()))?;
-    crypt.derive_passphrase(passphrase).map_err(|e| engine_err("deriving the key of", image, e))
+        .ok_or_else(|| format!("{}: a passphrase was given, but the image is not encrypted", label.display()))?;
+    crypt.derive_passphrase(passphrase).map_err(|e| engine_err("deriving the key of", label, e))
 }
 
-/// Open @image read-only through the engine, check its descriptors, walk it into @visit and close
-/// it. An encrypted image is unlocked with the key derived from @passphrase, handed to the
-/// engine's open: no keyring is asked (docs/gaps.md G1). Call [`init`] first.
-pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
-    // Read-only: nochanges opens the image O_RDONLY and issues no writes, journal replay included.
+/// The engine opened read-only on @devs, the one place its options are made (block-source.md,
+/// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
+/// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
+/// from @passphrase, handed to the engine's open: no keyring is asked (docs/gaps.md G1). @label
+/// names the image in errors. Call [`init`] first.
+fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<OpenFs> {
     let mut opts = Opts::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
 
-    let dev = CString::new(image.as_os_str().as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
-    let key = passphrase.map(|p| passphrase_key(image, &dev, &mut opts, p)).transpose()?;
-    let fs = OpenFs::open([dev.as_c_str()].into_iter(), &mut opts, key.as_ref())
-        .map_err(|e| engine_err("opening", image, e))?;
+    let first = *devs.first().ok_or_else(|| format!("{}: no device to open", label.display()))?;
+    let key = passphrase.map(|p| passphrase_key(label, first, &mut opts, p)).transpose()?;
+    OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref()).map_err(|e| engine_err("opening", label, e))
+}
 
+/// The engine opened read-only on the block sources @devs, the members of one filesystem; see
+/// [`open_devs`]. Call [`init`] first.
+pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<OpenFs> {
+    let label = devs.first().map_or_else(Default::default, |d| d.name.to_string_lossy().into_owned());
+    let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
+    open_devs(Path::new(&label), &specs, passphrase)
+}
+
+/// The sectors the engine has written to @fs's devices since it was opened, as it counts them
+/// (`io_done`, every data type).
+fn sectors_written(fs: &Fs) -> u64 {
+    fs.members().map(|ca| ca.io_done.sum().sectors[WRITE].iter().sum::<u64>()).sum()
+}
+
+/// @fs's walk from the root into @visit, after checking every descriptor on the image (@label,
+/// the file @identity) read-only, then a check that the engine wrote nothing; @fs is closed
+/// whatever the outcome.
+fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
     let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };
-    let walked = check_image_fds_read_only(image, visit).and_then(|_| {
+    let walked = check_image_fds_read_only(label, identity, visit).and_then(|_| {
         let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
             .map_err(|_| format!("no memory for a read buffer of {} bytes", read::MAX_IO_SIZE))?;
         Walk { fs: &fs, buf: &mut buf[..], seen: HashSet::new(), visit }.dir(root, Path::new(""))
     });
-    let exited = fs.exit().map_err(|e| engine_err("closing", image, e));
-    walked.and(exited)
+    let written = match sectors_written(&fs) {
+        0 => Ok(()),
+        n => Err(format!("{}: the engine wrote {n} sectors to a read-only open", label.display())),
+    };
+    let exited = fs.exit().map_err(|e| engine_err("closing", label, e));
+    walked.and(written).and(exited)
+}
+
+/// Read the image @dev, a block source on the file with device and inode @identity (its
+/// descriptors are checked read-only), through the engine: walked into @visit and closed. An
+/// encrypted image is unlocked by @passphrase. Call [`init`] first.
+pub fn read_source(dev: &NamedSource, identity: (u64, u64), passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
+    let fs = open_engine(std::slice::from_ref(dev), passphrase)?;
+    walk(fs, Path::new(&*dev.name.to_string_lossy()), identity, visit)
+}
+
+/// Read the image file @image through the engine, which opens it by its path itself: walked into
+/// @visit and closed. An encrypted image is unlocked by @passphrase. Call [`init`] first.
+pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
+    let dev = CString::new(image.as_os_str().as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
+    let meta = fs::metadata(image).map_err(|e| format!("{}: {e}", image.display()))?;
+    let fs = open_devs(image, &[DevSpec::Path(&dev)], passphrase)?;
+    walk(fs, image, (meta.dev(), meta.ino()), visit)
 }
