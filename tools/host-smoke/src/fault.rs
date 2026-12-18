@@ -56,9 +56,10 @@ mod tests {
     use std::sync::Arc;
 
     use bcachefs_kernel::c;
-    use bcachefs_kernel::os::bio::{Bio, BioSubmit};
+    use bcachefs_kernel::os::bio::{Bio, BioBox, BioSubmit, Buffer};
     use bcachefs_kernel::os::blkdev::open_source;
     use bcachefs_kernel::os::block_source::{check_range, NamedSource};
+    use bcachefs_kernel::util::errno::Errno;
 
     const SIZE: u64 = 1 << 20;
 
@@ -117,10 +118,27 @@ mod tests {
     }
 
     /// The engine's own flush is an empty write with REQ_PREFLUSH (fs/journal/write.rs,
-    /// fs/init/dev.rs): a write, so a source refuses it (docs/agents/choices.md, g10-s3).
+    /// fs/init/dev.rs): done as a flush (decisions.md, D6).
     #[test]
-    fn preflush_write_refused_without_the_source() {
-        assert_eq!(submit(c::req_op_REQ_OP_WRITE | c::REQ_PREFLUSH, 0), (false, 0));
+    fn empty_preflush_write_done_without_the_source() {
+        assert_eq!(submit(c::req_op_REQ_OP_WRITE | c::REQ_PREFLUSH, 0), (true, 0));
+    }
+
+    /// A write with data and REQ_PREFLUSH, as a journal write without a separate flush: a write.
+    #[test]
+    fn preflush_write_with_data_refused_without_the_source() {
+        let fault = Arc::new(Fault::new(Zeroes(AtomicU64::new(0)), None));
+        let named = NamedSource { name: c"fault".into(), source: fault.clone() };
+        let file = open_source(&named, c::BLK_OPEN_READ).expect("a read-only open of a source");
+        let data: &[u8] = &[0; 4096];
+        let opf = c::req_op_REQ_OP_WRITE | c::REQ_PREFLUSH | c::REQ_FUA;
+        let mut bio = BioBox::<Bio<Buffer<&[u8]>>>::new::<Errno, _>(Buffer::nr_vecs(&data), opf, |b| {
+            b.init_from(|bio| Ok(Buffer::fill(bio, data)))
+        })
+        .expect("a write bio of 4096 bytes");
+        assert_eq!(bio.raw().bi_iter.bi_size, 4096);
+        assert!(bio.submit_wait(file.bdev(), 0).is_err());
+        assert_eq!(fault.reads(), 0);
     }
 
     #[test]
