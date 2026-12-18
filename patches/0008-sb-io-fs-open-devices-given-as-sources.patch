@@ -1,0 +1,212 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Fri, 18 Dec 2026 20:45:24 +0100
+Subject: [PATCH] sb/io, fs: open devices given as sources
+
+A superblock is read from a DevSpec: a path, as before, or - in
+userspace - a NamedSource the caller opened, which blkdev::open_source()
+opens as the device. The source's name is the device's in every message.
+read_super_dev() and read_super_dev_to() take one; read_super(),
+read_super_to() and read_super_silent() keep their signatures and read a
+path through them.
+
+OpenFs::open_devs() and claim_devs() open and claim any number of
+DevSpecs; open() and claim() keep their signatures and open paths
+through them. A path is opened as before.
+
+The Source arm is not built in the kernel, which has no block sources.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ fs/fs.rs    | 22 +++++++++++++++-----
+ fs/sb/io.rs | 58 ++++++++++++++++++++++++++++++++++++++++++++---------
+ 2 files changed, 66 insertions(+), 14 deletions(-)
+
+diff --git a/fs/fs.rs b/fs/fs.rs
+index ba70ee6c626a0ea3467d5655a6e8930fa98a307d..62bd585e6aac2f1a1aeeae5c8fb5f134c03bb2ec 100644
+--- a/fs/fs.rs
++++ b/fs/fs.rs
+@@ -44,7 +44,7 @@ use crate::journal::seq_blacklist::blacklist_table_initialize;
+ use crate::locking::{Exclusive, ExclusiveGuard, Guard, Locked, LockedBy, Mutex, MutexNoio, Noio, PercpuRwsemNoio, RwSem, Shared, SharedGuard};
+ use crate::{message, prt};
+ use crate::sb::counters::{counters_init, FsCounters};
+-use crate::sb::io::{read_super_to, sb_to_fs, Holder, SbCpu, SbWriteFlags};
++use crate::sb::io::{read_super_dev_to, sb_to_fs, DevSpec, Holder, SbCpu, SbWriteFlags};
+ use crate::sb::members::{dev_to_text_short, fs_mi_field_upgrades, member_exists, DevKobjRef, DevPieces, SbMembersMut};
+ use crate::sb::version::prep_for_start;
+ use crate::util::{Printbuf, ToText};
+@@ -1047,12 +1047,24 @@ impl OpenFs {
+     /// @key unwraps the superblock's key, instead of the keyring
+     pub fn open<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
+                     key: Option<&Key>) -> Result<OpenFs, BchError> {
+-        Self::claim(devs, opts, &Holder::new()?)?.open(opts, key)
++        Self::open_devs(devs.map(DevSpec::Path), opts, key)
++    }
++
++    /// open(), of paths or block sources
++    pub fn open_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
++                         key: Option<&Key>) -> Result<OpenFs, BchError> {
++        Self::claim_devs(devs, opts, &Holder::new()?)?.open(opts, key)
+     }
+ 
+     /// The open's first half: @devs claimed for @holder, and read
+     pub fn claim<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
+                      holder: &Arc<Holder>) -> Result<Claimed, BchError> {
++        Self::claim_devs(devs.map(DevSpec::Path), opts, holder)
++    }
++
++    /// claim(), of paths or block sources
++    pub fn claim_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
++                          holder: &Arc<Holder>) -> Result<Claimed, BchError> {
+         let mut out = Printbuf::new();
+         out.indent_add_nextline(2);
+ 
+@@ -1062,15 +1074,15 @@ impl OpenFs {
+         }
+     }
+ 
+-    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
++    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
+                     holder: &Arc<Holder>, out: &mut Printbuf) -> Result<Vec<SbHandle>, BchError> {
+         if devs.len() == 0 {
+             return Err(Errcode::EINVAL_open_no_devices.into());
+         }
+ 
+         let mut sbs = Vec::with_capacity(devs.len())?;
+-        for path in devs {
+-            sbs.push(read_super_to(path, opts, Some(holder), out)?)?;
++        for dev in devs {
++            sbs.push(read_super_dev_to(dev, opts, Some(holder), out)?)?;
+         }
+         filter_dead(&mut sbs, opts, Some(out))?;
+         Ok(sbs)
+diff --git a/fs/sb/io.rs b/fs/sb/io.rs
+index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad733084b82 100644
+--- a/fs/sb/io.rs
++++ b/fs/sb/io.rs
+@@ -160,6 +160,8 @@ use crate::locking::Guard as _;
+ use crate::opts::{opt_from_sb, opt_to_text, OPTS, OPT_SHOW_FULL_LIST, OptFlags, OptId, Opts};
+ use crate::os::bio::{buf_nr_bvecs, Bio, BioBox, BioOwner, BioSubmit};
+ use crate::os::blkdev::{logical_block_size, open_by_path, BdevFile, BlockDevice};
++#[cfg(not(kernel))]
++use crate::os::block_source::NamedSource;
+ use crate::os::kernel::{ktime_get_real_seconds, NSEC_PER_SEC, READ, WRITE};
+ use crate::sb::clean::{fs_mark_clean, fs_mark_dirty};
+ use crate::sb::counters_format::SbFieldCounters;
+@@ -1401,7 +1403,27 @@ fn buffered_instead(opts: &mut Opts) -> bool {
+     }
+ }
+ 
+-fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
++/// A device to read a superblock from: a path the block layer opens, or - in
++/// userspace - a block source the caller opened.
++#[derive(Clone, Copy)]
++pub enum DevSpec<'a> {
++    Path(&'a CStr),
++    #[cfg(not(kernel))]
++    Source(&'a NamedSource),
++}
++
++impl DevSpec<'_> {
++    /// What it's called in messages: the path, or the source's name.
++    pub fn name(&self) -> &CStr {
++        match self {
++            DevSpec::Path(path) => path,
++            #[cfg(not(kernel))]
++            DevSpec::Source(src) => src.name.as_c_str(),
++        }
++    }
++}
++
++fn read_super_and_backups(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+                           err: &mut Printbuf) -> Result<SbHandle, BchError>
+ {
+     let mut sb = SbHandle::default();
+@@ -1411,7 +1433,7 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+     let enomem = |_| BchError::from(Errcode::ENOMEM_read_super);
+     io.holder = holder.map_or(core::ptr::null(), |h| Arc::into_raw(h.clone()));
+     let mut name = Vec::new();
+-    name.extend_from_slice(path.to_bytes_with_nul()).map_err(enomem)?;
++    name.extend_from_slice(dev.name().to_bytes_with_nul()).map_err(enomem)?;
+     io.sb_name = Some(name.into_boxed_slice());
+ 
+     io.mode |= open_buffered(opts);
+@@ -1430,7 +1452,11 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+         let ops = &raw const crate::init::dev::HOLDER_OPS;
+         #[cfg(not(kernel))]
+         let ops = core::ptr::null();
+-        open_by_path(path, mode, holder.cast(), ops)
++        match dev {
++            DevSpec::Path(path) => open_by_path(path, mode, holder.cast(), ops),
++            #[cfg(not(kernel))]
++            DevSpec::Source(src) => crate::os::blkdev::open_source(src, mode),
++        }
+     };
+ 
+     let mut file = open(io.mode, io.holder);
+@@ -1520,10 +1546,10 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+ }
+ 
+ /// read_super_and_backups(), again with buffered IO if direct IO can't.
+-fn read_super_err(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
++fn read_super_err(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+                   err: &mut Printbuf) -> Result<SbHandle, BchError> {
+     loop {
+-        match read_super_and_backups(path, opts, holder, err) {
++        match read_super_and_backups(dev, opts, holder, err) {
+             Err(e) if e == BchError::from(Errcode::EINTR_sb_read_buffered_instead) => err.reset(),
+             r => return r,
+         }
+@@ -1535,15 +1561,22 @@ fn read_super_err(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+ /// the device for @holder.
+ pub fn read_super_to(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
+     -> Result<SbHandle, BchError>
++{
++    read_super_dev_to(DevSpec::Path(path), opts, holder, out)
++}
++
++/// read_super_to(), of a path or a block source.
++pub fn read_super_dev_to(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
++    -> Result<SbHandle, BchError>
+ {
+     let mut err = Printbuf::new();
+-    let ret = read_super_err(path, opts, holder, &mut err);
++    let ret = read_super_err(dev, opts, holder, &mut err);
+ 
+     // @err goes mid-message: a reason that came back unterminated would run
+     // into whatever's printed next
+     err.ensure_trailing_newline();
+ 
+-    let name = path.to_bytes();
++    let name = dev.name().to_bytes();
+     match &ret {
+         Err(e) => {
+             out.write_bytes(name);
+@@ -1564,9 +1597,16 @@ pub fn read_super_to(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+ /// read_super_to(), printed: an error at err, a backup's read at notice.
+ pub fn read_super(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>)
+     -> Result<SbHandle, BchError>
++{
++    read_super_dev(DevSpec::Path(path), opts, holder)
++}
++
++/// read_super(), of a path or a block source.
++pub fn read_super_dev(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>)
++    -> Result<SbHandle, BchError>
+ {
+     let mut out = Printbuf::new();
+-    let ret = read_super_to(path, opts, holder, &mut out);
++    let ret = read_super_dev_to(dev, opts, holder, &mut out);
+     if !out.as_bytes().is_empty() {
+         let log = Log::NO_FS;
+         if ret.is_err() { log.err(&out) } else { log.notice(&out) }
+@@ -1576,7 +1616,7 @@ pub fn read_super(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>)
+ 
+ /// read_super(), printing nothing: for mount.bcachefs.
+ pub fn read_super_silent(path: &CStr, opts: &mut Opts) -> Result<SbHandle, BchError> {
+-    read_super_err(path, opts, None, &mut Printbuf::new())
++    read_super_err(DevSpec::Path(path), opts, None, &mut Printbuf::new())
+ }
+ 
+ /// What the block layer is told claims a device: one per open, a ref held by
