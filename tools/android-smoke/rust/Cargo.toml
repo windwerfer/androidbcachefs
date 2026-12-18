@@ -10,5 +10,6 @@ description = "Android smoke test: the walk of tools/smoke-walk behind one JNI c
 crate-type = ["cdylib"]
 
 [dependencies]
+abfs-block-source = { path = "../../block-source" }
 abfs-smoke-walk = { path = "../../smoke-walk" }
 jni-sys = "0.4.1"

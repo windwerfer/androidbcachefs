@@ -5,6 +5,14 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-18: taken by session g10-s4
+
+- The Android smoke test's `read_image(fd)` names its source `fd:N` (the label in the engine's
+  errors and in the descriptor check), and the `OpenError` becomes the call's error message as
+  host-smoke does (`to_string`). Since S4 nothing opens by path on Android: the g10-s3 entry's
+  "the by-path open the Android smoke test still uses until S4" no longer holds; `read_image(path)`
+  in smoke-walk is now used only by host-smoke's `--by-path` comparison.
+
 ## 2026-12-18: taken by session g10-flush
 
 - Since 0009 the engine's flush (an empty `REQ_PREFLUSH` write) is done silently, like a

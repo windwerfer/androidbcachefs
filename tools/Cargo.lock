@@ -6,6 +6,7 @@ version = 4
 name = "abfs-android-smoke"
 version = "0.1.0"
 dependencies = [
+ "abfs-block-source",
  "abfs-smoke-walk",
  "jni-sys",
 ]

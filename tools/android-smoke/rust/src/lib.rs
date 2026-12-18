@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The Android smoke test's native library (roadmap goal 3). One JNI call,
 //! `org.androidbcachefs.smoke.Engine.readTree(fd)`: read the bcachefs image open on descriptor `fd`
-//! through the engine (tools/smoke-walk, the walk of tools/host-smoke) and return the tree's
-//! manifest, in the format of scripts/tree-manifest.py. A failure, a panic included, is thrown as
+//! through the engine from a block source (tools/block-source's `FileSource`; the walk of
+//! tools/smoke-walk, as tools/host-smoke) and return the tree's manifest, in the format of
+//! scripts/tree-manifest.py. A failure, a panic included, is thrown as
 //! an `EngineException` carrying its message; nothing unwinds into the JVM. The first panic poisons
 //! the engine: that call and every later one fail without running it again
 //! (docs/contracts/jni-boundary.md, *Errors*).
 
 use std::any::Any;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::panic::{self, UnwindSafe};
-use std::path::PathBuf;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use abfs_smoke_walk::{Manifest, Result};
+use abfs_block_source::FileSource;
+use abfs_smoke_walk::{Manifest, NamedSource, Result};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
 
 const EXCEPTION_CLASS: &CStr = c"org/androidbcachefs/smoke/EngineException";
@@ -81,14 +82,15 @@ fn engine_thread(jobs: mpsc::Receiver<Job>) {
     }
 }
 
-/// The manifest of the image open on @fd (tools/smoke-walk's [`Manifest`]). Runs on the engine
-/// thread only.
+/// The manifest of the image open on @fd (tools/smoke-walk's [`Manifest`]), read through a block
+/// source: the file behind @fd opened again read-only (`FileSource::from_fd`, decision D7), named
+/// `fd:N` in errors. @fd stays the caller's: neither kept nor closed. Runs on the engine thread only.
 fn read_image(fd: jint) -> Result<Vec<u8>> {
-    // The engine opens a path itself: this one is the file behind @fd, which the engine opens
-    // again, read-only (docs/gaps.md G10).
-    let image = PathBuf::from(format!("/proc/self/fd/{fd}"));
+    let file = FileSource::from_fd(fd).map_err(|e| e.to_string())?;
+    let identity = file.identity();
+    let name = CString::new(format!("fd:{fd}")).map_err(|_| "a source name has a NUL".to_string())?;
     let mut manifest = Manifest::default();
-    abfs_smoke_walk::read_image(&image, None, &mut manifest)?;
+    abfs_smoke_walk::read_source(&NamedSource { name, source: Arc::new(file) }, identity, None, &mut manifest)?;
     Ok(manifest.into_bytes())
 }
 

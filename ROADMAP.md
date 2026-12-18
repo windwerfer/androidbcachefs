@@ -17,7 +17,8 @@ long shots. No time estimates.
   error or the right tree. `scripts/host-smoke.sh` exits 0, met 2026-12-15 ([works](docs/works.md)).
 - [x] The same through the [block-source](docs/contracts/block-source.md) trait: every image kind
   read through `FileSource` (patches 0006-0008), the same manifest as by path. `scripts/host-smoke.sh`
-  exits 0, met 2026-12-18 ([works](docs/works.md)). Android through the trait is G10 S4.
+  exits 0, met 2026-12-18 ([works](docs/works.md)). Android through the trait is G10 S4 (built,
+  not run on the tablet).
 
 ### 3. Android smoke test
 - [x] The same in an app on the owner's tablet over adb, from an image file, without the hostile
