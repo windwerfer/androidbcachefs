@@ -23,7 +23,10 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `cargo test --locked` in `tools/` 15 passed (9 block-source, 6 host-smoke); clippy on `tools/`
   clean; `scripts/export-patches.sh` 8 patches, 0001-0007 unchanged; `scripts/host-smoke.sh` exit 0
   (log `/var/tmp/abfs/logs/host-smoke-g10-s3.run`); `scripts/android-check.sh` exit 0;
-  `scripts/docs-check.sh` exit 0. `scripts/android-build.sh` and `scripts/ci.sh`: running.
+  `scripts/docs-check.sh` exit 0; `scripts/android-build.sh` exit 0 (`.so` exports the JNI entry,
+  APK built). `scripts/ci.sh` at 93cdc64: exit 0, "passed: 7 gates" (docs-check, keyutils-check,
+  android-check, android-build, host-check, lint, host-smoke 61 s; log
+  `/var/tmp/abfs/logs/ci-g10-s3.log`).
 - Not run: `scripts/android-smoke.sh` (needs the tablet; not in this brief).
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
   `org.androidbcachefs.smoke` still installed on the tablet. Canary at 4e07444: patch 0001
@@ -49,7 +52,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   G2 (keyutils fix upstream); moving the pin means redoing 0001.
 
 ## Exact next step
-Wait for `scripts/ci.sh` (`/var/tmp/abfs/logs/ci-g10-s3.log`). Then S4 of plan-g10.md: Android
+S4 of plan-g10.md: Android
 through the trait: `tools/android-smoke/rust` `read_image(fd)` builds `FileSource::from_fd(fd)`
 (D7), names it `fd:N` and calls `abfs_smoke_walk::read_source`; `scripts/android-build.sh`;
 `scripts/android-smoke.sh` on the tablet only when the owner says so.
