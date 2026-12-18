@@ -1,6 +1,6 @@
 # Block-source contract
 
-> **Status:** draft · **Last updated:** 2026-12-17
+> **Status:** draft · **Last updated:** 2026-12-18
 
 A block source is where the engine's bytes come from. There are two:
 
@@ -11,19 +11,24 @@ A block source is where the engine's bytes come from. There are two:
 
 Both sit behind one Rust trait. Nothing above the trait knows which one it has.
 
-How the engine is made to read from a block source instead of opening a path itself is not designed
-yet (see [gaps](../gaps.md) G10). This contract fixes what the trait promises, whatever that hook
-turns out to be.
+The engine reads from a block source instead of opening a path itself through our patches 0006 to
+0008 (`os/block_source/`, `blkdev::open_source`, `DevSpec` and `OpenFs::open_devs`; design in
+[plan-g10](../agents/plan-g10.md), [gaps](../gaps.md) G10). Our sources live in `tools/block-source`
+(`FileSource` today). This contract fixes what the trait promises.
 
 ## The trait
 
 A block source offers exactly these operations:
 
-1. **size:** the length in bytes. Fixed for the life of the source.
-2. **logical block size:** in bytes, a power of two, at least 512.
+1. **size:** the length in bytes. Fixed for the life of the source: a plain value, checked once by
+   the source's constructor.
+2. **logical block size:** in bytes, a power of two, at least 512: a plain value, checked once by
+   the constructor.
 3. **read at:** fill a buffer from a byte offset. The whole buffer is filled, or the call fails.
    A short read is never returned as success.
-4. **close:** release the file or the USB interface. Dropping the source does the same.
+
+**Close** is the drop of the last holder (a source is shared: `Arc`): it releases the file or the
+USB interface. A release error is logged by the source, not returned.
 
 There is no write, no flush, no discard and no ioctl. Adding one is a contract change (README
 rule 1) and against the read-only promise.
@@ -41,19 +46,28 @@ Rules:
 
 ## Read-only
 
-- An image file is opened read-only (`O_RDONLY`, no `O_CREAT`); the engine is opened read-only too
-  (no journal replay that writes back).
-- The USB source sends only commands that read the device or its state, from an allow-list kept in
-  the source. A command that changes the medium is never built, so it cannot be sent by mistake.
-- Neither source holds a write handle to anything the user owns.
-- Read-only rests on one constructor: today `read_image` in `tools/smoke-walk` sets `read_only` and
-  `nochanges` before `OpenFs::open` (`read_only` alone opens the image `O_RDWR`, [gaps](../gaps.md)
-  G10) and checks every descriptor on the image in `/proc/self/fdinfo`. Every open of the engine
-  goes through one such function, never a second copy of the options.
+Through the trait the engine opens nothing itself. Read-only rests on these layers:
+
+1. **Types:** the trait has no write. The USB source sends only commands that read the device or
+   its state, from an allow-list kept in the source; a command that changes the medium is never
+   built, so it cannot be sent by mistake.
+2. **Open:** a device opened from a source with `BLK_OPEN_WRITE` gets `EACCES`; with `read_only`
+   the engine's own fallback then opens it read-only and sets `nochanges`.
+3. **Bio:** any bio but a read or a flush fails before the source is called, and is said once per
+   device ("read-only source: op N refused").
+4. **One constructor:** every open of the engine goes through one function, never a second copy of
+   the options: `open_devs` in `tools/smoke-walk` sets `read_only` and `nochanges` (no write asked
+   of a device, no journal replay that writes back) and calls `read_super_dev` and
+   `OpenFs::open_devs`; `open_engine` (sources) and `read_image` (a path, which the engine opens
+   `O_RDONLY` with these options) both call it. After a walk the engine's own write counter
+   (`io_done`) must be 0.
+5. **Descriptors:** an image file is opened read-only (`O_RDONLY`, no `O_CREAT`), and only a
+   regular file. Every descriptor on it is checked in `/proc/self/fdinfo`, matched by the file's
+   device and inode. Neither source holds a write handle to anything the user owns.
 
 ## Error model
 
-Every operation returns a `Result`. The error says which of these it is:
+A source's constructor and its *read at* return a `Result`. The error says which of these it is:
 
 | Kind | Meaning | errno for the engine |
 |---|---|---|
@@ -72,7 +86,8 @@ Every operation returns a `Result`. The error says which of these it is:
 
 ## Checks
 
-- Host smoke test (goal 2): list a directory of a bcachefs image file through this trait.
+- Host smoke test (goal 2): every image kind read through this trait (`FileSource`), the same
+  manifest as by path, a source gone mid-walk a clean error (`scripts/host-smoke.sh`).
 - Android smoke test (goal 3): the same in an app on the tablet, from a file.
 - The USB source's tests come with goal 5.
 
@@ -80,5 +95,6 @@ Every operation returns a `Result`. The error says which of these it is:
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-18 | 2026-12-17, D1, D2, D8 | Size and block size plain values, close is drop; Read-only in layers (factual correction); intro and Checks factual |
 | 2026-12-17 | none: the brief (review R22), see HANDOFF "For the owner" | Read-only: it rests on one constructor |
 | 2026-12-15 | "the contracts, first version" | First version |

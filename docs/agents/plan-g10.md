@@ -1,6 +1,6 @@
 # Plan G10: the engine reads through a block source (roadmap goal 2, second half)
 
-> **Status:** S1 (0006) and S2 (0007) built; S3, S4 not · **Written:** 2026-12-17 (session plan-g10) ·
+> **Status:** S1 (0006), S2 (0007) and S3 (0008, `tools/block-source`) built; S4 not · **Written:** 2026-12-17 (session plan-g10) ·
 > **Pin:** `11c35f7` · **Gap:** [G10](../gaps.md) · **Contract:** [block-source](../contracts/block-source.md)
 
 Goal: the engine opens a filesystem from a caller-supplied, read-only `BlockSource` instead of

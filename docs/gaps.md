@@ -69,7 +69,8 @@ Withdrawn: it concerned tooling outside this repository.
   `tools/Cargo.toml` still needs the num-traits entry ([works](works.md#upstream-canary)).
 
 ## G10: how the engine reads from a block source
-- **Status:** open (partly answered 2026-12-15); the trait half of roadmap goal 2 waits on it.
+- **Status:** open: S1-S3 built, the host reads through the trait (roadmap goal 2 met); Android
+  (S4) not.
 - **Measured** (`scripts/host-smoke.sh`, [works](works.md)): the engine opens an image file by
   path itself and reads it correctly. `OpenFs::open` reaches `open_by_path` in
   `os/linux_user/blkdev.rs` from `read_super_and_backups` in `fs/sb/io.rs`, which asks for
@@ -95,8 +96,13 @@ Withdrawn: it concerned tooling outside this repository.
   `os/block_source/` (the trait, `SourceError` and `errno()`, range and geometry checks, `Aligned`,
   `bio::submit`), unit-tested, called by nothing yet. S2 built: patch 0007 backs a `BlockDevice`
   by a descriptor or a source (`open_source`, `EACCES` on `BLK_OPEN_WRITE`; `fd()` an `Option`;
-  `submit_bio` hands a source's bios to `bio::submit`), called by nothing yet. S3-S4 (entry
-  points, `FileSource`, Android) not built.
+  `submit_bio` hands a source's bios to `bio::submit`). S3 built: patch 0008 (`DevSpec::{Path,
+  Source}`, `read_super_dev`, `OpenFs::open_devs`/`claim_devs`; old signatures unchanged),
+  `tools/block-source` (`FileSource`), smoke-walk's one constructor; host-smoke reads every image
+  through `FileSource` ([works](works.md#host-smoke-test)). S4 (Android through `from_fd`) not
+  built: the app still hands the engine `/proc/self/fd/N`. The engine's flush is an empty write
+  with `REQ_PREFLUSH`, which a source refuses (D6 meant it to succeed); none was sent in any read
+  measured (HANDOFF, "For the owner").
 - File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
   the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
   not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two

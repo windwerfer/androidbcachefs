@@ -5,6 +5,35 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-18: taken by session g10-s3
+
+- The plan's `DevRef` is named `DevSpec` (`fs/sb/io.rs`): `fs::DevRef` (`sb/members.rs`,
+  re-exported by `fs/fs.rs`) is already a device reference, and `fs.rs` needs both.
+- 0008 adds `read_super_dev_to` beside `read_super_dev`: `claim_to` calls the `_to` form, as it
+  called `read_super_to`. `read_super_silent` reads a path through `DevSpec::Path`; no new
+  signature for it.
+- smoke-walk: the options are made in one private `open_devs(label, &[DevSpec], passphrase)`;
+  `open_engine(&[NamedSource], passphrase)` (the brief's signature) and `read_image(path)` both
+  call it, so the by-path open the Android smoke test still uses until S4, and the host-smoke
+  comparison by path, share the one constructor. `read_source(dev, identity, ...)` walks one
+  source; the descriptor check takes the file's (dev, ino), not a path.
+- After a walk smoke-walk sums the engine's `io_done` write sectors over the members and fails if
+  any: the engine's own count of writes, the closest to "write bios counted" that needs no engine
+  change. Write and flush bios that reach a source are seen by the "read-only source: op N refused"
+  line, which host-smoke.sh fails on; a `REQ_OP_FLUSH` never reaches the source and is not
+  countable from outside the engine without instrumentation, which 0008 does not add.
+- `FileSource::open` looks at the path (`fs::metadata`) before opening it, so a device node or a
+  FIFO (whose open could block) is never opened, and checks the descriptor again after. Its errors
+  are its own `OpenError` (the I/O error, not a regular file, a size no source takes), with the
+  path in the message. ENODEV and ENXIO from `pread` are `Gone`, sticky; any other errno
+  `Io(Os)`; each failed read is printed once with the path (the source logs, the engine does not).
+- The fault source lives in `tools/host-smoke` (`fault.rs`), not in `tools/block-source`: it is
+  test equipment. The harness wraps `FileSource` in it only with `--count-reads` or
+  `--gone-after N`; the plain run is `FileSource` alone. host-smoke.sh takes the walk's read
+  count and makes the source gone at half of it.
+- The source is named by the image's last path component, as a path open names its device, so
+  engine messages read as before.
+
 ## 2026-12-18: taken by session g10-s2
 
 - `Backing` is private to `blkdev.rs`; `BlockDevice::source()` returns `Option<&dyn BlockSource>`.
