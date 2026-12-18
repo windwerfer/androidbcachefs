@@ -15,6 +15,10 @@ block_source::bio::submit(): reads by read_at(), a flush done with no
 IO, anything else failed. A refused or malformed bio is said once per
 device. The fd paths are reached only for a descriptor.
 
+A device holds its source, so BlockSource and BlockRead are
+FreeAnytime, DropAnytime, DropAtomic and NothingToDetach, as a file
+descriptor is: a Dev frees as before, whatever backs it.
+
 BlockDevice::fd() returns Option<BorrowedFd>: a source has none. The
 CLI's users of it report an error, or skip the model and serial
 number, instead.
@@ -24,15 +28,56 @@ Nothing calls open_source() yet.
 Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
 Assisted-by: Grok (project management and review)
 ---
- os/linux_user/blkdev.rs         | 187 ++++++++++++++++++++++++++++----
+ os/block_source/aligned.rs      |   3 +-
+ os/block_source/mod.rs          |   6 +-
+ os/linux_user/blkdev.rs         | 195 ++++++++++++++++++++++++++++----
  src/commands/dump.rs            |   3 +-
  src/commands/image.rs           |   3 +-
  src/commands/kill_btree_node.rs |   3 +-
  src/wrappers/sb_display.rs      |   5 +-
- 5 files changed, 176 insertions(+), 25 deletions(-)
+ 7 files changed, 190 insertions(+), 28 deletions(-)
 
+diff --git a/os/block_source/aligned.rs b/os/block_source/aligned.rs
+index 13247600d002f7c1fbdf44b9c5708fdc3ef99a05..9afe7691eee898647bb9cd957b1ed7c9e9d41f0b 100644
+--- a/os/block_source/aligned.rs
++++ b/os/block_source/aligned.rs
+@@ -4,9 +4,10 @@
+ //! storage, a raw disk: the covering blocks read, the part asked for copied.
+ 
+ use super::{bounce, check_geometry, check_range, BlockSource, SourceError};
++use crate::util::rcu::{DropAnytime, DropAtomic, FreeAnytime, NothingToDetach};
+ 
+ /// A device that reads whole blocks only.
+-pub trait BlockRead: Send + Sync {
++pub trait BlockRead: Send + Sync + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach {
+     /// Its block in bytes.
+     fn block_size(&self) -> u32;
+     /// How many blocks it has.
+diff --git a/os/block_source/mod.rs b/os/block_source/mod.rs
+index 9a277b5016218a973d6823e91e02c409044c052c..c4eec8066e92e04cbef83fb21ccb84174339efb7 100644
+--- a/os/block_source/mod.rs
++++ b/os/block_source/mod.rs
+@@ -9,14 +9,16 @@ pub mod bio;
+ 
+ use crate::util::alloc::Arc;
+ use crate::util::errno::Errno;
++use crate::util::rcu::{DropAnytime, DropAtomic, FreeAnytime, NothingToDetach};
+ use core::fmt;
+ use std::ffi::CString;
+ 
+ pub use aligned::{Aligned, BlockRead};
+ 
+ /// Where the engine's bytes come from: read-only, nothing but reads. It's
+-/// closed as its last holder drops it.
+-pub trait BlockSource: Send + Sync {
++/// closed as its last holder drops it. A device holds it, so it frees as a
++/// file descriptor does: nothing an RCU reader holds goes with it.
++pub trait BlockSource: Send + Sync + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach {
+     /// Its length in bytes: fixed, checked when it was made.
+     fn size(&self) -> u64;
+     /// Its logical block in bytes: a power of two, at least 512, checked when
 diff --git a/os/linux_user/blkdev.rs b/os/linux_user/blkdev.rs
-index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6ac8c968b 100644
+index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5e7185323 100644
 --- a/os/linux_user/blkdev.rs
 +++ b/os/linux_user/blkdev.rs
 @@ -2,11 +2,14 @@
@@ -94,18 +139,18 @@ index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6
 +            Backing::Fd(fd)    => Some(fd.as_fd()),
 +            Backing::Source(_) => None,
 +        }
-+    }
-+
+     }
+ 
+-    fn fstat(&self) -> rustix::fs::Stat {
+-        rustix::fs::fstat(self.fd()).expect("fstat() of an open block device")
 +    /// Its block source, if it was opened from one.
 +    pub fn source(&self) -> Option<&dyn BlockSource> {
 +        match &self.io {
 +            Backing::Fd(_)       => None,
 +            Backing::Source(src) => Some(&**src),
 +        }
-     }
- 
--    fn fstat(&self) -> rustix::fs::Stat {
--        rustix::fs::fstat(self.fd()).expect("fstat() of an open block device")
++    }
++
 +    /// A source's bio that wasn't done, said once per device: an
 +    /// out-of-range read is a probe's, and the source says its own errors.
 +    fn said(&self, ret: &Submitted) {
@@ -138,7 +183,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6
          dev:  dev_t::from_user(st.st_rdev),
 -        fd,
 +        io:   Backing::Fd(fd),
-+        kobj: ::pin_init::zeroed(),
+         kobj: ::pin_init::zeroed(),
 +        said_refused:   AtomicBool::new(false),
 +        said_malformed: AtomicBool::new(false),
 +    })))
@@ -158,7 +203,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6
 +        name: src.name.clone(),
 +        dev:  dev_t::NONE,
 +        io:   Backing::Source(src.source.clone()),
-         kobj: ::pin_init::zeroed(),
++        kobj: ::pin_init::zeroed(),
 +        said_refused:   AtomicBool::new(false),
 +        said_malformed: AtomicBool::new(false),
      })))
@@ -285,7 +330,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6
      let op = b.bi_opf & ((1 << c::REQ_OP_BITS) - 1);
      let offset = b.bi_iter.bi_sector << 9;
  
-@@ -465,3 +564,51 @@ unsafe fn submit_sync(bio: *mut c::bio) {
+@@ -465,3 +564,59 @@ unsafe fn submit_sync(bio: *mut c::bio) {
  pub fn plugged<R>(f: impl FnOnce() -> R) -> R {
      f()
  }
@@ -319,6 +364,14 @@ index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6
 +        assert!(!rotational(bdev));
 +        assert_eq!(dev(bdev), dev_t::NONE);
 +        assert_eq!(bdev.name.as_c_str(), c"fd:42");
++    }
++
++    #[test]
++    fn open_block_source_frees_as_fd() {
++        use crate::util::rcu::{DropAnytime, DropAtomic, FreeAnytime, NothingToDetach};
++        fn frees_anytime<T: ?Sized + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach>() {}
++        frees_anytime::<BlockDevice>();
++        frees_anytime::<dyn BlockSource>();
 +    }
 +
 +    #[test]

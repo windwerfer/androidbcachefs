@@ -2,6 +2,18 @@
 
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
+## `cargo check` passes, the build fails: the engine's RCU auto traits
+- **Seen:** 2026-12-18, session g10-s2: `cargo check` (host and Android) exit 0 with patch 0007,
+  then `scripts/android-build.sh` failed, `NoDetach::<init::dev::Dev>::ERR`, "has something to
+  detach before it's freed" (`fs/util/rcu.rs`).
+- **Cause:** `FreeAnytime`, `DropAnytime`, `DropAtomic` and `NothingToDetach` are auto traits the
+  engine's frees specialize on; a `dyn Trait` field lacks them unless the trait names them, and the
+  `Detach` check is a const evaluated only at code generation, which `cargo check` skips.
+  `BlockDevice` holds an `Arc<dyn BlockSource>` and every `Dev` holds a `BlockDevice`.
+- **Fix:** `BlockSource` and `BlockRead` take the four as supertraits (patch 0007), as the
+  engine's `StdioFile` does; a test asserts them for `BlockDevice`. A change to a type the engine
+  frees is checked with `cargo build`, not only `cargo check`.
+
 ## Inside an app, io_uring and keyring syscalls kill the process (SIGSYS)
 - **Seen:** 2026-12-14, seccomp probe on the Lenovo TB336FU, Android 16 ([seccomp](probes/seccomp.md)).
 - **Cause:** the app's seccomp filter answers `io_uring_setup`, `io_uring_enter`,

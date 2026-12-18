@@ -21,6 +21,10 @@ moved unchanged.
 - The CLI's `fd()` errors say "no file descriptor (opened from a block source)"; in
   `kill_btree_node` the descriptor is taken inside the `damage` closure, so the error goes the
   same way as any other damage failure ("dev N: ...").
+- `BlockSource` and `BlockRead` (0006's files) take `FreeAnytime + DropAnytime + DropAtomic +
+  NothingToDetach` as supertraits, in patch 0007, not by editing 0006: 0007 is what puts a source
+  in a `Dev`, and 0006 stays unchanged. Supertraits rather than `unsafe impl`s on a wrapper, so
+  the compiler checks each source's type (pitfalls.md).
 - `open_source` tests live in `blkdev.rs` and are named `open_block_source_*`, so the S1 gate's
   `block_source` filter runs them too.
 

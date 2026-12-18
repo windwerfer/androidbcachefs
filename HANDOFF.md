@@ -5,19 +5,23 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 
 ## State: goals 1, 2 (host half) and 3 met; G10 S1 and S2 built (patches 0006, 0007)
 - Session g10-s2 (2026-12-18): S2 of [plan-g10.md](docs/agents/plan-g10.md) built: patch 0007
-  `linux_user: blkdev reads from a BlockSource` (clone commit 4692303). `BlockDevice` holds
+  `linux_user: blkdev reads from a BlockSource` (clone commit 07e00e3). `BlockDevice` holds
   `Backing::{Fd, Source}`; `open_source(&NamedSource, mode)` (`BLK_OPEN_WRITE` -> `EACCES`, D4;
   geometry -> `EINVAL`; dev 0, the source's name, size and block size, not rotational);
   `fd() -> Option<BorrowedFd>` (D5) with the CLI's four users changed (dump.rs, image.rs,
   kill_btree_node.rs: an error; sb_display.rs: no model or serial); `submit_bio` hands a source's
   bios to `block_source::bio::submit` (D6 as in 0006) and says a refused or malformed bio once
-  per device (two `AtomicBool`s). Nothing calls `open_source` yet. `os/block_source/` unchanged.
+  per device (two `AtomicBool`s). Nothing calls `open_source` yet. **Deviation:** 0007 also gives
+  `BlockSource` and `BlockRead` (0006's files, one line each plus an import) the engine's RCU auto
+  traits as supertraits: without them every `Dev` fails to build (docs/pitfalls.md, first entry).
   Choices in docs/agents/choices.md.
 - Gates this session: `cargo check --locked -p bcachefs-kernel` and `cargo check --locked`
-  (workspace, the CLI) exit 0; `cargo test --locked -p bcachefs-kernel block_source` 16 passed
-  (13 of S1, 3 new `open_block_source_*`); `scripts/export-patches.sh` 7 patches, 0001-0006
-  unchanged. `scripts/ci.sh` RUNNING (log `/var/tmp/abfs/logs/ci-g10-s2.log`); result below
-  when it ends.
+  (workspace, the CLI) exit 0; `cargo build --locked -p bcachefs-kernel` exit 0;
+  `cargo test --locked -p bcachefs-kernel block_source` 17 passed (13 of S1, 4 new
+  `open_block_source_*`); `scripts/export-patches.sh` 7 patches, 0001-0006 unchanged.
+  `scripts/ci.sh` first run (at 0893a6a, first 0007): FAIL at android-build, exit 101, the
+  `Detach` const error above (docs-check, keyutils-check, android-check ok). Second run with the
+  fix: RUNNING (log `/var/tmp/abfs/logs/ci-g10-s2b.log`).
 - The `submit_bio` source branch has no test (S3's fault source covers it through the engine).
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
   `org.androidbcachefs.smoke` still installed on the tablet. Canary at 4e07444: patch 0001
