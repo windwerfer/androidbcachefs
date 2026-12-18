@@ -16,7 +16,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `scripts/android-check.sh` exit 0 (log `/var/tmp/abfs/logs/android-check-g10-s4.log`);
   `scripts/android-build.sh` exit 0, `.so` exports `readTree`, needs libz libdl libc (log
   `/var/tmp/abfs/logs/android-build-g10-s4.log`); `scripts/docs-check.sh` exit 0.
-  `scripts/ci.sh`: running at f6d1d28 (log `/var/tmp/abfs/logs/ci-g10-s4.log`).
+  `scripts/ci.sh` at f6d1d28: exit 0, "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-g10-s4.log`).
 - Not run: `scripts/android-smoke.sh` (tablet; not in this brief). The trait on Android is built,
   not proved.
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
