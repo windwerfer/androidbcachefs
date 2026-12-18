@@ -17,10 +17,14 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `bi_size == 0` check the new test fails (checked by hand, then restored).
 - Docs: decisions.md (addition under D6), block-source.md Read-only layer 3, works.md, gaps.md
   G10, choices.md (g10-flush).
-- Gates so far: `cargo check --locked -p bcachefs-kernel` and `cargo check --locked` exit 0;
+- Gates this session: `cargo check --locked -p bcachefs-kernel` and `cargo check --locked` exit 0;
   `cargo test --locked -p bcachefs-kernel block_source` 17 passed; `cargo test --locked` in
-  `tools/` 16 passed (9 block-source, 7 host-smoke); `scripts/export-patches.sh` 9 patches.
-  Running: host-smoke, then android-check, android-build, docs-check, ci.sh.
+  `tools/` 16 passed (9 block-source, 7 host-smoke); `scripts/export-patches.sh` 9 patches;
+  `scripts/host-smoke.sh` exit 0, no "read-only source" line (log
+  `/var/tmp/abfs/logs/host-smoke-g10-flush.log`); `scripts/android-check.sh`,
+  `scripts/android-build.sh`, `scripts/docs-check.sh` exit 0. `scripts/ci.sh` at c4307c3: exit 0,
+  "passed: 7 gates" (docs-check 3 s, keyutils-check, android-check, android-build 18 s,
+  host-check, lint 25 s, host-smoke 66 s; log `/var/tmp/abfs/logs/ci-g10-flush.log`).
 - Not run: `scripts/android-smoke.sh` (needs the tablet; not in this brief).
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
   `org.androidbcachefs.smoke` still installed on the tablet. Canary at 4e07444: patch 0001
