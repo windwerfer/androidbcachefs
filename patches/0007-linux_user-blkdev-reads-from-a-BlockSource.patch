@@ -1,0 +1,401 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Fri, 18 Dec 2026 15:47:27 +0100
+Subject: [PATCH] linux_user: blkdev reads from a BlockSource
+
+A BlockDevice is now backed by a file descriptor or by a block source.
+open_source() opens a NamedSource as a device: read-only, so
+BLK_OPEN_WRITE gets EACCES and the engine's own fallback retries
+read-only; its geometry is checked again (EINVAL); dev_t is 0, the
+name is the source's. Capacity and logical block size come from the
+source; it is not rotational.
+
+submit_bio() hands a source-backed device's bios to
+block_source::bio::submit(): reads by read_at(), a flush done with no
+IO, anything else failed. A refused or malformed bio is said once per
+device. The fd paths are reached only for a descriptor.
+
+BlockDevice::fd() returns Option<BorrowedFd>: a source has none. The
+CLI's users of it report an error, or skip the model and serial
+number, instead.
+
+Nothing calls open_source() yet.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ os/linux_user/blkdev.rs         | 187 ++++++++++++++++++++++++++++----
+ src/commands/dump.rs            |   3 +-
+ src/commands/image.rs           |   3 +-
+ src/commands/kill_btree_node.rs |   3 +-
+ src/wrappers/sb_display.rs      |   5 +-
+ 5 files changed, 176 insertions(+), 25 deletions(-)
+
+diff --git a/os/linux_user/blkdev.rs b/os/linux_user/blkdev.rs
+index db741f29496eba1c5780d5df1e2b993af6205883..34568dc570aca105b68bd11bf42493b6ac8c968b 100644
+--- a/os/linux_user/blkdev.rs
++++ b/os/linux_user/blkdev.rs
+@@ -2,11 +2,14 @@
+ 
+ //! The block layer, for userspace: a block device is a file descriptor - a
+ //! block device's, or a file's - and its bios are read, written, flushed and
+-//! discarded by io_uring, or by syscall where there's none.
++//! discarded by io_uring, or by syscall where there's none. Or it's a block
++//! source, read-only, whose bios it does itself.
+ 
+ use crate::c;
++use crate::util::alloc::Arc;
+ use crate::util::errno::Errno;
+ use crate::os::{kobject::Kobject, bio::Bio};
++use super::block_source::{self, bio::Submitted, BlockSource, NamedSource};
+ use crate::posix::dev::dev_t;
+ use crate::util::{futex::EventCount, sleep::Sleep, Printbuf};
+ use core::ffi::{c_void, CStr};
+@@ -15,6 +18,7 @@ use rustix::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+ use rustix::fs::{FileType, Mode, OFlags};
+ use std::ffi::CString;
+ use std::sync::{Mutex, OnceLock};
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ /// The kernel's: what a block device's holder is called back with. Userspace
+ /// has no holders to call.
+@@ -23,22 +27,54 @@ pub struct blk_holder_ops {
+     _unused: [u8; 0],
+ }
+ 
+-/// A block device: a file descriptor - a block device's, or a file's - and
+-/// its sysfs directory, which userspace's sysfs never has.
++/// Where a device's bytes are: a file descriptor - a block device's, or a
++/// file's - or a block source.
++enum Backing {
++    Fd(OwnedFd),
++    Source(Arc<dyn BlockSource>),
++}
++
++/// A block device: a file descriptor or a block source, and its sysfs
++/// directory, which userspace's sysfs never has.
+ pub struct BlockDevice {
+     name: CString,
+     dev:  dev_t,
+-    fd:   OwnedFd,
++    io:   Backing,
+     kobj: Kobject,
++    /* a source's refused bio said, and a malformed one: once each */
++    said_refused:   AtomicBool,
++    said_malformed: AtomicBool,
+ }
+ 
+ impl BlockDevice {
+-    pub fn fd(&self) -> BorrowedFd<'_> {
+-        self.fd.as_fd()
++    /// Its file descriptor: none if it was opened from a block source.
++    pub fn fd(&self) -> Option<BorrowedFd<'_>> {
++        match &self.io {
++            Backing::Fd(fd)    => Some(fd.as_fd()),
++            Backing::Source(_) => None,
++        }
++    }
++
++    /// Its block source, if it was opened from one.
++    pub fn source(&self) -> Option<&dyn BlockSource> {
++        match &self.io {
++            Backing::Fd(_)       => None,
++            Backing::Source(src) => Some(&**src),
++        }
+     }
+ 
+-    fn fstat(&self) -> rustix::fs::Stat {
+-        rustix::fs::fstat(self.fd()).expect("fstat() of an open block device")
++    /// A source's bio that wasn't done, said once per device: an
++    /// out-of-range read is a probe's, and the source says its own errors.
++    fn said(&self, ret: &Submitted) {
++        let (flag, what) = match ret {
++            Submitted::Refused { op } => (&self.said_refused, format!("op {op} refused")),
++            Submitted::Malformed      => (&self.said_malformed,
++                                          "a bio whose segments don't add up to its size refused".into()),
++            Submitted::Done | Submitted::Failed(_) => return,
++        };
++        if !flag.swap(true, Ordering::Relaxed) {
++            eprintln!("{}: read-only source: {what}", self.name.to_string_lossy());
++        }
+     }
+ }
+ 
+@@ -55,7 +91,9 @@ impl BdevFile {
+ 
+ impl Drop for BdevFile {
+     fn drop(&mut self) {
+-        let _ = rustix::fs::fdatasync(&self.0.fd);
++        if let Backing::Fd(fd) = &self.0.io {
++            let _ = rustix::fs::fdatasync(fd);
++        }
+     }
+ }
+ 
+@@ -100,8 +138,30 @@ pub fn open_by_path(path: &CStr, mode: c::blk_mode_t, _holder: *const c_void,
+     Ok(BdevFile(Box::new(BlockDevice {
+         name: CString::new(name).expect("a path's last component, a CStr's"),
+         dev:  dev_t::from_user(st.st_rdev),
+-        fd,
++        io:   Backing::Fd(fd),
++        kobj: ::pin_init::zeroed(),
++        said_refused:   AtomicBool::new(false),
++        said_malformed: AtomicBool::new(false),
++    })))
++}
++
++/// @src opened as a device, as @mode says. It's read-only: BLK_OPEN_WRITE
++/// gets EACCES, as a write-protected device's open does. BLK_OPEN_EXCL has no
++/// claim to make; there's no holder to call.
++pub fn open_source(src: &NamedSource, mode: c::blk_mode_t) -> Result<BdevFile, Errno> {
++    if mode & c::BLK_OPEN_WRITE != 0 {
++        return Err(Errno::EACCES);
++    }
++    block_source::check_geometry(src.source.size(), src.source.logical_block_size())
++        .map_err(|_| Errno::EINVAL)?;
++
++    Ok(BdevFile(Box::new(BlockDevice {
++        name: src.name.clone(),
++        dev:  dev_t::NONE,
++        io:   Backing::Source(src.source.clone()),
+         kobj: ::pin_init::zeroed(),
++        said_refused:   AtomicBool::new(false),
++        said_malformed: AtomicBool::new(false),
+     })))
+ }
+ 
+@@ -110,7 +170,7 @@ pub fn dev(bdev: &BlockDevice) -> dev_t {
+     bdev.dev
+ }
+ 
+-/// Its name: the path it was opened by, its last component.
++/// Its name: the path it was opened by, its last component, or its source's.
+ impl crate::util::ToText for BlockDevice {
+     fn to_text(&self, out: &mut Printbuf) {
+         out.write_bytes(self.name.to_bytes());
+@@ -148,19 +208,27 @@ pub fn is_rotational(fd: BorrowedFd<'_>) -> bool {
+         unsafe { rustix::ioctl::ioctl(fd, BlkRotational::new()) }.is_ok_and(|r| r != 0)
+ }
+ 
+-/// The device's size, in 512 byte sectors: a file's, or the block device's.
++/// The device's size, in 512 byte sectors: a file's, the block device's, or
++/// the source's.
+ pub fn capacity(bdev: &BlockDevice) -> u64 {
+-    size(bdev.fd()).expect("the size of an open block device") >> 9
++    match &bdev.io {
++        Backing::Fd(fd)      => size(fd.as_fd()).expect("the size of an open block device") >> 9,
++        Backing::Source(src) => src.size() >> 9,
++    }
+ }
+ 
+ /// The smallest IO @bdev takes: a file's block size, or the block device's
+-/// logical block size.
++/// or the source's logical block size.
+ pub fn logical_block_size(bdev: &BlockDevice) -> u32 {
+-    let st = bdev.fstat();
++    let fd = match &bdev.io {
++        Backing::Fd(fd)      => fd.as_fd(),
++        Backing::Source(src) => return src.logical_block_size(),
++    };
++    let st = rustix::fs::fstat(fd).expect("fstat() of an open block device");
+     if !is_blk(&st) {
+         return st.st_blksize as u32;
+     }
+-    rustix::fs::ioctl_blksszget(bdev.fd()).expect("BLKSSZGET of an open block device")
++    rustix::fs::ioctl_blksszget(fd).expect("BLKSSZGET of an open block device")
+ }
+ 
+ /// The most @bdev discards at once, in sectors - 0: userspace discards
+@@ -177,8 +245,9 @@ pub fn issue_discard(_bdev: &BlockDevice, _sector: u64, _nr_sectors: u64, _gfp:
+     Ok(())
+ }
+ 
++/// Whether @bdev spins: a source doesn't.
+ pub fn rotational(bdev: &BlockDevice) -> bool {
+-    is_rotational(bdev.fd())
++    bdev.fd().is_some_and(is_rotational)
+ }
+ 
+ /// Its page cache dropped: userspace has none.
+@@ -290,6 +359,23 @@ unsafe fn complete(bio: *mut c::bio, ret: i32) {
+     }
+ }
+ 
++/// @bio's device's file descriptor: none for a source's, whose bios
++/// submit_bio() gave to the source before here.
++///
++/// # Safety
++/// @bio's device, if set, is open.
++unsafe fn bio_fd<'a>(bio: &c::bio) -> Option<BorrowedFd<'a>> {
++    unsafe { bio_bdev(bio) }.expect("a bio submitted with no device").fd()
++}
++
++/// @bio failed, with no IO: there's no file descriptor to do it with.
++unsafe fn fail_no_fd(bio: *mut c::bio) {
++    unsafe {
++        (*bio).bi_status = c::BLK_STS_IOERR;
++        super::bio::sys::endio(bio);
++    }
++}
++
+ /// @bio's data, as iovecs: its submitter's, till the IO's submitted.
+ fn iovecs(bio: &c::bio) -> Vec<libc::iovec> {
+     let mut iov = Vec::new();
+@@ -300,11 +386,19 @@ fn iovecs(bio: &c::bio) -> Vec<libc::iovec> {
+ }
+ 
+ /// submit_bio(): its bi_end_io is called when it's done - from the
+-/// completion thread, or before this returns if the IO's synchronous.
++/// completion thread, or before this returns if the IO's synchronous, as a
++/// source's always is.
+ ///
+ /// # Safety
+ /// @bio is ours, ready, and nothing touches it till its endio.
+ pub unsafe fn submit_bio(bio: *mut c::bio) {
++    if let Some(bdev) = unsafe { bio_bdev(&*bio) } {
++        if let Some(src) = bdev.source() {
++            let ret = unsafe { block_source::bio::submit(bio, src) };
++            bdev.said(&ret);
++            return;
++        }
++    }
+     match RING.get().and_then(Option::as_ref) {
+         Some(r) => unsafe { submit_ring(r, bio) },
+         None    => unsafe { submit_sync(bio) },
+@@ -313,7 +407,10 @@ pub unsafe fn submit_bio(bio: *mut c::bio) {
+ 
+ unsafe fn submit_ring(r: &Ring, bio: *mut c::bio) {
+     let b = unsafe { &mut *bio };
+-    let fd = types::Fd(unsafe { bio_bdev(b) }.expect("a bio submitted with no device").fd().as_raw_fd());
++    let Some(fd) = (unsafe { bio_fd(b) }) else {
++        return unsafe { fail_no_fd(bio) };
++    };
++    let fd = types::Fd(fd.as_raw_fd());
+     let op = b.bi_opf & ((1 << c::REQ_OP_BITS) - 1);
+     let offset = b.bi_iter.bi_sector << 9;
+     let iov = iovecs(b);
+@@ -399,7 +496,9 @@ unsafe fn pwritev(fd: BorrowedFd<'_>, iov: &[libc::iovec], offset: u64, _fua: bo
+ 
+ unsafe fn submit_sync(bio: *mut c::bio) {
+     let b = unsafe { &mut *bio };
+-    let fd = unsafe { bio_bdev(b) }.expect("a bio submitted with no device").fd();
++    let Some(fd) = (unsafe { bio_fd(b) }) else {
++        return unsafe { fail_no_fd(bio) };
++    };
+     let op = b.bi_opf & ((1 << c::REQ_OP_BITS) - 1);
+     let offset = b.bi_iter.bi_sector << 9;
+ 
+@@ -465,3 +564,51 @@ unsafe fn submit_sync(bio: *mut c::bio) {
+ pub fn plugged<R>(f: impl FnOnce() -> R) -> R {
+     f()
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use block_source::SourceError;
++
++    struct Fake { size: u64, block: u32 }
++
++    impl BlockSource for Fake {
++        fn size(&self) -> u64 { self.size }
++        fn logical_block_size(&self) -> u32 { self.block }
++        fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> Result<(), SourceError> { Ok(()) }
++    }
++
++    fn named(size: u64, block: u32) -> NamedSource {
++        NamedSource { name: c"fd:42".into(), source: Arc::new(Fake { size, block }) }
++    }
++
++    #[test]
++    fn open_block_source_read() {
++        let file = open_source(&named(1 << 20 | 300, 4096), c::BLK_OPEN_READ | c::BLK_OPEN_EXCL)
++            .expect("a read-only open");
++        let bdev = file.bdev();
++        assert!(bdev.fd().is_none());
++        assert!(bdev.source().is_some());
++        assert_eq!(capacity(bdev), (1 << 20) >> 9);
++        assert_eq!(logical_block_size(bdev), 4096);
++        assert!(!rotational(bdev));
++        assert_eq!(dev(bdev), dev_t::NONE);
++        assert_eq!(bdev.name.as_c_str(), c"fd:42");
++    }
++
++    #[test]
++    fn open_block_source_write_refused() {
++        for mode in [c::BLK_OPEN_WRITE, c::BLK_OPEN_READ | c::BLK_OPEN_WRITE] {
++            assert_eq!(open_source(&named(1 << 20, 512), mode).err().map(|e| e.get()),
++                       Some(Errno::EACCES.get()));
++        }
++    }
++
++    #[test]
++    fn open_block_source_bad_geometry() {
++        for (size, block) in [(0, 512), (1 << 20, 256), (1 << 20, 520)] {
++            assert_eq!(open_source(&named(size, block), c::BLK_OPEN_READ).err().map(|e| e.get()),
++                       Some(Errno::EINVAL.get()));
++        }
++    }
++}
+diff --git a/src/commands/dump.rs b/src/commands/dump.rs
+index cb68481527858ed168b46eb04a0d6f15bdff0454..c2c1a561b75f8827953a93f1f140f1e6b2b1aac9 100644
+--- a/src/commands/dump.rs
++++ b/src/commands/dump.rs
+@@ -538,7 +538,8 @@ fn write_dev_image(
+     let outfile = open_opts.open(path)
+         .map_err(|e| anyhow!("{}: {}", path, e))?;
+ 
+-    let infd = ca.bdev().fd();
++    let infd = ca.bdev().fd()
++        .ok_or_else(|| anyhow!("device {}: no file descriptor (opened from a block source)", ca.dev_idx))?;
+     let mut img = Qcow2Image::new(infd, outfile.as_fd(), block_size)?;
+ 
+     img.write_ranges(&mut d.sb)?;
+diff --git a/src/commands/image.rs b/src/commands/image.rs
+index 93cda2151c798d1686ac0b56fa097455b54a3b8c..e0c5b1426726a294e81f52b2abbce36060faf1fe 100644
+--- a/src/commands/image.rs
++++ b/src/commands/image.rs
+@@ -342,7 +342,8 @@ fn finish_image(fs: &Fs, keep_alloc: bool, verbosity: u32) -> Result<(), anyhow:
+     // Truncate image to used size
+     let ca = fs.dev_get_ioref::<DevReadRefKind>(0).expect("an image has device 0, online");
+     let image_size = nbuckets * ca.bucket_bytes();
+-    let fd = ca.bdev().fd();
++    let fd = ca.bdev().fd()
++        .ok_or_else(|| anyhow!("device 0: no file descriptor (opened from a block source)"))?;
+     rustix::fs::ftruncate(fd, image_size)
+         .map_err(|e| anyhow!("truncate error: {}", e))?;
+ 
+diff --git a/src/commands/kill_btree_node.rs b/src/commands/kill_btree_node.rs
+index 7665fda8228f17f1eb42b01085182e43d3d790db..4f9c3e6096839d9c4a34fd86ec119e6da157be1d 100644
+--- a/src/commands/kill_btree_node.rs
++++ b/src/commands/kill_btree_node.rs
+@@ -262,10 +262,11 @@ fn cmd_kill_btree_node(cli: KillBtreeNodeCli) -> Result<()> {
+                 eprintln!("damaging btree node ({:?}) on dev {} {} l={}\n  {}",
+                     cli.error, dev, kill.btree, kill.level, k.to_text(&fs));
+ 
+-                let fd = ca.bdev().fd();
+                 let offset = ptr.offset() << 9;
+ 
+                 let damage = || -> Result<()> {
++                    let fd = ca.bdev().fd()
++                        .ok_or_else(|| anyhow!("no file descriptor (opened from a block source)"))?;
+                     match cli.error {
+                         ErrorType::Zero => write_all_at(fd, &zeroes, offset)?,
+                         ErrorType::Csum | ErrorType::Keys => {
+diff --git a/src/wrappers/sb_display.rs b/src/wrappers/sb_display.rs
+index d8ee3bf4bf4bca87fe1fce3dd7b91d9967134494..8d61a0ae39cf63f6712a64abd23330dd61fdbaa3 100644
+--- a/src/wrappers/sb_display.rs
++++ b/src/wrappers/sb_display.rs
+@@ -37,9 +37,10 @@ fn print_one_member(
+ 
+     write!(out, "Device {}:\t{}\t", idx, name_str);
+ 
+-    if let Some((_, sb_handle)) = dev {
++    /* a device opened from a block source has no descriptor to ask */
++    if let Some(fd) = dev.and_then(|(_, sb_handle)| sb_handle.bdev().fd()) {
+         use crate::wrappers::bdev;
+-        let fd = sb_handle.bdev().fd().as_raw_fd();
++        let fd = fd.as_raw_fd();
+         let model = bdev::fd_to_dev_model(fd);
+         write!(out, "{}", model);
+         if let Some(serial) = bdev::fd_to_dev_serial(fd) {

@@ -5,6 +5,25 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-18: taken by session g10-s2
+
+- `Backing` is private to `blkdev.rs`; `BlockDevice::source()` returns `Option<&dyn BlockSource>`.
+- "Said once per device" is two `AtomicBool`s on `BlockDevice` (refused, malformed), set with
+  `swap`: the first refused bio prints "<name>: read-only source: op N refused", the first
+  malformed one its own line; `Done` and `Failed` print nothing (the source logs its errors, an
+  out-of-range read is a probe's).
+- The fd submit paths get the descriptor through `bio_fd()`, which returns `None` for a source;
+  should one ever be reached without a descriptor, the bio fails `BLK_STS_IOERR` instead of
+  panicking. A bio with no device still panics, as before.
+- `capacity`, `logical_block_size` and `rotational` match on the backing; the private
+  `BlockDevice::fstat` helper went (its one user, `logical_block_size`, now calls `fstat` on the
+  descriptor itself).
+- The CLI's `fd()` errors say "no file descriptor (opened from a block source)"; in
+  `kill_btree_node` the descriptor is taken inside the `damage` closure, so the error goes the
+  same way as any other damage failure ("dev N: ...").
+- `open_source` tests live in `blkdev.rs` and are named `open_block_source_*`, so the S1 gate's
+  `block_source` filter runs them too.
+
 ## 2026-12-17: taken by session g10-s1
 
 - `block_source::bio::submit` prints nothing: it returns `Submitted` (`Done`, `Refused { op }`,
