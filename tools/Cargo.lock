@@ -11,6 +11,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "abfs-block-source"
+version = "0.1.0"
+dependencies = [
+ "bcachefs-kernel",
+]
+
+[[package]]
 name = "abfs-host-smoke"
 version = "0.1.0"
 dependencies = [

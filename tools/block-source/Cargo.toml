@@ -1,0 +1,10 @@
+[package]
+name = "abfs-block-source"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "Our block sources for the engine (docs/contracts/block-source.md): FileSource, a regular file read-only"
+
+[dependencies]
+bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
