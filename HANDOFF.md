@@ -3,7 +3,7 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goals 1, 2 (host half) and 3 met; G10 S1 and S2 built (patches 0006, 0007)
+## State: goals 1, 2 (host half) and 3 met; G10 S1 and S2 done (patches 0006, 0007)
 - Session g10-s2 (2026-12-18): S2 of [plan-g10.md](docs/agents/plan-g10.md) built: patch 0007
   `linux_user: blkdev reads from a BlockSource` (clone commit 07e00e3). `BlockDevice` holds
   `Backing::{Fd, Source}`; `open_source(&NamedSource, mode)` (`BLK_OPEN_WRITE` -> `EACCES`, D4;
@@ -21,7 +21,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `open_block_source_*`); `scripts/export-patches.sh` 7 patches, 0001-0006 unchanged.
   `scripts/ci.sh` first run (at 0893a6a, first 0007): FAIL at android-build, exit 101, the
   `Detach` const error above (docs-check, keyutils-check, android-check ok). Second run with the
-  fix: RUNNING (log `/var/tmp/abfs/logs/ci-g10-s2b.log`).
+  fix, at 63f0211: exit 0, "passed: 7 gates" (docs-check, keyutils-check, android-check,
+  android-build, host-check, lint, host-smoke 458 s; log `/var/tmp/abfs/logs/ci-g10-s2b.log`).
 - The `submit_bio` source branch has no test (S3's fault source covers it through the engine).
 - Earlier state unchanged: `scripts/android-smoke.sh` not run since d04a178; the app
   `org.androidbcachefs.smoke` still installed on the tablet. Canary at 4e07444: patch 0001
