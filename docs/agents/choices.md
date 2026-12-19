@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session goal4-fix-i
+
+- `tools/rustfmt.toml` keeps rustfmt's defaults (`max_width` 100) and sets only stable options:
+  `edition` and `style_edition` 2024 (the crates' edition, so a bare `rustfmt file.rs` formats as
+  `cargo fmt` does) and `newline_style = "Unix"` (as upstream). Upstream's other two settings
+  (`enum_discrim_align_threshold`, `struct_field_align_threshold`) are unstable options that the
+  stable toolchain ignores with a warning, and upstream's own tree is not rustfmt-clean
+  (review-goal4 finding 42), so there is no upstream layout to copy. `cargo fmt` formats only the
+  workspace members, never the path dependency in `bcachefs-tools/`.
+
 ## 2026-12-19: taken by session drop-kotlin
 
 - AGP 9.5.3 asks for the Kotlin Gradle plugin 2.2.10 on its own classpath (its POM), even with no

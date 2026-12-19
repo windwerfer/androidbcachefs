@@ -1,0 +1,4 @@
+# rustfmt for the tools/ workspace: the defaults, stable options only. Reason: docs/agents/choices.md.
+edition = "2024"
+style_edition = "2024"
+newline_style = "Unix"
