@@ -13,19 +13,30 @@ use bcachefs_kernel::os::workqueue::Queue;
 use bcachefs_kernel::posix::{inode::InodeUnpacked, inode_opts};
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::sleep::Sleep;
-use bcachefs_kernel::util::task::{waiter, Join, WaitSync};
+use bcachefs_kernel::util::task::{Join, WaitSync, waiter};
 
 /// The largest piece read at once: the CLI's `MAX_IO_SIZE`.
 pub const MAX_IO_SIZE: usize = 1 << 20;
 
 /// @buf filled from @offset (a multiple of the block size) of @inum, whose inode is @inode: all
 /// of it, holes and what is past the data as zeroes.
-pub fn read(fs: &Fs, inum: SubvolInum, offset: u64, inode: &InodeUnpacked, buf: &mut [u8]) -> Result<(), String> {
+pub fn read(
+    fs: &Fs,
+    inum: SubvolInum,
+    offset: u64,
+    inode: &InodeUnpacked,
+    buf: &mut [u8],
+) -> Result<(), String> {
     let subvol = inum.subvol;
     let opts = inode_opts::get_inode(fs, inode);
     let mut bio = BioBox::new(Buffer::nr_vecs(&&mut *buf), c::req_op_REQ_OP_READ, |b| {
         let into = &mut *buf;
-        Rbio::new(opts, subvol, None, b.init_from(move |bio| Ok(Buffer::fill(bio, into))))
+        Rbio::new(
+            opts,
+            subvol,
+            None,
+            b.init_from(move |bio| Ok(Buffer::fill(bio, into))),
+        )
     })
     .map_err(|e| e.to_string())?;
     bio.bio_mut().set_opf(c::req_op_REQ_OP_READ | c::REQ_SYNC);

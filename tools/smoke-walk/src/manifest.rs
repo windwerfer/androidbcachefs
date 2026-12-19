@@ -22,7 +22,12 @@ fn hex(digest: &[u8]) -> String {
 impl Manifest {
     /// The line of @entry at @rel. A file's data is pulled through here, and each piece is also
     /// handed to @piece (a copy, for instance) before it is hashed.
-    pub fn record(&mut self, rel: &Path, entry: Entry, mut piece: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    pub fn record(
+        &mut self,
+        rel: &Path,
+        entry: Entry,
+        mut piece: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
         let path = rel.as_os_str().as_bytes();
         let (kind, size, sha, target): (&[u8], String, String, &[u8]) = match entry {
             Entry::Dir => (b"d", "-".into(), "-".into(), b"-"),
@@ -35,7 +40,12 @@ impl Manifest {
                 (b"f", data.size().to_string(), hex(&sha.finalize()), b"-")
             }
             // The size and hash of a symlink are those of its target.
-            Entry::Symlink(t) => (b"l", t.len().to_string(), hex(&Sha256::digest(t.as_bytes())), t.as_bytes()),
+            Entry::Symlink(t) => (
+                b"l",
+                t.len().to_string(),
+                hex(&Sha256::digest(t.as_bytes())),
+                t.as_bytes(),
+            ),
         };
         let line = [kind, size.as_bytes(), sha.as_bytes(), path, target].join(&b'\t');
         self.0.push((path.to_vec(), line));
@@ -46,7 +56,10 @@ impl Manifest {
     /// a newline.
     pub fn into_bytes(mut self) -> Vec<u8> {
         self.0.sort();
-        self.0.into_iter().flat_map(|(_, line)| line.into_iter().chain(*b"\n")).collect()
+        self.0
+            .into_iter()
+            .flat_map(|(_, line)| line.into_iter().chain(*b"\n"))
+            .collect()
     }
 }
 

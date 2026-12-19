@@ -24,7 +24,7 @@ use bcachefs_kernel::os::kernel::WRITE;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::posix::{dirent, inode, str_hash};
-use bcachefs_kernel::sb::io::{read_super_dev, DevSpec};
+use bcachefs_kernel::sb::io::{DevSpec, read_super_dev};
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcachefs_kernel::util::alloc::Flags;
@@ -103,7 +103,8 @@ fn read_piece<'b>(
     path: &Path,
 ) -> Result<&'b [u8]> {
     let aligned = (want as u64).next_multiple_of(fs.block_bytes()) as usize;
-    read::read(fs, inum, offset, bi, &mut buf[..aligned]).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    read::read(fs, inum, offset, bi, &mut buf[..aligned])
+        .map_err(|e| format!("reading {}: {e}", path.display()))?;
     Ok(&buf[..want])
 }
 
@@ -134,7 +135,10 @@ impl FileData<'_> {
         }
         let want = left.min(read::MAX_IO_SIZE as u64) as usize;
         self.pos += want as u64;
-        read_piece(self.fs, self.inum, self.bi, offset, want, self.buf, self.path).map(Some)
+        read_piece(
+            self.fs, self.inum, self.bi, offset, want, self.buf, self.path,
+        )
+        .map(Some)
     }
 }
 
@@ -154,21 +158,32 @@ impl<V: Visit> Walk<'_, V> {
     fn dir(&mut self, dir: SubvolInum, rel: &Path) -> Result<()> {
         let fs = self.fs;
         if !self.seen.insert((dir.subvol, dir.inum)) {
-            return Err(format!("{}: directory {}:{} met twice (a cycle?)", rel.display(), dir.subvol, dir.inum));
+            return Err(format!(
+                "{}: directory {}:{} met twice (a cycle?)",
+                rel.display(),
+                dir.subvol,
+                dir.inum
+            ));
         }
         if rel.components().count() > MAX_DEPTH {
-            return Err(format!("{}: nested deeper than {MAX_DEPTH} directories", rel.display()));
+            return Err(format!(
+                "{}: nested deeper than {MAX_DEPTH} directories",
+                rel.display()
+            ));
         }
         let dir_bi = inode::find_by_inum(fs, dir).map_err(|e| engine_err("inode of", rel, e))?;
-        let mut hash = str_hash::hash_info_init(fs, &dir_bi).map_err(|e| engine_err("hash info of", rel, e))?;
+        let mut hash = str_hash::hash_info_init(fs, &dir_bi)
+            .map_err(|e| engine_err("hash info of", rel, e))?;
         let mut names = Names(Vec::new(), 0);
-        dirent::readdir(fs, dir, &mut hash, &mut names).map_err(|e| engine_err("readdir", rel, e))?;
+        dirent::readdir(fs, dir, &mut hash, &mut names)
+            .map_err(|e| engine_err("readdir", rel, e))?;
         names.0.sort();
 
         for name in names.0 {
             let name = OsStr::from_bytes(&name);
             let rel = rel.join(name);
-            let inum = dirent::lookup(fs, dir, &hash, name).map_err(|e| engine_err("lookup", &rel, e))?;
+            let inum =
+                dirent::lookup(fs, dir, &hash, name).map_err(|e| engine_err("lookup", &rel, e))?;
             let bi = inode::find_by_inum(fs, inum).map_err(|e| engine_err("inode of", &rel, e))?;
             let mode = bi.bi_mode;
 
@@ -176,19 +191,34 @@ impl<V: Visit> Walk<'_, V> {
                 self.visit.entry(&rel, Entry::Dir)?;
                 self.dir(inum, &rel)?;
             } else if mode.is_reg() {
-                let mut data = FileData { fs, inum, bi: &bi, path: &rel, buf: &mut *self.buf, pos: 0 };
+                let mut data = FileData {
+                    fs,
+                    inum,
+                    bi: &bi,
+                    path: &rel,
+                    buf: &mut *self.buf,
+                    pos: 0,
+                };
                 self.visit.entry(&rel, Entry::File(&mut data))?;
             } else if mode.is_lnk() {
                 let len = bi.bi_size;
                 if len > MAX_SYMLINK_BYTES {
-                    return Err(format!("{}: symlink target of {len} bytes is over the {MAX_SYMLINK_BYTES} a walk reads", rel.display()));
+                    return Err(format!(
+                        "{}: symlink target of {len} bytes is over the {MAX_SYMLINK_BYTES} a walk reads",
+                        rel.display()
+                    ));
                 }
                 // As the CLI's readlink: the target is the file's data, up to a NUL or its size.
                 let data = read_piece(fs, inum, &bi, 0, len as usize, &mut *self.buf, &rel)?;
                 let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-                self.visit.entry(&rel, Entry::Symlink(OsStr::from_bytes(&data[..end])))?;
+                self.visit
+                    .entry(&rel, Entry::Symlink(OsStr::from_bytes(&data[..end])))?;
             } else {
-                return Err(format!("{}: unexpected file type, mode {:o}", rel.display(), mode.0));
+                return Err(format!(
+                    "{}: unexpected file type, mode {:o}",
+                    rel.display(),
+                    mode.0
+                ));
             }
         }
         Ok(())
@@ -198,7 +228,11 @@ impl<V: Visit> Walk<'_, V> {
 /// Every descriptor this process holds on the image @label, the file with device and inode
 /// @identity, from /proc/self: each must be read-only. None is an error, as the check would prove
 /// nothing.
-fn check_image_fds_read_only(label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
+fn check_image_fds_read_only(
+    label: &Path,
+    identity: (u64, u64),
+    visit: &mut impl Visit,
+) -> Result<()> {
     const O_ACCMODE: u32 = 0o3;
     const O_RDONLY: u32 = 0o0;
     let fds = fs::read_dir("/proc/self/fd").map_err(|e| format!("/proc/self/fd: {e}"))?;
@@ -206,18 +240,25 @@ fn check_image_fds_read_only(label: &Path, identity: (u64, u64), visit: &mut imp
     for fd in fds {
         let fd = fd.map_err(|e| format!("/proc/self/fd: {e}"))?.file_name();
         // A descriptor closed since the listing (read_dir's own) is not there any more.
-        let Ok(target) = fs::metadata(Path::new("/proc/self/fd").join(&fd)) else { continue };
+        let Ok(target) = fs::metadata(Path::new("/proc/self/fd").join(&fd)) else {
+            continue;
+        };
         if (target.dev(), target.ino()) != identity {
             continue;
         }
         let info_path = Path::new("/proc/self/fdinfo").join(&fd);
-        let info = fs::read_to_string(&info_path).map_err(|e| format!("{}: {e}", info_path.display()))?;
-        let flags = info.lines().find_map(|l| l.strip_prefix("flags:"))
+        let info =
+            fs::read_to_string(&info_path).map_err(|e| format!("{}: {e}", info_path.display()))?;
+        let flags = info
+            .lines()
+            .find_map(|l| l.strip_prefix("flags:"))
             .and_then(|f| u32::from_str_radix(f.trim(), 8).ok())
             .ok_or_else(|| format!("{}: no flags line", info_path.display()))?;
         let fd = fd.to_string_lossy();
         if flags & O_ACCMODE != O_RDONLY {
-            return Err(format!("image fd {fd} is open for writing (flags 0o{flags:o})"));
+            return Err(format!(
+                "image fd {fd} is open for writing (flags 0o{flags:o})"
+            ));
         }
         visit.image_fd(&fd, flags);
         found += 1;
@@ -230,11 +271,23 @@ fn check_image_fds_read_only(label: &Path, identity: (u64, u64), visit: &mut imp
 
 /// The key that unlocks the encrypted image @label (@dev): derived from @passphrase with the
 /// scrypt parameters in its superblock, as `bcachefs unlock` derives it.
-fn passphrase_key(label: &Path, dev: DevSpec<'_>, opts: &mut OptsGiven, passphrase: &[u8]) -> Result<Key> {
-    let sb = read_super_dev(dev, opts, None).map_err(|e| engine_err("reading the superblock of", label, e))?;
-    let crypt = sb.sb().crypt()
-        .ok_or_else(|| format!("{}: a passphrase was given, but the image is not encrypted", label.display()))?;
-    crypt.derive_passphrase(passphrase).map_err(|e| engine_err("deriving the key of", label, e))
+fn passphrase_key(
+    label: &Path,
+    dev: DevSpec<'_>,
+    opts: &mut OptsGiven,
+    passphrase: &[u8],
+) -> Result<Key> {
+    let sb = read_super_dev(dev, opts, None)
+        .map_err(|e| engine_err("reading the superblock of", label, e))?;
+    let crypt = sb.sb().crypt().ok_or_else(|| {
+        format!(
+            "{}: a passphrase was given, but the image is not encrypted",
+            label.display()
+        )
+    })?;
+    crypt
+        .derive_passphrase(passphrase)
+        .map_err(|e| engine_err("deriving the key of", label, e))
 }
 
 /// The engine opened read-only on @devs, the one place its options are made (block-source.md,
@@ -247,15 +300,22 @@ fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> R
     opts.set_read_only(true);
     opts.set_nochanges(true);
 
-    let first = *devs.first().ok_or_else(|| format!("{}: no device to open", label.display()))?;
-    let key = passphrase.map(|p| passphrase_key(label, first, &mut opts, p)).transpose()?;
-    OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref()).map_err(|e| engine_err("opening", label, e))
+    let first = *devs
+        .first()
+        .ok_or_else(|| format!("{}: no device to open", label.display()))?;
+    let key = passphrase
+        .map(|p| passphrase_key(label, first, &mut opts, p))
+        .transpose()?;
+    OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
+        .map_err(|e| engine_err("opening", label, e))
 }
 
 /// The engine opened read-only on the block sources @devs, the members of one filesystem; see
 /// [`open_devs`]. Call [`init`] first.
 pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<OpenFs> {
-    let label = devs.first().map_or_else(Default::default, |d| d.name.to_string_lossy().into_owned());
+    let label = devs
+        .first()
+        .map_or_else(Default::default, |d| d.name.to_string_lossy().into_owned());
     let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
     open_devs(Path::new(&label), &specs, passphrase)
 }
@@ -263,22 +323,36 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<Op
 /// The sectors the engine has written to @fs's devices since it was opened, as it counts them
 /// (`io_done`, every data type).
 fn sectors_written(fs: &Fs) -> u64 {
-    fs.members().map(|ca| ca.io_done.sum().sectors[WRITE].iter().sum::<u64>()).sum()
+    fs.members()
+        .map(|ca| ca.io_done.sum().sectors[WRITE].iter().sum::<u64>())
+        .sum()
 }
 
 /// @fs's walk from the root into @visit, after checking every descriptor on the image (@label,
 /// the file @identity) read-only, then a check that the engine wrote nothing; @fs is closed
 /// whatever the outcome.
 fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
-    let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL, inum: BCACHEFS_ROOT_INO.into() };
+    let root = SubvolInum {
+        subvol: BCACHEFS_ROOT_SUBVOL,
+        inum: BCACHEFS_ROOT_INO.into(),
+    };
     let walked = check_image_fds_read_only(label, identity, visit).and_then(|_| {
         let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
             .map_err(|_| format!("no memory for a read buffer of {} bytes", read::MAX_IO_SIZE))?;
-        Walk { fs: &fs, buf: &mut buf[..], seen: HashSet::new(), visit }.dir(root, Path::new(""))
+        Walk {
+            fs: &fs,
+            buf: &mut buf[..],
+            seen: HashSet::new(),
+            visit,
+        }
+        .dir(root, Path::new(""))
     });
     let written = match sectors_written(&fs) {
         0 => Ok(()),
-        n => Err(format!("{}: the engine wrote {n} sectors to a read-only open", label.display())),
+        n => Err(format!(
+            "{}: the engine wrote {n} sectors to a read-only open",
+            label.display()
+        )),
     };
     let exited = fs.exit().map_err(|e| engine_err("closing", label, e));
     walked.and(written).and(exited)
@@ -287,7 +361,12 @@ fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) 
 /// Read the image @dev, a block source on the file with device and inode @identity (its
 /// descriptors are checked read-only), through the engine: walked into @visit and closed. An
 /// encrypted image is unlocked by @passphrase. Call [`init`] first.
-pub fn read_source(dev: &NamedSource, identity: (u64, u64), passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
+pub fn read_source(
+    dev: &NamedSource,
+    identity: (u64, u64),
+    passphrase: Option<&[u8]>,
+    visit: &mut impl Visit,
+) -> Result<()> {
     let fs = open_engine(std::slice::from_ref(dev), passphrase)?;
     walk(fs, Path::new(&*dev.name.to_string_lossy()), identity, visit)
 }
@@ -295,7 +374,8 @@ pub fn read_source(dev: &NamedSource, identity: (u64, u64), passphrase: Option<&
 /// Read the image file @image through the engine, which opens it by its path itself: walked into
 /// @visit and closed. An encrypted image is unlocked by @passphrase. Call [`init`] first.
 pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visit) -> Result<()> {
-    let dev = CString::new(image.as_os_str().as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
+    let dev = CString::new(image.as_os_str().as_bytes())
+        .map_err(|_| "image path has a NUL".to_string())?;
     let meta = fs::metadata(image).map_err(|e| format!("{}: {e}", image.display()))?;
     let fs = open_devs(image, &[DevSpec::Path(&dev)], passphrase)?;
     walk(fs, image, (meta.dev(), meta.ino()), visit)

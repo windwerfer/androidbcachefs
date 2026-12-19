@@ -15,7 +15,7 @@ use std::fs::{self, File};
 use std::os::fd::{AsRawFd, RawFd};
 use std::panic::{self, AssertUnwindSafe, UnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -44,14 +44,18 @@ fn caught<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
     panic::catch_unwind(f).unwrap_or_else(|p| {
         let msg = format!("panic: {}", panic_message(&*p));
         POISONED.get_or_init(|| msg.clone());
-        Err(format!("internal error: {msg}; the engine is poisoned, every later call fails"))
+        Err(format!(
+            "internal error: {msg}; the engine is poisoned, every later call fails"
+        ))
     })
 }
 
 /// @f, unless the engine is poisoned; see [`caught`].
 fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
     if let Some(first) = POISONED.get() {
-        return Err(format!("the engine is poisoned by an earlier panic ({first}); restart the app"));
+        return Err(format!(
+            "the engine is poisoned by an earlier panic ({first}); restart the app"
+        ));
     }
     caught(f)
 }
@@ -66,8 +70,11 @@ enum Priority {
 #[cfg(target_os = "android")]
 #[link(name = "log")]
 unsafe extern "C" {
-    fn __android_log_write(prio: std::ffi::c_int, tag: *const std::ffi::c_char, text: *const std::ffi::c_char)
-        -> std::ffi::c_int;
+    fn __android_log_write(
+        prio: std::ffi::c_int,
+        tag: *const std::ffi::c_char,
+        text: *const std::ffi::c_char,
+    ) -> std::ffi::c_int;
 }
 
 /// @line to logcat under [`TAG`] (a NUL in it becomes `?`); to stderr off Android.
@@ -98,7 +105,10 @@ fn run_smoke(dir: &Path) -> String {
         log(Priority::Error, &e);
         return e;
     }
-    log(Priority::Info, &format!("done: {name}, {} bytes", bytes.len()));
+    log(
+        Priority::Info,
+        &format!("done: {name}, {} bytes", bytes.len()),
+    );
     format!("{name}\n\n{text}")
 }
 
@@ -117,7 +127,8 @@ fn read_image_in(dir: &Path) -> Result<Vec<u8>> {
 fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     let tmp: PathBuf = dir.join(format!("{name}.tmp"));
     fs::write(&tmp, bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, dir.join(name)).map_err(|e| format!("renaming {} to {name}: {e}", tmp.display()))
+    fs::rename(&tmp, dir.join(name))
+        .map_err(|e| format!("renaming {} to {name}: {e}", tmp.display()))
 }
 
 /// A request to the engine thread.
@@ -145,13 +156,19 @@ fn read_tree(source: NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
     });
     let engine = engine.as_ref().map_err(Clone::clone)?;
     let (reply, reply_rx) = mpsc::sync_channel(1);
-    engine.send(Job { source, identity, reply })
+    engine
+        .send(Job {
+            source,
+            identity,
+            reply,
+        })
         .map_err(|_| "the engine thread is gone".to_string())?;
     match reply_rx.recv_timeout(REPLY_TIMEOUT) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            Err(format!("no answer from the engine thread within {} s", REPLY_TIMEOUT.as_secs()))
-        }
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "no answer from the engine thread within {} s",
+            REPLY_TIMEOUT.as_secs()
+        )),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("the engine thread is gone".to_string()),
     }
 }
@@ -161,7 +178,12 @@ fn read_tree(source: NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
 /// answers every later request with the poisoning.
 fn engine_thread(jobs: mpsc::Receiver<Job>) {
     abfs_smoke_walk::init();
-    for Job { source, identity, reply } in jobs {
+    for Job {
+        source,
+        identity,
+        reply,
+    } in jobs
+    {
         let name = source.name.to_string_lossy().into_owned();
         // A panic poisons the engine, and the source is dropped without another read: it may be
         // left in any state.
@@ -171,10 +193,13 @@ fn engine_thread(jobs: mpsc::Receiver<Job>) {
                 Ok(manifest) => format!("a manifest of {} bytes", manifest.len()),
                 Err(e) => format!("the error: {e}"),
             };
-            log(Priority::Error, &format!(
-                "{name}: answered after the caller stopped waiting ({} s), nobody took {outcome}",
-                REPLY_TIMEOUT.as_secs()
-            ));
+            log(
+                Priority::Error,
+                &format!(
+                    "{name}: answered after the caller stopped waiting ({} s), nobody took {outcome}",
+                    REPLY_TIMEOUT.as_secs()
+                ),
+            );
         }
     }
 }
@@ -186,7 +211,13 @@ fn image_source(fd: RawFd) -> Result<(NamedSource, (u64, u64))> {
     let file = FileSource::from_fd(fd).map_err(|e| e.to_string())?;
     let identity = file.identity();
     let name = CString::new(format!("fd:{fd}")).expect("a formatted number has no NUL");
-    Ok((NamedSource { name, source: Arc::new(file) }, identity))
+    Ok((
+        NamedSource {
+            name,
+            source: Arc::new(file),
+        },
+        identity,
+    ))
 }
 
 /// The manifest of @source (tools/smoke-walk's [`Manifest`]). Runs on the engine thread only.
@@ -197,7 +228,9 @@ fn read_image(source: &NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload.downcast_ref::<&str>().copied()
+    payload
+        .downcast_ref::<&str>()
+        .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("(no message)")
 }
@@ -214,7 +247,8 @@ unsafe fn from_java(env: *mut JNIEnv, s: jstring) -> Result<String> {
     let jni = unsafe { (**env).v1_2 };
     // SAFETY: a valid env and string.
     let len = unsafe { (jni.GetStringLength)(env, s) };
-    let mut units = vec![0u16; usize::try_from(len).map_err(|_| "a negative string length".to_string())?];
+    let mut units =
+        vec![0u16; usize::try_from(len).map_err(|_| "a negative string length".to_string())?];
     // SAFETY: @units has room for the string's @len UTF-16 units.
     unsafe { (jni.GetStringRegion)(env, s, 0, len, units.as_mut_ptr()) };
     String::from_utf16(&units).map_err(|e| format!("the files directory is not valid UTF-16: {e}"))
@@ -228,7 +262,15 @@ unsafe fn to_java(env: *mut JNIEnv, s: &str) -> jstring {
     let units: Vec<u16> = s.encode_utf16().collect();
     let Ok(len) = jsize::try_from(units.len()) else {
         // SAFETY: as this function's.
-        return unsafe { to_java(env, &format!("a result of {} UTF-16 units is too large for a Java string", units.len())) };
+        return unsafe {
+            to_java(
+                env,
+                &format!(
+                    "a result of {} UTF-16 units is too large for a Java string",
+                    units.len()
+                ),
+            )
+        };
     };
     // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
     let jni = unsafe { (**env).v1_1 };
@@ -268,7 +310,8 @@ mod tests {
 
     /// A new, empty directory below the system's temporary directory, for one test.
     fn scratch(test: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("abfs-android-smoke-{test}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("abfs-android-smoke-{test}-{}", std::process::id()));
         if dir.exists() {
             fs::remove_dir_all(&dir).expect("removing an old scratch directory");
         }
@@ -277,8 +320,14 @@ mod tests {
     }
 
     fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir).expect("listing")
-            .map(|e| e.expect("an entry").file_name().into_string().expect("a UTF-8 name"))
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("listing")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .into_string()
+                    .expect("a UTF-8 name")
+            })
             .collect();
         names.sort();
         names
@@ -310,7 +359,10 @@ mod tests {
     fn unwritable_directory_is_reported_on_screen() {
         let base = scratch("gone");
         let shown = run_smoke(&base.join("not-there"));
-        assert!(shown.starts_with("writing ") && shown.contains("result.error.tmp: "), "{shown:?}");
+        assert!(
+            shown.starts_with("writing ") && shown.contains("result.error.tmp: "),
+            "{shown:?}"
+        );
         fs::remove_dir_all(&base).expect("cleaning up");
     }
 
@@ -338,7 +390,10 @@ mod tests {
         let meta = fs::metadata(dir.join(IMAGE)).expect("the image's metadata");
         assert_eq!(identity, (meta.dev(), meta.ino()));
         let mut buf = vec![0u8; bytes.len()];
-        source.source.read_at(0, &mut buf).expect("reading the image");
+        source
+            .source
+            .read_at(0, &mut buf)
+            .expect("reading the image");
         assert_eq!(buf, bytes);
         drop(other);
         fs::remove_dir_all(&dir).expect("cleaning up");

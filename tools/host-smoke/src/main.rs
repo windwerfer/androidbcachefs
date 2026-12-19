@@ -67,19 +67,33 @@ impl Visit for CopyOut<'_> {
                 if size > self.budget - self.copied {
                     return Err(format!(
                         "{}: size {size} is over the harness's byte budget ({} of {} bytes left; --max-bytes)",
-                        rel.display(), self.budget - self.copied, self.budget));
+                        rel.display(),
+                        self.budget - self.copied,
+                        self.budget
+                    ));
                 }
                 println!("f\t{size}\t{}", rel.display());
-                file = Some(fs::File::create_new(&dst).map_err(|e| format!("creating {}: {e}", dst.display()))?);
+                file = Some(
+                    fs::File::create_new(&dst)
+                        .map_err(|e| format!("creating {}: {e}", dst.display()))?,
+                );
                 self.copied += size;
             }
             Entry::Symlink(target) => {
-                println!("l\t{}\t{} -> {}", target.len(), rel.display(), Path::new(target).display());
-                std::os::unix::fs::symlink(target, &dst).map_err(|e| format!("symlink {}: {e}", dst.display()))?;
+                println!(
+                    "l\t{}\t{} -> {}",
+                    target.len(),
+                    rel.display(),
+                    Path::new(target).display()
+                );
+                std::os::unix::fs::symlink(target, &dst)
+                    .map_err(|e| format!("symlink {}: {e}", dst.display()))?;
             }
         }
         self.manifest.record(rel, entry, |piece| match &mut file {
-            Some(f) => f.write_all(piece).map_err(|e| format!("writing {}: {e}", dst.display())),
+            Some(f) => f
+                .write_all(piece)
+                .map_err(|e| format!("writing {}: {e}", dst.display())),
             None => Ok(()),
         })
     }
@@ -96,32 +110,53 @@ fn run(args: &Args) -> Result<()> {
     };
     fs::create_dir_all(out).map_err(|e| format!("mkdir {}: {e}", out.display()))?;
     let passphrase = passphrase.as_deref().map(without_line_ending);
-    let mut copy = CopyOut { out, budget: args.budget, copied: 0, manifest: Manifest::default() };
+    let mut copy = CopyOut {
+        out,
+        budget: args.budget,
+        copied: 0,
+        manifest: Manifest::default(),
+    };
     match args.open {
         Open::Path => abfs_smoke_walk::read_image(&args.image, passphrase, &mut copy)?,
         Open::Source => {
             let file = FileSource::open(&args.image).map_err(|e| e.to_string())?;
-            read_file(&args.image, file.identity(), Arc::new(file), passphrase, &mut copy)?;
+            read_file(
+                &args.image,
+                file.identity(),
+                Arc::new(file),
+                passphrase,
+                &mut copy,
+            )?;
         }
         Open::Fault { gone_after } => {
             let file = FileSource::open(&args.image).map_err(|e| e.to_string())?;
             let identity = file.identity();
             let fault = Arc::new(Fault::new(file, gone_after));
             let read = read_file(&args.image, identity, fault.clone(), passphrase, &mut copy);
-            println!("# source reads: {}{}", fault.reads(), if fault.gone() { ", gone" } else { "" });
+            println!(
+                "# source reads: {}{}",
+                fault.reads(),
+                if fault.gone() { ", gone" } else { "" }
+            );
             read?;
         }
     }
     match args.manifest.as_deref() {
-        Some(path) => fs::write(path, copy.manifest.into_bytes()).map_err(|e| format!("writing {}: {e}", path.display())),
+        Some(path) => fs::write(path, copy.manifest.into_bytes())
+            .map_err(|e| format!("writing {}: {e}", path.display())),
         None => Ok(()),
     }
 }
 
 /// The image file @image read through @source, a block source on it (the file @identity), named
 /// as a path open names a device: by the path's last component.
-fn read_file(image: &Path, identity: (u64, u64), source: Arc<dyn BlockSource>, passphrase: Option<&[u8]>,
-             copy: &mut CopyOut) -> Result<()> {
+fn read_file(
+    image: &Path,
+    identity: (u64, u64),
+    source: Arc<dyn BlockSource>,
+    passphrase: Option<&[u8]>,
+    copy: &mut CopyOut,
+) -> Result<()> {
     let name = image.file_name().unwrap_or(image.as_os_str());
     let name = CString::new(name.as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
     abfs_smoke_walk::read_source(&NamedSource { name, source }, identity, passphrase, copy)
@@ -181,7 +216,12 @@ fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
             }
             Some("--gone-after") => {
                 let after = args.get(1)?.to_str()?.parse().ok()?;
-                set_once(&mut open, Open::Fault { gone_after: Some(after) })?;
+                set_once(
+                    &mut open,
+                    Open::Fault {
+                        gone_after: Some(after),
+                    },
+                )?;
                 2
             }
             _ => break,
@@ -190,7 +230,14 @@ fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
     }
     let [image, out] = <[OsString; 2]>::try_from(args).ok()?;
     let open = open.unwrap_or(Open::Source);
-    Some(Args { open, budget, manifest, passphrase_file, image: image.into(), out: out.into() })
+    Some(Args {
+        open,
+        budget,
+        manifest,
+        passphrase_file,
+        image: image.into(),
+        out: out.into(),
+    })
 }
 
 fn main() -> ExitCode {

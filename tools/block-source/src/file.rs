@@ -8,7 +8,9 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bcachefs_kernel::os::block_source::{check_geometry, check_range, BlockSource, IoCause, SourceError};
+use bcachefs_kernel::os::block_source::{
+    BlockSource, IoCause, SourceError, check_geometry, check_range,
+};
 
 /// The logical block a file reports: `pread` reads any range, so the smallest the engine takes.
 const FILE_BLOCK_BYTES: u32 = 512;
@@ -28,8 +30,14 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpenError::Io(path, e) => write!(f, "{}: {e}", path.display()),
-            OpenError::NotRegularFile(path) => write!(f, "{}: not a regular file; only image files are read", path.display()),
-            OpenError::Geometry(path, e) => write!(f, "{}: not a block source: {e}", path.display()),
+            OpenError::NotRegularFile(path) => write!(
+                f,
+                "{}: not a regular file; only image files are read",
+                path.display()
+            ),
+            OpenError::Geometry(path, e) => {
+                write!(f, "{}: not a block source: {e}", path.display())
+            }
         }
     }
 }
@@ -61,7 +69,8 @@ impl FileSource {
             return Err(OpenError::NotRegularFile(path.to_owned()));
         }
         let size = meta.len();
-        check_geometry(size, FILE_BLOCK_BYTES).map_err(|e| OpenError::Geometry(path.to_owned(), e))?;
+        check_geometry(size, FILE_BLOCK_BYTES)
+            .map_err(|e| OpenError::Geometry(path.to_owned(), e))?;
         Ok(FileSource {
             path: path.to_owned(),
             file,
