@@ -131,16 +131,19 @@ patches 0/2/2.
     `ANDROID_BUILD_TOOLS` in `android-toolchain.sh`; Gradle `-Pabfs*`, aapt2 flags).
 26. **nit** · `SmokeActivity.java:16-17` · rules 1 and 8. `TAG` and `IMAGE` repeat the library's
     `TAG` and `IMAGE` (and the script's `TAG`); the Java `IMAGE` exists only for the status line.
-    Fix: a status line without the name, or the thread's name without the tag. (H)
+    Fix: a status line without the name, or the thread's name without the tag. (H) **Fixed** in
+    0c4b277 (neither in Java; the script's `TAG` names the library's as its owner).
 27. **nit** · `SmokeActivity.java:28-33` · rule 11 (one owner). A configuration change recreates
     the activity and starts a second read; the old thread keeps the old activity. Harmless for the
     smoke test; the real app needs one owner of the work. Record, fix in the real app. (H)
+    **Recorded** in 753f2f5 (G21, a line in `onCreate`).
 28. **nit** · `app/src/main/AndroidManifest.xml:2`, `res/values/strings.xml:2` · licence lines.
     `GPL-2.0` (a deprecated SPDX id) where every other file of ours says `GPL-2.0-only`;
-    `gradle.properties` has no SPDX line. (H)
+    `gradle.properties` has no SPDX line. (H) **Fixed** in 6f83ce5.
 29. **nit** · `AndroidManifest.xml:10` · read-only scope. The activity is exported with no
     permission: any app on the device can start a read. Fine for the smoke app; the real app's
-    entry points must not be. Record for goal 5. (H)
+    entry points must not be. Record for goal 5. (H) **Recorded** in 753f2f5 (G21, a manifest
+    comment; the export is kept, the script starts it with `am start`).
 30. **nit** · `build.gradle.kts:22-24`, `app/build.gradle.kts:25` · rule 4. The comments and the
     error say `scripts/android-smoke.sh` builds the app; `scripts/android-build.sh` does. (G)
     **Fixed** in 9ebb4b5 and 3b20a8a (`settings.gradle.kts` said it too).
