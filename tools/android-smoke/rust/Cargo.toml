@@ -13,3 +13,6 @@ crate-type = ["cdylib"]
 abfs-block-source = { path = "../../block-source" }
 abfs-smoke-walk = { path = "../../smoke-walk" }
 jni-sys = "0.4.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1.1.4", features = ["stdio"] }

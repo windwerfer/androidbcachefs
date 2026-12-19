@@ -7,11 +7,15 @@
 //! both to logcat under `abfs-smoke`, and return the text for the screen. scripts/android-smoke.sh
 //! reads those files and lines; nothing is judged here. Every failure becomes text; no exception is
 //! thrown and nothing unwinds into the JVM. The first panic poisons the engine: that call and every
-//! later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*).
+//! later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*). On Android
+//! the process's stderr, where the engine and the block source write what failed, goes to logcat
+//! under the same tag (gap G22).
 
 use std::any::Any;
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
+#[cfg(any(test, target_os = "android"))]
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, RawFd};
 use std::panic::{self, AssertUnwindSafe, UnwindSafe};
 use std::path::{Path, PathBuf};
@@ -64,6 +68,8 @@ fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
 #[derive(Clone, Copy)]
 enum Priority {
     Info = 4,
+    #[cfg(target_os = "android")]
+    Warn = 5,
     Error = 6,
 }
 
@@ -88,6 +94,126 @@ fn log(prio: Priority, line: &str) {
     }
     #[cfg(not(target_os = "android"))]
     eprintln!("{} {}: {line}", TAG.to_string_lossy(), prio as i32);
+}
+
+#[cfg(any(test, target_os = "android"))]
+/// The longest text sent to logcat as one entry, in bytes: logd keeps a little over 4000 bytes of
+/// an entry (`LOGGER_ENTRY_MAX_PAYLOAD`, 4068, holds the tag and the text).
+const LOG_TEXT_MAX: usize = 4000;
+#[cfg(any(test, target_os = "android"))]
+/// The longest UTF-8 encoding of one character, in bytes.
+const UTF8_CHAR_MAX: usize = 4;
+
+#[cfg(any(test, target_os = "android"))]
+/// Every line of @input to @sink, until @input ends: without its `\n`, invalid UTF-8 replaced,
+/// empty lines dropped, a line longer than [`LOG_TEXT_MAX`] in pieces (cut before a character
+/// where one starts near the limit), and a last line without `\n` at the end. An error from
+/// @input other than `Interrupted` ends it, after what was read is sent.
+fn forward_lines(mut input: impl Read, mut sink: impl FnMut(&str)) -> io::Result<()> {
+    let mut pending: Vec<u8> = Vec::with_capacity(2 * LOG_TEXT_MAX);
+    let mut buf = [0u8; LOG_TEXT_MAX];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(0) => {
+                send_line(&pending, &mut sink);
+                return Ok(());
+            }
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                send_line(&pending, &mut sink);
+                return Err(e);
+            }
+        };
+        pending.extend_from_slice(&buf[..n]);
+        loop {
+            let newline = pending
+                .iter()
+                .take(LOG_TEXT_MAX + 1)
+                .position(|&b| b == b'\n');
+            let (end, next) = match newline {
+                Some(i) => (i, i + 1),
+                None if pending.len() > LOG_TEXT_MAX => {
+                    let cut = piece_end(&pending);
+                    (cut, cut)
+                }
+                None => break,
+            };
+            send_line(&pending[..end], &mut sink);
+            pending.drain(..next);
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "android"))]
+/// Where the first piece of @line, longer than [`LOG_TEXT_MAX`], ends: before the character that
+/// starts last within the limit, or at the limit if none starts near it.
+fn piece_end(line: &[u8]) -> usize {
+    let is_continuation = |b: u8| b & 0b1100_0000 == 0b1000_0000;
+    (LOG_TEXT_MAX + 1 - UTF8_CHAR_MAX..=LOG_TEXT_MAX)
+        .rev()
+        .find(|&cut| !is_continuation(line[cut]))
+        .unwrap_or(LOG_TEXT_MAX)
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn send_line(line: &[u8], sink: &mut impl FnMut(&str)) {
+    if !line.is_empty() {
+        sink(&String::from_utf8_lossy(line));
+    }
+}
+
+/// This process's stderr to logcat from now on, once: a pipe on fd 2, read by a thread of its own
+/// that logs each line (gap G22). The thread writes to logcat only, never to fd 2. If the set-up
+/// fails, stderr stays as it was and one line says why.
+#[cfg(target_os = "android")]
+fn stderr_to_logcat() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Err(e) = start_stderr_pump() {
+            log(
+                Priority::Error,
+                &format!("stderr is not sent to logcat: {e}"),
+            );
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn start_stderr_pump() -> io::Result<()> {
+    let (reader, writer) =
+        io::pipe().map_err(|e| io::Error::new(e.kind(), format!("pipe: {e}")))?;
+    let original = rustix::io::fcntl_dupfd_cloexec(io::stderr(), 0)
+        .map_err(|e| io::Error::other(format!("duplicating stderr: {e}")))?;
+    thread::Builder::new()
+        .name("abfs-stderr".into())
+        .spawn(move || pump_stderr(reader, original))
+        .map_err(|e| io::Error::new(e.kind(), format!("starting the thread: {e}")))?;
+    // On failure @writer is dropped here: the thread reads the end of the pipe and stops.
+    rustix::stdio::dup2_stderr(&writer)
+        .map_err(|e| io::Error::other(format!("pipe onto stderr: {e}")))
+}
+
+/// The pump's thread: @reader's lines to logcat. Should the pipe fail, the @original stderr comes
+/// back on fd 2 before @reader is closed, so no writer is left blocked on a pipe nobody reads.
+#[cfg(target_os = "android")]
+fn pump_stderr(mut reader: io::PipeReader, original: std::os::fd::OwnedFd) {
+    let ended = forward_lines(&mut reader, |line| {
+        log(Priority::Warn, &format!("stderr: {line}"))
+    });
+    let restored = rustix::stdio::dup2_stderr(&original);
+    let why = match &ended {
+        Ok(()) => "its end".to_string(),
+        Err(e) => format!("an error: {e}"),
+    };
+    let restored = match restored {
+        Ok(()) => "stderr is back where it was".to_string(),
+        Err(e) => format!("restoring stderr failed: {e}"),
+    };
+    log(
+        Priority::Error,
+        &format!("stderr is no longer sent to logcat (the pipe gave {why}); {restored}"),
+    );
 }
 
 /// The smoke test in @dir: read [`IMAGE`], write the outcome, log it; returns the text for the
@@ -289,6 +415,8 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runSm
     _class: jclass,
     files_dir: jstring,
 ) -> jstring {
+    #[cfg(target_os = "android")]
+    stderr_to_logcat();
     // SAFETY: as this function's.
     let shown = match unsafe { from_java(env, files_dir) } {
         Ok(dir) => caught(|| Ok(run_smoke(Path::new(&dir)))).unwrap_or_else(|e| {
@@ -331,6 +459,94 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// A reader that returns @0's items one per call, in order, then the end.
+    struct Reads(std::collections::VecDeque<io::Result<Vec<u8>>>);
+
+    impl Read for Reads {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(e)) => Err(e),
+                Some(Ok(bytes)) => {
+                    assert!(bytes.len() <= buf.len(), "a test read fits the buffer");
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+            }
+        }
+    }
+
+    fn forwarded(reads: Vec<io::Result<Vec<u8>>>) -> (Vec<String>, io::Result<()>) {
+        let mut lines = Vec::new();
+        let ended = forward_lines(Reads(reads.into()), |l| lines.push(l.to_string()));
+        (lines, ended)
+    }
+
+    #[test]
+    fn forward_lines_joins_reads_drops_empty_lines_and_sends_the_last() {
+        let (lines, ended) = forwarded(vec![
+            Ok(b"read-only sou".to_vec()),
+            Err(io::ErrorKind::Interrupted.into()),
+            Ok(b"rce: fd:3\n\n\nsecond\nthi".to_vec()),
+            Ok(b"rd, no newline".to_vec()),
+        ]);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(
+            lines,
+            ["read-only source: fd:3", "second", "third, no newline"]
+        );
+    }
+
+    #[test]
+    fn forward_lines_replaces_invalid_utf8() {
+        let (lines, ended) = forwarded(vec![Ok(b"bad \xff\xfe here\n\xc3".to_vec())]);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(lines, ["bad \u{fffd}\u{fffd} here", "\u{fffd}"]);
+    }
+
+    #[test]
+    fn forward_lines_sends_what_it_has_and_the_error() {
+        let (lines, ended) = forwarded(vec![
+            Ok(b"one\npart".to_vec()),
+            Err(io::Error::other("broken")),
+            Ok(b"never read\n".to_vec()),
+        ]);
+        assert_eq!(lines, ["one", "part"]);
+        assert_eq!(ended.expect_err("the error").to_string(), "broken");
+    }
+
+    #[test]
+    fn forward_lines_cuts_long_lines_between_characters() {
+        let line = format!("a{}", "\u{e9}".repeat(LOG_TEXT_MAX));
+        let mut input = line.clone().into_bytes();
+        input.extend_from_slice(b"\nshort\n");
+        let reads = input.chunks(LOG_TEXT_MAX).map(|c| Ok(c.to_vec())).collect();
+        let (lines, ended) = forwarded(reads);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("short"));
+        let pieces = &lines[..lines.len() - 1];
+        assert_eq!(
+            pieces.len(),
+            3,
+            "{} bytes in pieces of at most {LOG_TEXT_MAX}",
+            line.len()
+        );
+        assert!(
+            pieces
+                .iter()
+                .all(|p| p.len() <= LOG_TEXT_MAX && !p.contains('\u{fffd}'))
+        );
+        assert_eq!(pieces.concat(), line);
+    }
+
+    #[test]
+    fn forward_lines_keeps_a_line_of_exactly_the_limit_whole() {
+        let line = "x".repeat(LOG_TEXT_MAX);
+        let (lines, ended) = forwarded(vec![Ok(line.clone().into_bytes()), Ok(b"\n".to_vec())]);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(lines, [line]);
     }
 
     #[test]

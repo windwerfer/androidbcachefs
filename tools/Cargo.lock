@@ -9,6 +9,7 @@ dependencies = [
  "abfs-block-source",
  "abfs-smoke-walk",
  "jni-sys",
+ "rustix",
 ]
 
 [[package]]
