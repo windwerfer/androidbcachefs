@@ -25,6 +25,7 @@ version = "0.1.0"
 dependencies = [
  "abfs-block-source",
  "abfs-smoke-walk",
+ "abfs-usb-sim",
  "bcachefs-kernel",
 ]
 

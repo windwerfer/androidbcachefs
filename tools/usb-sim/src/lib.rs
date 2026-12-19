@@ -298,6 +298,16 @@ impl SimHandle {
             .filter(|e| *e == event)
             .count()
     }
+
+    /// The scheduled faults that have not fired yet.
+    pub fn unfired(&self) -> usize {
+        lock(&self.device).schedule.len()
+    }
+
+    /// Whether the device is unplugged (a `Fault::Gone` fired).
+    pub fn gone(&self) -> bool {
+        lock(&self.device).gone
+    }
 }
 
 /// A stick's raw descriptors as usbfs returns them: the device descriptor, one configuration

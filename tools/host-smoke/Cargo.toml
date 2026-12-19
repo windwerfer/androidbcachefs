@@ -9,4 +9,5 @@ description = "Host smoke test: read a bcachefs image file through the engine, r
 [dependencies]
 abfs-block-source = { path = "../block-source" }
 abfs-smoke-walk = { path = "../smoke-walk" }
+abfs-usb-sim = { path = "../usb-sim" }
 bcachefs-kernel = { path = "../../bcachefs-tools/fs" }

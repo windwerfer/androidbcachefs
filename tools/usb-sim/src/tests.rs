@@ -437,7 +437,9 @@ fn usb_disk_timeout() {
 fn usb_disk_gone() {
     let (disk, handle) = open_disk(BLOCK, &[(read10(1), Fault::Gone)]);
     read(&disk, 0, 1).unwrap();
+    assert_eq!((handle.unfired(), handle.gone()), (1, false));
     assert_eq!(read(&disk, 1, 1), Err(SourceError::Gone));
+    assert_eq!((handle.unfired(), handle.gone()), (0, true));
     let after = handle.events().len();
     assert_eq!(read(&disk, 2, 1), Err(SourceError::Gone));
     assert_eq!(handle.events().len(), after);

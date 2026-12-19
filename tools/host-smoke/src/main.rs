@@ -11,6 +11,10 @@
 //! `--by-path` has the engine open IMAGE by its path instead. `--count-reads` puts the source
 //! behind a fault source (`fault`) that counts its reads; `--gone-after N` makes that source gone
 //! from its read N on. Both print `# source reads: N` at the end, and `, gone` if it went.
+//! `--usb BS` reads the image as a USB stick of BS-byte blocks instead (`usb`: `UsbSim`,
+//! `UsbDisk`, `Aligned`), and prints the summary of what the device saw at the end;
+//! `--usb-gone-after N` unplugs the stick at its READ(10) number N, `--usb-recover` gives it
+//! faults each read recovers from.
 //!
 //! The command line: [`USAGE`].
 
@@ -28,11 +32,13 @@ use bcachefs_kernel::os::block_source::BlockSource;
 use bcachefs_kernel::util::prompt::without_line_ending;
 
 mod fault;
+mod usb;
 
 use fault::Fault;
+use usb::UsbFault;
 
 const USAGE: &str = "usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] [--passphrase-file FILE] \
-[--by-path | --count-reads | --gone-after N] IMAGE OUTDIR";
+[--by-path | --count-reads | --gone-after N | --usb BS [--usb-gone-after N | --usb-recover]] IMAGE OUTDIR";
 
 /// The harness's byte budget: the most file data one run copies out, `--max-bytes` to change it.
 /// A property of this test harness, not of the read path (which streams a file of any size): it
@@ -140,6 +146,20 @@ fn run(args: &Args) -> Result<()> {
             );
             read?;
         }
+        Open::Usb { block_size, fault } => {
+            let identity = file_identity(&args.image)?;
+            let (source, handle) = usb::open(&args.image, block_size, fault)?;
+            let read = read_file(
+                &args.image,
+                identity,
+                Arc::new(source),
+                passphrase,
+                &mut copy,
+            );
+            println!("{}", usb::summary(&handle));
+            read?;
+            usb::check_fired(&handle)?;
+        }
     }
     match args.manifest.as_deref() {
         Some(path) => fs::write(path, copy.manifest.into_bytes())
@@ -162,6 +182,13 @@ fn read_file(
     abfs_smoke_walk::read_source(&NamedSource { name, source }, identity, passphrase, copy)
 }
 
+/// The device and inode numbers of the file at @path.
+fn file_identity(path: &Path) -> Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((meta.dev(), meta.ino()))
+}
+
 /// How the engine gets at the image.
 enum Open {
     /// Through a `FileSource`
@@ -170,6 +197,11 @@ enum Open {
     Path,
     /// Through a `FileSource` behind a `Fault`, gone from read @gone_after on if given
     Fault { gone_after: Option<u64> },
+    /// As a simulated USB stick of @block_size-byte blocks, with @fault
+    Usb {
+        block_size: u32,
+        fault: Option<UsbFault>,
+    },
 }
 
 /// What the command line asks for.
@@ -186,7 +218,7 @@ struct Args {
 fn set_once(open: &mut Option<Open>, to: Open) -> Result<()> {
     match open.replace(to) {
         None => Ok(()),
-        Some(_) => Err("--by-path, --count-reads and --gone-after: one of them only".into()),
+        Some(_) => Err("--by-path, --count-reads, --gone-after and --usb: one of them only".into()),
     }
 }
 
@@ -211,6 +243,11 @@ fn parse_args(mut args: Vec<OsString>) -> Result<Args> {
     let mut manifest = None;
     let mut passphrase_file = None;
     let mut open = None;
+    let mut usb_fault = None;
+    let mut set_fault = |to: UsbFault| match usb_fault.replace(to) {
+        None => Ok(()),
+        Some(_) => Err("--usb-gone-after and --usb-recover: one of them only".to_string()),
+    };
     loop {
         let took = match args.first().and_then(|a| a.to_str()) {
             Some(opt @ "--max-bytes") => {
@@ -243,6 +280,27 @@ fn parse_args(mut args: Vec<OsString>) -> Result<Args> {
                 )?;
                 2
             }
+            Some(opt @ "--usb") => {
+                let block_size = number_after(&args, opt)?;
+                let block_size = u32::try_from(block_size)
+                    .map_err(|_| format!("{opt}: {block_size} is not a block size"))?;
+                set_once(
+                    &mut open,
+                    Open::Usb {
+                        block_size,
+                        fault: None,
+                    },
+                )?;
+                2
+            }
+            Some(opt @ "--usb-gone-after") => {
+                set_fault(UsbFault::GoneAfter(number_after(&args, opt)?))?;
+                2
+            }
+            Some("--usb-recover") => {
+                set_fault(UsbFault::Recover)?;
+                1
+            }
             Some(opt) if opt.starts_with("--") => return Err(format!("unknown option {opt}")),
             _ => break,
         };
@@ -250,7 +308,11 @@ fn parse_args(mut args: Vec<OsString>) -> Result<Args> {
     }
     let [image, out] = <[OsString; 2]>::try_from(args)
         .map_err(|_| "needs IMAGE and OUTDIR after the options".to_string())?;
-    let open = open.unwrap_or(Open::Source);
+    let open = match (open.unwrap_or(Open::Source), usb_fault) {
+        (Open::Usb { block_size, .. }, fault) => Open::Usb { block_size, fault },
+        (open, None) => open,
+        (_, Some(_)) => return Err("--usb-gone-after and --usb-recover need --usb".into()),
+    };
     Ok(Args {
         open,
         budget,
@@ -360,7 +422,51 @@ mod tests {
     fn one_way_of_opening() {
         assert_eq!(
             error(&["--by-path", "--count-reads", "img", "out"]),
-            "--by-path, --count-reads and --gone-after: one of them only"
+            "--by-path, --count-reads, --gone-after and --usb: one of them only"
+        );
+        assert_eq!(
+            error(&["--usb", "512", "--gone-after", "1", "img", "out"]),
+            "--by-path, --count-reads, --gone-after and --usb: one of them only"
+        );
+    }
+
+    #[test]
+    fn usb_options() {
+        let args = parse(&["--usb-recover", "--usb", "4096", "img", "out"]).expect("good");
+        assert!(matches!(
+            args.open,
+            Open::Usb {
+                block_size: 4096,
+                fault: Some(UsbFault::Recover)
+            }
+        ));
+        let args = parse(&["--usb", "512", "--usb-gone-after", "9", "img", "out"]).expect("good");
+        assert!(matches!(
+            args.open,
+            Open::Usb {
+                block_size: 512,
+                fault: Some(UsbFault::GoneAfter(9))
+            }
+        ));
+        assert_eq!(
+            error(&["--usb-recover", "img", "out"]),
+            "--usb-gone-after and --usb-recover need --usb"
+        );
+        assert_eq!(
+            error(&[
+                "--usb",
+                "512",
+                "--usb-recover",
+                "--usb-gone-after",
+                "1",
+                "img",
+                "out"
+            ]),
+            "--usb-gone-after and --usb-recover: one of them only"
+        );
+        assert_eq!(
+            error(&["--usb", "4294967296", "img", "out"]),
+            "--usb: 4294967296 is not a block size"
         );
     }
 
