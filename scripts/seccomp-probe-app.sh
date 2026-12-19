@@ -20,6 +20,8 @@ OUT=$ABFS/build/seccomp-probe-app
 TOOLS=$ANDROID_HOME/build-tools/36.0.0
 ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar
 JDK_BIN=$JAVA_HOME/bin
+# How long the probe may take on the device, in seconds.
+WAIT_S=30
 
 rm -rf "$OUT"
 mkdir -p "$OUT/lib/arm64-v8a"
@@ -34,15 +36,15 @@ mkdir -p "$OUT/lib/arm64-v8a"
 # A throwaway debug key with the usual debug password; it protects nothing.
 KEY=$ABFS/build/seccomp-probe-debug.keystore
 [ -f "$KEY" ] || "$JDK_BIN/keytool" -genkeypair -keystore "$KEY" -storepass android -keypass android \
-  -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname CN=debug 2>/dev/null
+  -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname CN=debug
 "$JDK_BIN/java" -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android "$OUT/probe.apk"
 
-trap '"$ADB" uninstall "$PKG"' EXIT
+trap '"$ADB" uninstall "$PKG" || echo "seccomp-probe-app: warning: could not uninstall $PKG" >&2' EXIT
 "$ADB" install -r "$OUT/probe.apk"
 # The device's own clock, so that an older run's lines are not taken for this one's.
 since=$("$ADB" shell "date '+%m-%d %H:%M:%S.000'")
 "$ADB" shell am start -W -n "$PKG/android.app.NativeActivity"
-for _ in $(seq 30); do
+for _ in $(seq "$WAIT_S"); do
   log=$("$ADB" logcat -d -v raw -T "$since" -s abfs-probe)
   if grep -q '^# done' <<<"$log"; then
     echo "$log"
@@ -51,5 +53,5 @@ for _ in $(seq 30); do
   sleep 1
 done
 echo "$log"
-echo "the probe did not finish in 30 seconds" >&2
+echo "the probe did not finish in $WAIT_S seconds" >&2
 exit 1
