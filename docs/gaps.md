@@ -56,9 +56,10 @@ Items marked *needs owner* wait for a decision only the owner can make.
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
-- **Status:** open, *fix planned* before goal 5 (owner decision 2026-12-16, "roadmap order": goals
-  2 and 3 stand by waiver). A local runner exists: `scripts/ci.sh` (every gate that needs no
-  device); a hosted CI waits until the repository is pushed (owner, 2026-12-16).
+- **Status:** open for hosted CI and a scheduled canary only. The local half, ROADMAP's "Before
+  goal 5", is met (2026-12-19): `scripts/ci.sh` runs every gate that needs no device, and the
+  canary ran end to end ([works](works.md#upstream-canary)); a hosted CI waits until the
+  repository is pushed (owner, 2026-12-16).
 - The canary exists and runs locally: `scripts/upstream-canary.sh` (scratch copy under
   `$ABFS/canary`, exit 1 is a warning about upstream); the pin move is in
   [android-build](android-build.md#moving-the-upstream-pin). Hosted CI and a scheduled canary are
@@ -70,6 +71,8 @@ Withdrawn: it concerned tooling outside this repository.
   signatures it touches), the rest apply unchanged; none is upstream. `tools/Cargo.toml` lost the
   num-traits entry and mirrors upstream's funty entry; `tools/smoke-walk` follows upstream's API
   ([works](works.md#engine)). Still missing: hosted CI and a scheduled canary.
+- **Canary, 2026-12-19 at e30c4b3:** upstream HEAD 66f0d49, 0 commits after the pin: all 9
+  patches apply, tools-sync, android-check and host-smoke pass (exit 0).
 
 ## G10: how the engine reads from a block source
 - **Status:** open for USB only: S1-S4 built; the host reads through the trait (roadmap goal 2

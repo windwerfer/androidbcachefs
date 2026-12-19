@@ -43,9 +43,14 @@ long shots. No time estimates.
 Moved here from "before goal 2" by the owner on 2026-12-16 ([decision](docs/agents/decisions.md),
 "roadmap order"): goals 2 and 3 were met without it, by waiver. The owner collects data before
 contacting upstream; the canary script is built now and runs locally.
-- [ ] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates).
-- [ ] A canary builds against upstream's newest commit and warns; it does not fail the build
-  ([gaps](docs/gaps.md) G9).
+- [x] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates). For now the CI is local:
+  `scripts/ci.sh` runs the 7 gates that need no device, "passed: 7 gates" at d76d41d on
+  2026-12-19 ([works](docs/works.md#ci)). GitHub CI comes once the repository is pushed (owner
+  decision 2026-12-16, "CI runner: a local script first").
+- [x] A canary builds against upstream's newest commit and warns; it does not fail the build
+  ([gaps](docs/gaps.md) G9). `scripts/upstream-canary.sh`, run locally, exit 0 on 2026-12-19
+  at e30c4b3: upstream HEAD 66f0d49, 0 commits after the pin
+  ([works](docs/works.md#upstream-canary)).
 
 ### 5. USB OTG read-only MVP
 - [ ] A normal app reads a bcachefs USB OTG disk through the Android USB host API (SCSI over USB

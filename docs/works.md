@@ -91,9 +91,19 @@ manifest do not. Not proved: the syscalls the read path issues (G13). Android: s
 | Fact | Command | Where, when |
 |---|---|---|
 | The canary fetches upstream's HEAD into a scratch copy and names the first patch that does not apply: at 66f0d49 (2026-12-15) patch 0001 conflicts in `Cargo.toml` (exit 1, the warning) | `scripts/upstream-canary.sh` (log `/var/tmp/abfs/logs/upstream-canary-fix3.log`) | dev container, 2026-12-16 21:18 UTC, at 4e07444 plus the script |
+| The canary end to end: upstream HEAD 66f0d49 (2026-12-15), 0 commits after the pin; all 9 patches apply, the re-export differs in 0 files, `tools/Cargo.lock` unchanged; tools-sync, android-check and host-smoke pass in the scratch copy (exit 0, "ok: upstream 66f0d49 takes the series, builds and reads the image") | `scripts/upstream-canary.sh` (log `/var/tmp/abfs/logs/upstream-canary-pre-goal5.log`) | dev container, 2026-12-19 17:05 to 17:27 UTC, at e30c4b3 |
 
-Not proved: the canary's build and host-smoke steps on a moved pin. The pin itself moved to
-66f0d49 by hand on 2026-12-19 ([engine](#engine)); the canary was not run after it.
+Upstream had not moved past the pin, so this run proves the canary's steps, not the series on a
+newer upstream. Not proved: a scheduled canary; it runs when a session runs it.
+
+## CI
+
+| Fact | Command | Where, when |
+|---|---|---|
+| The local CI runner runs the 7 gates of [AGENTS.md](../AGENTS.md#3-gates) that need no device and stops at the first failure: "passed: 7 gates" | `scripts/ci.sh` (exit 0, log `/var/tmp/abfs/logs/ci-goal4-fix-e.log`) | dev container, 2026-12-19, at d76d41d |
+
+Hosted CI (GitHub Actions) comes once the repository is pushed (owner decision 2026-12-16, "CI
+runner: a local script first"); not built.
 
 ## Syscalls inside an Android app
 
