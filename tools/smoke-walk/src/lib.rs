@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -67,19 +68,22 @@ fn engine_err(what: &str, path: &Path, e: BchError) -> String {
 }
 
 /// A directory's entries, by the engine's readdir: names only, `.` and `..` are not in it.
-struct Names(Vec<Vec<u8>>, u64);
+struct Names {
+    names: Vec<Vec<u8>>,
+    pos: u64,
+}
 
 impl dirent::DirEmit for Names {
     fn pos(&self) -> u64 {
-        self.1
+        self.pos
     }
 
     fn set_pos(&mut self, pos: u64) {
-        self.1 = pos;
+        self.pos = pos;
     }
 
     fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _d_type: dirent::DType) -> bool {
-        self.0.push(name.to_vec());
+        self.names.push(name.to_vec());
         true
     }
 }
@@ -174,14 +178,18 @@ impl<V: Visit> Walk<'_, V> {
         let dir_bi = inode::find_by_inum(fs, dir).map_err(|e| engine_err("inode of", rel, e))?;
         let mut hash = str_hash::hash_info_init(fs, &dir_bi)
             .map_err(|e| engine_err("hash info of", rel, e))?;
-        let mut names = Names(Vec::new(), 0);
+        let mut names = Names {
+            names: Vec::new(),
+            pos: 0,
+        };
         dirent::readdir(fs, dir, &mut hash, &mut names)
             .map_err(|e| engine_err("readdir", rel, e))?;
-        names.0.sort();
+        names.names.sort();
 
-        for name in names.0 {
+        for name in names.names {
             let name = OsStr::from_bytes(&name);
             let rel = rel.join(name);
+            // Looked up, not readdir's inode: lookup gives the `SubvolInum`, crossing into subvolumes.
             let inum =
                 dirent::lookup(fs, dir, &hash, name).map_err(|e| engine_err("lookup", &rel, e))?;
             let bi = inode::find_by_inum(fs, inum).map_err(|e| engine_err("inode of", &rel, e))?;
@@ -225,6 +233,16 @@ impl<V: Visit> Walk<'_, V> {
     }
 }
 
+/// The `flags:` line of a /proc/self/fdinfo file @info, octal.
+fn fdinfo_flags(info: &str) -> Result<u32> {
+    let flags = info
+        .lines()
+        .find_map(|l| l.strip_prefix("flags:"))
+        .ok_or("no flags line")?
+        .trim();
+    u32::from_str_radix(flags, 8).map_err(|e| format!("flags line {flags:?} does not parse: {e}"))
+}
+
 /// Every descriptor this process holds on the image @label, the file with device and inode
 /// @identity, from /proc/self: each must be read-only. None is an error, as the check would prove
 /// nothing.
@@ -233,15 +251,21 @@ fn check_image_fds_read_only(
     identity: (u64, u64),
     visit: &mut impl Visit,
 ) -> Result<()> {
+    // Linux uapi, include/uapi/asm-generic/fcntl.h: neither the engine nor a direct dependency
+    // exports them.
     const O_ACCMODE: u32 = 0o3;
     const O_RDONLY: u32 = 0o0;
     let fds = fs::read_dir("/proc/self/fd").map_err(|e| format!("/proc/self/fd: {e}"))?;
     let mut found = 0;
     for fd in fds {
         let fd = fd.map_err(|e| format!("/proc/self/fd: {e}"))?.file_name();
-        // A descriptor closed since the listing (read_dir's own) is not there any more.
-        let Ok(target) = fs::metadata(Path::new("/proc/self/fd").join(&fd)) else {
-            continue;
+        // A descriptor closed since the listing (read_dir's own) is not there any more; any
+        // other error fails the check, which would otherwise not see that descriptor.
+        let fd_path = Path::new("/proc/self/fd").join(&fd);
+        let target = match fs::metadata(&fd_path) {
+            Ok(target) => target,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", fd_path.display())),
         };
         if (target.dev(), target.ino()) != identity {
             continue;
@@ -249,11 +273,7 @@ fn check_image_fds_read_only(
         let info_path = Path::new("/proc/self/fdinfo").join(&fd);
         let info =
             fs::read_to_string(&info_path).map_err(|e| format!("{}: {e}", info_path.display()))?;
-        let flags = info
-            .lines()
-            .find_map(|l| l.strip_prefix("flags:"))
-            .and_then(|f| u32::from_str_radix(f.trim(), 8).ok())
-            .ok_or_else(|| format!("{}: no flags line", info_path.display()))?;
+        let flags = fdinfo_flags(&info).map_err(|e| format!("{}: {e}", info_path.display()))?;
         let fd = fd.to_string_lossy();
         if flags & O_ACCMODE != O_RDONLY {
             return Err(format!(
@@ -315,7 +335,10 @@ fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> R
 pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<OpenFs> {
     let label = devs
         .first()
-        .map_or_else(Default::default, |d| d.name.to_string_lossy().into_owned());
+        .ok_or("no block source to open")?
+        .name
+        .to_string_lossy()
+        .into_owned();
     let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
     open_devs(Path::new(&label), &specs, passphrase)
 }
@@ -338,7 +361,7 @@ fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) 
     };
     let walked = check_image_fds_read_only(label, identity, visit).and_then(|_| {
         let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
-            .map_err(|_| format!("no memory for a read buffer of {} bytes", read::MAX_IO_SIZE))?;
+            .map_err(|e| format!("a read buffer of {} bytes: {e}", read::MAX_IO_SIZE))?;
         Walk {
             fs: &fs,
             buf: &mut buf[..],
@@ -380,3 +403,6 @@ pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visi
     let fs = open_devs(image, &[DevSpec::Path(&dev)], passphrase)?;
     walk(fs, image, (meta.dev(), meta.ino()), visit)
 }
+
+#[cfg(test)]
+mod tests;
