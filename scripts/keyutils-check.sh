@@ -7,7 +7,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -eq 0 ] || { echo "usage: scripts/keyutils-check.sh" >&2; exit 2; }
 COPY=$ROOT/third_party/linux-keyutils
-URL=https://static.crates.io/crates/linux-keyutils/linux-keyutils-0.2.6.crate
+VERSION=0.2.6
+URL=https://static.crates.io/crates/linux-keyutils/linux-keyutils-$VERSION.crate
 SHA256=c4d249d0a1e4ca042bc7e1689de82ce7b9756cbea5e75a079e5b3093932816d7
 
 tmp=$(mktemp -d)
@@ -16,7 +17,7 @@ curl -sSfL -o "$tmp/crate" "$URL"
 echo "$SHA256  $tmp/crate" | sha256sum -c --quiet
 mkdir "$tmp/src"
 tar -xzf "$tmp/crate" -C "$tmp/src"
-crate=$tmp/src/linux-keyutils-0.2.6
+crate=$tmp/src/linux-keyutils-$VERSION
 mv "$crate/Cargo.toml.orig" "$crate/Cargo.toml"
 rm -rf "$crate/.cargo_vcs_info.json" "$crate/.github" "$crate/.gitignore" "$crate/.gitmodules" \
   "$crate/Cargo.lock" "$crate/tarpaulin.toml"
@@ -49,4 +50,4 @@ if [ "$change" != "$expected_change" ]; then
   printf '%s\n' "$change" >&2
   exit 1
 fi
-echo "keyutils-check: third_party/linux-keyutils is 0.2.6 with only bionic's errno in src/errors.rs changed"
+echo "keyutils-check: third_party/linux-keyutils is $VERSION with only bionic's errno in src/errors.rs changed"
