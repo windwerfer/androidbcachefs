@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-2.0 -->
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- No launcher entry: scripts/android-smoke.sh starts the activity with `am start`. -->
     <application
