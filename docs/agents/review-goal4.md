@@ -52,31 +52,35 @@ patches 0/2/2.
    = fs::metadata(..) else { continue }` skips a descriptor on *any* error, not only the one the
    comment names (closed since the listing, `NotFound`). An `EACCES` or `EIO` there would drop a
    descriptor from the read-only check, the check that proves rule 6. Fix: continue on
-   `NotFound` only, fail on anything else. (B)
+   `NotFound` only, fail on anything else. (B) **Fixed** in f7b0276 (no test: an `EACCES` on
+   `/proc/self/fd` cannot be made without privileges).
 9. **should** · `tools/smoke-walk/src/read.rs:1-48` (and `MAX_IO_SIZE`, `:19`) · rule 1
    (copy-paste of upstream code instead of reuse), rule 3. The read is the CLI's `read()` from
    `src/wrappers/io.rs` mirrored; [gaps](../gaps.md) G10 states the fact but no gap holds it as
    open work with a fix. Upstream's copy lives in the CLI crate, not in `bcachefs-kernel`, so
    reuse needs a small upstream change. Fix now: record a gap with the proposed fix (move the
    read into `bcachefs-kernel` as a patch, offered upstream with the block-source series). (B)
+   **Fixed** in 988bdf5: gap G20 with the proposed fix, named in `read.rs`; the move is open.
 10. **nit** · `lib.rs:215-217` · rule 5. A `flags:` line that does not parse is reported as "no
-    flags line". Fix: two messages. (B)
+    flags line". Fix: two messages. (B) **Fixed** in f7b0276 (`fdinfo_flags`, tested).
 11. **nit** · `lib.rs:202-203` · rule 1 (one place). `O_ACCMODE` and `O_RDONLY` are defined by
     hand, as `block-source` defines errno values (finding 17). Fix: name where they come from
     (Linux uapi) in the same way in both crates, or reuse a definition the engine exports. (B)
+    **Fixed** in f7b0276: the engine exports no open flags, so a comment names the uapi header;
+    `block-source` follows in C.
 12. **nit** · `lib.rs:70` · readability. `Names(Vec<Vec<u8>>, u64)` used as `.0` and `.1`. Fix:
-    named fields. (B)
+    named fields. (B) **Fixed** in f7b0276.
 13. **nit** · `lib.rs:81, 168-172` · rule 1 (workaround without a recorded reason). readdir's
     inode is thrown away and every name is looked up again; why (a lookup gives the
     `SubvolInum`, crossing into subvolumes) is not written where a reader would "fix" it. Fix: one
-    line of why, or use readdir's inode where it suffices. (B)
+    line of why, or use readdir's inode where it suffices. (B) **Fixed** in f7b0276 (the line).
 14. **nit** · `lib.rs:38` · rule 5. Errors are `String`s. Fine for a smoke walk; the walk is
     shared with the app, whose boundary needs error kinds (jni-boundary *Errors*, G11). Fix: when
-    the app's first real call is built, not now. (B)
+    the app's first real call is built, not now. (B) **Deferred** to that call (G11).
 15. **nit** · `lib.rs:258` · rule 5. `open_engine(&[])` names the image `""` in its error
-    (": no device to open"). (B)
+    (": no device to open"). (B) **Fixed** in f7b0276 ("no block source to open", tested).
 16. **nit** · `lib.rs:275-276` · rule 1 (ignored errors). `io_buf`'s error is discarded and the
-    message assumes it was memory. Fix: include the error. (B)
+    message assumes it was memory. Fix: include the error. (B) **Fixed** in f7b0276.
 
 ### tools/block-source
 

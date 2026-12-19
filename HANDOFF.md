@@ -3,17 +3,18 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goal 4 review, fix sessions A (jni-fd) and I (rustfmt) done
-- Session goal4-fix-i (2026-12-19): finding 42 of [review-goal4.md](docs/agents/review-goal4.md)
-  fixed. fb1ace7: `tools/rustfmt.toml` (defaults, stable options only, edition 2024; reason in
-  choices.md). 1b67c8e: `cargo fmt` over the `tools/` workspace members, 8 files, formatting only
-  (`bcachefs-tools/` untouched: cargo fmt formats members, not path dependencies). 0c676ad:
-  `cargo fmt --check` in `scripts/lint.sh` (seen to fail on misformatted code), the gate text in
-  AGENTS.md section 3 and code-quality.md *Gates* (a factual correction, in its history).
-- Gates at 0c676ad: `cargo test --locked` in `tools/` (20 tests) ok; `scripts/ci.sh` exit 0,
-  "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-goal4-fix-i.log`). Not run on the tablet (brief).
-- Session goal4-fix-a: findings 1-7 fixed in d927972 (the must closed).
-- Open from the review: 0 must, 9 should, 29 nit; sessions B, C, D, F, G, H, J, E, K.
+## State: goal 4 review, fix sessions A, I and B (smoke-walk) done
+- Session goal4-fix-b (2026-12-19): findings 8-16 of [review-goal4.md](docs/agents/review-goal4.md).
+  f7b0276 (`tools/smoke-walk/src/lib.rs`, new `src/tests.rs`): the fd check continues only on
+  `NotFound` (8); "no flags line" and "does not parse" apart (10); `O_ACCMODE`/`O_RDONLY` name
+  the uapi header, as the engine exports no open flags (11; block-source's errno follows in C);
+  `Names` with named fields (12); one line why every name is looked up (13); `open_engine(&[])`
+  says "no block source to open" (15); `io_buf`'s own error (16); 4 new tests. 988bdf5: gap G20
+  (the copied read, finding 9) with the proposed fix, named in `read.rs`. 14 deferred (G11).
+- Gates at 988bdf5: `cargo test --locked` in `tools/` (24 tests) ok; `scripts/ci.sh` exit 0,
+  "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-goal4-fix-b.log`). Not run on the tablet (brief).
+- Sessions A (d927972, findings 1-7) and I (fb1ace7, 1b67c8e, 0c676ad, finding 42) done.
+- Open from the review: 0 must, 7 should, 22 nit, 1 deferred; sessions C, D, F, G, H, J, E, K.
 - Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
   on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin or d927972.
 
@@ -35,7 +36,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Fix session B, `smoke-walk` (findings 8-16, review-goal4.md; 9 is a gap entry plus a proposal);
-run `cargo fmt` in `tools/` before committing, lint.sh now checks it. Then C, D, F, G, H, J, E in
-the review's order. The tablet run of d927972 only when the owner asks. Before goal 5: hosted CI and
-a scheduled canary (G9), the tablet run on the new pin.
+Fix session C, `block-source` (findings 17, 19, 20, review-goal4.md): name errno values as the
+engine's `Errno`, one helper for the two read-error prints, `FILE_BLOCK_BYTES` for `512`; run
+`cargo fmt` in `tools/` before committing. Then D, F, G, H, J, E in the review's order. The tablet
+run of d927972 only when the owner asks. Before goal 5: hosted CI and a scheduled canary (G9), the
+tablet run on the new pin. G20 (move the read into the engine) waits for the series' offer.
