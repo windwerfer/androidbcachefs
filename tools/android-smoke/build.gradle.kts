@@ -19,9 +19,9 @@ plugins {
     id("com.android.application") version "9.5.3" apply false
 }
 
-// Everything built goes below -PabfsOut (scripts/android-smoke.sh), not into the repository.
+// Everything built goes below -PabfsOut (scripts/android-build.sh), not into the repository.
 val abfsOut = providers.gradleProperty("abfsOut").orNull
-    ?: throw GradleException("give -PabfsOut=DIR, as scripts/android-smoke.sh does")
+    ?: throw GradleException("give -PabfsOut=DIR, as scripts/android-build.sh does")
 allprojects {
     layout.buildDirectory.set(file("$abfsOut/gradle/${project.name}"))
     dependencyLocking {

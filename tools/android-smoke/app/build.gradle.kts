@@ -27,7 +27,7 @@ android {
         }
     }
 
-    // The native library, built by scripts/android-smoke.sh from tools/android-smoke/rust.
+    // The native library, built by scripts/android-build.sh from tools/android-smoke/rust.
     sourceSets.getByName("main").jniLibs.directories.add("$abfsOut/jniLibs")
 
     compileOptions {
