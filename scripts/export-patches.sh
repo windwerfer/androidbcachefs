@@ -17,7 +17,13 @@ DIR=bcachefs-tools
 [ -z "$(git -C "$DIR" status --porcelain)" ] || { echo "export-patches: $DIR is dirty; commit first" >&2; exit 1; }
 git -C "$DIR" merge-base --is-ancestor "$SHA" HEAD || { echo "export-patches: HEAD is not on the pin $SHA" >&2; exit 1; }
 
+# The new series is made in full first, so a failure leaves patches/ as it was.
+series=$(mktemp -d)
+trap 'rm -rf "$series"' EXIT
+format_series "$SHA" "$series"
+shopt -s nullglob
+new=("$series"/*.patch)
 mkdir -p patches
 rm -f patches/*.patch
-format_series "$SHA" "$ROOT/patches"
+[ ${#new[@]} -eq 0 ] || mv "${new[@]}" patches/
 echo "export-patches: $(git -C "$DIR" rev-list --count "$SHA..HEAD") patch(es) in patches/"
