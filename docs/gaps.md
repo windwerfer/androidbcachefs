@@ -249,7 +249,9 @@ Withdrawn: it concerned tooling outside this repository.
   direct dependency.
 
 ## G23: no USB mass-storage source
-- **Status:** fix planned (roadmap goal 5, [plan-goal5](agents/plan-goal5.md) S1-S4).
+- **Status:** partly fixed: S1's codec is in (`tools/block-source/src/usb/`: the allow-listed SCSI
+  commands, CDBs, CBW/CSW, INQUIRY, capacity and sense parsing, pure, `usb_` tests); S2-S4 open
+  (roadmap goal 5, [plan-goal5](agents/plan-goal5.md)).
 - G10's USB part: nothing reads a USB disk yet. Planned: `UsbDisk<T: Transport>: BlockRead` behind
   `Aligned` in `tools/block-source` (SCSI over Bulk-Only Transport, a fixed allow-list of read
   commands, recovery by clear halt and BOT reset), a simulated BOT device over an image file for

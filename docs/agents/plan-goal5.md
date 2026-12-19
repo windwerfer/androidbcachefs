@@ -1,6 +1,6 @@
 # Plan goal 5: the USB OTG read-only MVP
 
-> **Status:** plan only, nothing built · **Written:** 2026-12-19 (session goal5-plan) ·
+> **Status:** plan; S1 built (E1-E13 answered, decisions 2026-12-19) · **Written:** 2026-12-19 (session goal5-plan) ·
 > **Pin:** `66f0d49` · **Gaps:** G10 (USB part), G15, G16, G21, new G23-G32 ([gaps](../gaps.md)) ·
 > **Contracts:** [block-source](../contracts/block-source.md),
 > [jni-boundary](../contracts/jni-boundary.md),
