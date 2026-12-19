@@ -6,6 +6,7 @@
 # usage: scripts/android-deps.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 0 ] || { echo "usage: scripts/android-deps.sh" >&2; exit 2; }
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 

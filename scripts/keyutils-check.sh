@@ -5,6 +5,7 @@
 # usage: scripts/keyutils-check.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 0 ] || { echo "usage: scripts/keyutils-check.sh" >&2; exit 2; }
 COPY=$ROOT/third_party/linux-keyutils
 URL=https://static.crates.io/crates/linux-keyutils/linux-keyutils-0.2.6.crate
 SHA256=c4d249d0a1e4ca042bc7e1689de82ce7b9756cbea5e75a079e5b3093932816d7

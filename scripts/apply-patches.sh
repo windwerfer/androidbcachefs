@@ -6,6 +6,7 @@
 # usage: scripts/apply-patches.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 0 ] || { echo "usage: scripts/apply-patches.sh" >&2; exit 2; }
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 export GIT_PAGER=cat GIT_EDITOR=true

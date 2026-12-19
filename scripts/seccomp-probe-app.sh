@@ -7,6 +7,7 @@
 # usage: [ADB=adb] [ANDROID_SERIAL=...] scripts/seccomp-probe-app.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 0 ] || { echo "usage: [ADB=adb] [ANDROID_SERIAL=...] scripts/seccomp-probe-app.sh" >&2; exit 2; }
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 # shellcheck source=scripts/android-toolchain.sh

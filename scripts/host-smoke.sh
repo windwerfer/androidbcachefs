@@ -19,11 +19,13 @@ LOG=${LOG:-$ABFS/logs/host-smoke.log}
 TIMEOUT_S=300
 EXPECT=
 
-case "${1-}" in
-  --expect) EXPECT=$(realpath "$2") ;;
-  "") ;;
-  *) echo "usage: scripts/host-smoke.sh [--expect MANIFEST]" >&2; exit 2 ;;
-esac
+USAGE="usage: scripts/host-smoke.sh [--expect MANIFEST]"
+if [ "${1-}" = --expect ]; then
+  [ $# -ge 2 ] || { echo "host-smoke: --expect needs a MANIFEST; $USAGE" >&2; exit 2; }
+  EXPECT=$(realpath "$2")
+  shift 2
+fi
+[ $# -eq 0 ] || { echo "host-smoke: unexpected argument $1; $USAGE" >&2; exit 2; }
 
 mkdir -p "$(dirname "$LOG")"
 exec > >(tee "$LOG") 2>&1
