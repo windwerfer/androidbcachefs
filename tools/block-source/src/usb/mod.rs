@@ -2,8 +2,10 @@
 //! USB mass storage, read-only (docs/agents/plan-goal5.md section 2): SCSI commands over
 //! Bulk-Only Transport. `scsi` builds the allow-listed commands and parses their answers, `bot`
 //! wraps them in CBWs and checks CSWs. Both are pure: bytes in, bytes or errors out, no IO.
+//! `descriptors` finds the interface and its pipes in the device's descriptors.
 
 pub mod bot;
+pub mod descriptors;
 pub mod scsi;
 
 use std::fmt;
