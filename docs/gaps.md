@@ -233,3 +233,12 @@ Withdrawn: it concerned tooling outside this repository.
 - The activity is exported with no permission (`scripts/android-smoke.sh` starts it with
   `am start`), so any app on the device can start a read. The real app's entry points (activities,
   the DocumentsProvider, anything reachable by an intent) must not be exported without protection.
+
+## G22: the engine's stderr is lost in an Android app
+- **Status:** open, fix approved (owner decision 2026-12-19, review-goal4 finding 18).
+- A block source's error detail (path, offset, OS error: `tools/block-source/src/file.rs`) and the
+  engine's own messages (patch 0007's "read-only source:") go to stderr only; the engine sees an
+  errno. An app process's stderr is not kept (not measured on the tablet), so the one message that
+  says what failed is lost.
+- Fix: the JNI library sends its process's stderr to logcat with a pipe pump, `rustix` as a
+  direct dependency.
