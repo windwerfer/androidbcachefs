@@ -3,19 +3,22 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goal 4 review, fix sessions A, I, B, C and D done
-- Session goal4-fix-d (2026-12-19): findings 21-24 of [review-goal4.md](docs/agents/review-goal4.md),
-  `tools/host-smoke`. 17f57a3: `USAGE` the one usage text (21). 881a2eb: OUTDIR made by
-  `fs::create_dir`, "exists" wording kept, a missing parent now an error (22; host-smoke.sh
-  makes every parent). dd829ff: `parse_args` names the wrong argument before the usage and
-  refuses unknown `--` options, exit 2 kept, six unit tests (23). 5a33266: `open_counted`, one
-  set-up for the fault tests (24). No new dependency.
-- Gates at 5a33266: `cargo test --locked` in `tools/` (30 tests) ok; `scripts/ci.sh` exit 0, "passed: 7 gates"
-  (log `/var/tmp/abfs/logs/ci-goal4-fix-d.log`). Not run on the tablet (brief).
-- Session C (912d002, 0ab4b6d, findings 17, 19, 20) and B (f7b0276, 988bdf5, findings 8-16;
-  14 deferred to G11) done.
+## State: goal 4 review, fix sessions A, I, B, C, D and F done
+- Session goal4-fix-f (2026-12-19): findings 31, 33-40 of [review-goal4.md](docs/agents/review-goal4.md),
+  `scripts/`. 937e453, 70ca0ca: `lib.sh` `scratch_dir` (`realpath -m`, a component below `$ABFS`
+  or `/tmp`) guards make-test-image's OUTDIR and the canary's CANARY (31). f27a7f6 lib.sh sourced
+  once (33); 2da48e5 ci.sh checks arguments first (34); 156fb54 usage lines, host-smoke's
+  `--expect` (35); 0cc9174 a failing `bcachefs list` is the failure (36); 4af013e seccomp-probe-app
+  (37, not run: tablet); 34a4c2a keyutils `VERSION` (38); aabaeb9 zlib version checked (39);
+  45c79b1 export-patches via a temporary directory (40; tried on a copy: same 9 patches, and a
+  failing export leaves the series as it was). No new dependency; patches/ untouched.
+- Gates at 70ca0ca: `scripts/lint.sh` ok; `scripts/ci.sh` exit 0, "passed: 7 gates" (log
+  `/var/tmp/abfs/logs/ci-goal4-fix-f.log`; host-smoke: 24 zstd extents, 14 dirent nodes). Not run
+  on the tablet (brief).
+- Session D (17f57a3, 881a2eb, dd829ff, 5a33266, findings 21-24), C (912d002, 0ab4b6d, findings
+  17, 19, 20) and B (f7b0276, 988bdf5, findings 8-16; 14 deferred to G11) done.
 - Sessions A (d927972, findings 1-7) and I (fb1ace7, 1b67c8e, 0c676ad, finding 42) done.
-- Open from the review: 0 must, 6 should, 16 nit, 1 deferred; sessions F, G, H, J, E, K.
+- Open from the review: 0 must, 5 should, 8 nit, 1 deferred; sessions G, H, J, E, K.
 - Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
   on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin or d927972.
 
@@ -37,7 +40,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Fix session F, `scripts-safety` (findings 31, 33-40, review-goal4.md; 31 first). Then G, H, J, E
-in the review's order; run `cargo fmt` in `tools/` before committing Rust. The tablet run of d927972 only when
-the owner asks. Before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new
-pin. G20 (move the read into the engine) waits for the series' offer.
+Fix session G, `pins in one place` (findings 25, 30, 32, review-goal4.md; `android-build.sh`
+proves it). Then H, J, E in the review's order; run `cargo fmt` in `tools/` before committing
+Rust. The tablet run of d927972 and of seccomp-probe-app.sh's change only when the owner asks.
+Before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new pin. G20 (move
+the read into the engine) waits for the series' offer.

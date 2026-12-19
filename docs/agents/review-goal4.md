@@ -149,29 +149,32 @@ patches 0/2/2.
     and the script then runs `rm -rf "$OUT"`. `upstream-canary.sh:29-31` guards `CANARY` with
     `?*` but also lets `..` through. Fix: one `lib.sh` helper that resolves the path
     (`realpath -m`) and requires a component below `$ABFS` or `/tmp`; both scripts use it. (F)
+    **Fixed** in 937e453 and 70ca0ca (`lib.sh` `scratch_dir`).
 32. **should** · `scripts/android-env.sh:19`, `android-ndk.sh:26`, `android-deps.sh:62`,
     `android-build.sh:26` · rule 1 (one place). The NDK's `toolchains/llvm/prebuilt/linux-x86_64`
     path is written in four scripts. Fix: `env.sh` exports it once (`NDK_BIN`, the sysroot). (G)
 33. **nit** · `android-check.sh:7-10` · rule 1. Sources `lib.sh` twice (`android-env.sh` already
-    does). (F)
+    does). (F) **Fixed** in f27a7f6.
 34. **nit** · `ci.sh:13, 19` · rule 7. Runs `android-ndk.sh` (a download when cold) before its own
-    usage check. (F)
+    usage check. (F) **Fixed** in 2da48e5.
 35. **nit** · `apply-patches.sh`, `export-patches.sh`, `android-deps.sh`, `keyutils-check.sh`,
     `seccomp-probe.sh`, `seccomp-probe-app.sh` (no argument check); `host-smoke.sh:22-26`
     (`--expect` with no value dies on "unbound variable", extra arguments ignored) · rule 7. The
-    other scripts refuse unknown arguments with their usage line. (F)
+    other scripts refuse unknown arguments with their usage line. (F) **Fixed** in 156fb54.
 36. **nit** · `host-smoke.sh:154-155, 163-164` · rules 1 and 5. `bcachefs list ... 2>/dev/null |
     grep -c || true`: if `list` fails, the gate fails as "no extent is compressed" or "1 btree
-    node", not with the real error. (F)
+    node", not with the real error. (F) **Fixed** in 0cc9174 (`count_listed`).
 37. **nit** · `seccomp-probe-app.sh:36, 39, 44, 53` · rules 1 and 7. `keytool`'s errors go to
     `/dev/null`; a failed uninstall in the trap is not reported; `30` is written twice. (F)
+    **Fixed** in 4af013e (`WAIT_S`); not run, it needs the tablet.
 38. **nit** · `keyutils-check.sh:9, 18, 51` · rule 1. The crate version `0.2.6` is written three
-    times. (F)
+    times. (F) **Fixed** in 34a4c2a.
 39. **nit** · `android-deps.sh:59-64` · rule 5. `zlib.pc`'s version comes from a `sed` on
     `zlib.h`; if the pattern misses, the version is empty and nothing fails. (F)
+    **Fixed** in aabaeb9.
 40. **nit** · `export-patches.sh:20-21` · rule 5. `patches/*.patch` is deleted before
     `format_series` runs; a failure leaves `patches/` empty (git restores it). Fix: export to a
-    temporary directory, then replace. (F)
+    temporary directory, then replace. (F) **Fixed** in 45c79b1.
 41. **nit** · `lib.sh:1-5`, `android-env.sh:1-4`, `android-toolchain.sh:1-8` · rule 7 wording.
     Sourced files rightly have no `#!/bin/bash` or `set -euo pipefail` (they take the caller's)
     and two have no usage line; rule 7 does not say sourced files differ. Contract wording, not
