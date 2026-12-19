@@ -79,10 +79,11 @@ its real UI will be egui.
 ## Gates
 
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
-[docs/android-build.md](../android-build.md). Rust in `tools/` passes `cargo clippy` with warnings
-as errors, and `scripts/*.sh` pass shellcheck (`scripts/lint.sh`). There are no Java gates yet:
-no formatter and no Android lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md
-section 3, and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
+[docs/android-build.md](../android-build.md). Rust in `tools/` is `cargo fmt` clean
+(`tools/rustfmt.toml`) and passes `cargo clippy` with warnings as errors, and `scripts/*.sh` pass
+shellcheck (`scripts/lint.sh`). There are no Java gates yet: no formatter and no Android lint
+([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md section 3, and review. The
+code-quality review (roadmap goal 4) is a dedicated session against this file.
 
 ## How a change is judged
 
@@ -94,6 +95,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-19 | factual correction | *Gates*: rustfmt on `tools/` (review-goal4 finding 42) |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Rules for Kotlin become rules for the Java glue |
 | 2026-12-17 | factual correction | *Gates*: the lint gate (clippy, shellcheck) |
 | 2026-12-16 | factual correction; "decisions and contracts" | *Gates*: where the pins are, G16; rule 1 names choices.md as a place for a reason |

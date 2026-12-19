@@ -88,7 +88,7 @@ What to read before a kind of change, beyond the list above:
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
-| Lint (Rust and shell) | `scripts/lint.sh`: `cargo clippy` on `tools/` (warnings are errors) and shellcheck 0.10.0 (fetched at a pinned sha256) on `scripts/*.sh` |
+| Lint (Rust and shell) | `scripts/lint.sh`: `cargo fmt --check` and `cargo clippy` on `tools/` (warnings are errors) and shellcheck 0.10.0 (fetched at a pinned sha256) on `scripts/*.sh` |
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 
