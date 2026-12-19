@@ -23,6 +23,7 @@ public final class SmokeActivity extends Activity {
         status.setText(R.string.reading);
         setContentView(status);
         String filesDir = getFilesDir().getPath();
+        // A configuration change starts a second read: accepted here only (docs/gaps.md G21).
         new Thread(() -> {
             System.loadLibrary("abfs_android_smoke");
             String shown = runSmoke(filesDir);

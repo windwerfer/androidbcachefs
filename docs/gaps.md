@@ -223,3 +223,13 @@ Withdrawn: it concerned tooling outside this repository.
 - Proposed fix (not built): a patch in `patches/` that moves `read()` and `MAX_IO_SIZE` into
   `bcachefs-kernel`, the CLI calling it from there, offered upstream with the block-source series
   (G10); then `read.rs` goes and smoke-walk calls the engine's.
+
+## G21: the smoke app's activity is no model for the real app's
+- **Status:** open, for goal 5 (review-goal4 findings 27, 29).
+- `SmokeActivity` starts a read in `onCreate` on a thread of its own: a configuration change
+  (a rotation, say) recreates the activity and starts a second read, while the first thread keeps
+  the old activity. Harmless for one smoke run; the real app needs one owner of the work, which
+  outlives the activity and is not started twice.
+- The activity is exported with no permission (`scripts/android-smoke.sh` starts it with
+  `am start`), so any app on the device can start a read. The real app's entry points (activities,
+  the DocumentsProvider, anything reachable by an intent) must not be exported without protection.
