@@ -38,10 +38,7 @@ case "$KIND" in
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
 esac
 
-case "$OUT" in
-  "$ABFS"/*|/tmp/*) ;;
-  *) echo "make-test-image: OUTDIR must be under $ABFS or /tmp, not $OUT" >&2; exit 1 ;;
-esac
+OUT=$(scratch_dir OUTDIR "$OUT")
 
 "$ROOT/scripts/apply-patches.sh"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}

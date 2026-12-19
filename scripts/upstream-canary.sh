@@ -25,11 +25,7 @@ export GIT_PAGER=cat GIT_EDITOR=true
 [ $# -eq 0 ] || { echo "usage: scripts/upstream-canary.sh" >&2; exit 2; }
 [ -f "$ABFS/env.sh" ] || { echo "upstream-canary: no $ABFS/env.sh: run scripts/android-ndk.sh" >&2; exit 1; }
 
-CANARY=${CANARY:-$ABFS/canary}
-case "$CANARY" in
-  "$ABFS"/?*|/tmp/?*) ;;
-  *) echo "upstream-canary: CANARY must be below $ABFS or /tmp, not $CANARY" >&2; exit 2 ;;
-esac
+CANARY=$(scratch_dir CANARY "${CANARY:-$ABFS/canary}") || exit 2
 COPY=$CANARY/repo
 CLONE=$COPY/bcachefs-tools
 LOGS=$CANARY/logs
