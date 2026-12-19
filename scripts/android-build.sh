@@ -23,7 +23,6 @@ esac
 JNI_EXPORT=Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
 # What the library may link against: the system libraries every app has.
 NEEDED_OK=(libc.so libdl.so libm.so libz.so liblog.so)
-NDK_BIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
 
 "$ROOT/scripts/android-deps.sh"
 "$ROOT/scripts/apply-patches.sh"

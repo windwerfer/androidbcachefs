@@ -9,11 +9,14 @@
   { echo "$(basename "$0"): no $ABFS/env.sh: run scripts/android-ndk.sh (docs/android-build.md)" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$ABFS/env.sh"
-# The compiler and archiver for the C code, from env.sh; named here so a missing one fails clearly.
+# What env.sh sets (android-ndk.sh); named here so a missing one fails clearly: the compiler and
+# archiver for the C code, and the NDK's host tools and sysroot (the one place their path is spelled).
 CC_aarch64_linux_android=${CC_aarch64_linux_android:?"not set by $ABFS/env.sh"}
 AR_aarch64_linux_android=${AR_aarch64_linux_android:?"not set by $ABFS/env.sh"}
+NDK_BIN=${NDK_BIN:?"not set by $ABFS/env.sh: rerun scripts/android-ndk.sh"}
+NDK_SYSROOT=${NDK_SYSROOT:?"not set by $ABFS/env.sh: rerun scripts/android-ndk.sh"}
 
 SYSROOT=$ABFS/sysroot
 export PKG_CONFIG_ALLOW_CROSS_aarch64_linux_android=1
 export PKG_CONFIG_LIBDIR_aarch64_linux_android=$SYSROOT/lib/pkgconfig
-export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK_SYSROOT"

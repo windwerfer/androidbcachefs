@@ -16,7 +16,7 @@ ZSTD=1.5.7
 BUILD=$ABFS/build
 CC=$CC_aarch64_linux_android
 AR=$AR_aarch64_linux_android
-RANLIB=$(dirname "$CC")/llvm-ranlib
+RANLIB=$NDK_BIN/llvm-ranlib
 mkdir -p "$BUILD" "$SYSROOT/lib/pkgconfig" "$SYSROOT/include"
 
 have() {
@@ -57,7 +57,7 @@ if ! have libzstd "$ZSTD"; then
     PREFIX="$SYSROOT" MOREFLAGS=-fPIC CC="$CC" AR="$AR"
 fi
 
-ZLIB_H=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/zlib.h
+ZLIB_H=$NDK_SYSROOT/usr/include/zlib.h
 ZLIB=$(sed -n 's/^#define ZLIB_VERSION "\([0-9.]*\).*/\1/p' "$ZLIB_H")
 [ -n "$ZLIB" ] || { echo "android-deps: no ZLIB_VERSION found in $ZLIB_H" >&2; exit 1; }
 cat >"$SYSROOT/lib/pkgconfig/zlib.pc" <<EOF

@@ -5,7 +5,8 @@ SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downl
 into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256 (lib.sh `fetch`, the one
 download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK and SDK.
 `scripts/android-ndk.sh` does the same for the NDK and writes `/var/tmp/abfs/env.sh`, the
-environment `scripts/android-env.sh` sources (and fails without, naming the script). The pinned
+environment `scripts/android-env.sh` sources (and fails without, naming the script); the NDK's
+host tools and sysroot are `NDK_BIN` and `NDK_SYSROOT` there, the one place their path is spelled. The pinned
 NDK, JDK and shellcheck are Linux x86_64 builds: the scripts that fetch them stop on any other
 host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 

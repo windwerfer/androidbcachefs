@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # The Android NDK at a pinned sha256 into $ABFS/toolchain, and $ABFS/env.sh, the environment every
-# Android build sources (scripts/android-env.sh): the NDK, the API 29 compiler and archiver for
-# aarch64-linux-android, and CARGO_TARGET_DIR. Writes env.sh on every run. Linux x86_64 only: the
-# NDK's host tools are linux-x86_64 (docs/android-build.md).
+# Android build sources (scripts/android-env.sh): the NDK, its host tools and sysroot (NDK_BIN,
+# NDK_SYSROOT), the API 29 compiler and archiver for aarch64-linux-android, and CARGO_TARGET_DIR.
+# Writes env.sh on every run. Linux x86_64 only: the NDK's host tools are linux-x86_64
+# (docs/android-build.md).
 # usage: scripts/android-ndk.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,13 +24,16 @@ fetch "https://dl.google.com/android/repository/android-ndk-$NDK_RELEASE-linux.z
   59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc "$NDK_DIR"
 
 NDK_HOME=$NDK_DIR/android-ndk-$NDK_RELEASE
-BIN=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+PREBUILT=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64
+BIN=$PREBUILT/bin
 [ -x "$BIN/aarch64-linux-android$API-clang" ] ||
   { echo "android-ndk: no aarch64-linux-android$API-clang in $BIN" >&2; exit 1; }
 
 cat > "$ABFS/env.sh.tmp" <<EOF
 # Written by scripts/android-ndk.sh; sourced by scripts/android-env.sh. Do not edit: rerun it.
 export ANDROID_NDK_HOME=$NDK_HOME
+export NDK_BIN=$BIN
+export NDK_SYSROOT=$PREBUILT/sysroot
 export PATH=\$HOME/.cargo/bin:$BIN:\$PATH
 export CC_aarch64_linux_android=$BIN/aarch64-linux-android$API-clang
 export AR_aarch64_linux_android=$BIN/llvm-ar
