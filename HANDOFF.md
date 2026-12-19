@@ -4,43 +4,57 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
 ## For the manager (NEED_MANAGER)
-- **block-source.md *Checks*** (plan-goal5 S3 asks for a factual line; the brief forbade touching
-  `docs/contracts/`, so not done). Proposed: replace "The USB source's tests come with goal 5."
-  by "USB source on the host (goal 5): `UsbDisk` over a simulated BOT device (`tools/usb-sim`),
-  every row of the recovery table (`usb_` tests); every image kind through
-  `Aligned<UsbDisk<UsbSim>>` at 512 and 4096 bytes, only allow-listed commands, gone mid-walk a
-  clean error, a walk with recoveries (`scripts/host-smoke.sh`)." Optional, owner's choice (plan
-  6): test-images.md *Real USB disks* to point at `docs/usb-stick.md`.
+- **block-source.md *Read-only* layer 5** says neither source holds a write handle. The usbfs fd
+  is open for writing, as usbfs needs (recalled, not checked), so smoke-walk skips the fdinfo check
+  for a USB source (8f3afe4). Layer 5 needs a USB sentence (a contract change, not made).
+- **jni-boundary.md** (S7, E2): the smoke app now has two more hand-written calls, `runUsbSmoke`
+  and `usbNotOpened` (b88fdcd). "Adding a kind of call is a change to this contract": record them
+  when S7 rewrites the contract.
+- **AGENTS.md section 3** has no row for `scripts/usb-smoke.sh` (a device gate like android-smoke);
+  not added.
 
 ## For the owner
-- **Hardware for S5 and S9** (plan-goal5 3.4): make the E12 stick as `docs/usb-stick.md` says
-  before S5 (`--fs_label`, not the plan's `--label`, which labels the device); OTG adapter (data);
-  adb over Wi-Fi. If Android offers to set up or format the stick, decline (G30).
-- **Linux constants still unverified:** no kernel tree offline in g5-s3-sim-smoke either (choices
-  2026-12-19): usb-storage `max_sectors` 240 (scsiglue.c), `SD_TIMEOUT` 30 s and `SD_MAX_RETRIES`
-  5 (sd.h), GET MAX LUN 10 s and reset 5 s (transport.c) are recalled values.
-- Still open from before: CI local only (G9); finding 45 deferred; `Aligned` upstream (D3); minSdk
-  in `android-ndk.sh`; AGP's Kotlin Gradle plugin at 2.5.0; the app crashes if the library does not
-  load; B11 contract change; upstream `format --source` with a passphrase bug; G15; G2.
+- **Hardware for S5 and S9:** the E12 stick made as `docs/usb-stick.md` says; an OTG adapter that
+  carries data; adb over Wi-Fi. If Android offers to set up or format the stick, decline (G30).
+- **Linux constants still unverified** (choices 2026-12-19): usb-storage `max_sectors` 240,
+  `SD_TIMEOUT` 30 s, `SD_MAX_RETRIES` 5, GET MAX LUN 10 s, reset 5 s.
+- Still open from before: CI local only (G9); finding 45; `Aligned` upstream (D3); minSdk in
+  `android-ndk.sh`; AGP's Kotlin Gradle plugin; the app crashes if the library does not load; B11;
+  upstream `format --source` passphrase bug; G15; G2.
 
-## State: session g5-s4-usbfs (S4 of plan-goal5 done)
-- **Committed:** a941399 `tools/block-source/src/usb/usbfs.rs`: `Usbfs: Transport` on a dup of the
-  connection's fd (rustix ioctls, E3): descriptors by `pread` from 0, BOT interface found, kernel
-  driver unbound, interface claimed (released on drop); bulk, clear halt, BOT reset, GET MAX LUN;
-  errno to kind; `android-build.sh` checks ioctl numbers and struct layouts against the NDK's
-  `linux/usbdevice_fs.h`; licences.md (rustix now also block-source's); 3b31ca9 works.md, G23,
-  plan status, choices.md (alt setting other than 0 refused; driver not rebound on drop).
-- **Ran (dev container, 2026-12-19):** `cd tools && RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs
-  cargo test --locked`: 102 passed, 1 ignored (the NDK check, run by android-build.sh);
-  `scripts/lint.sh` ok; `scripts/android-build.sh` exit 0 (log
-  `/var/tmp/abfs/logs/android-build-g5-s4.log`); `scripts/licences.sh` ok (68 crates, no new
-  one); `scripts/ci.sh` on a941399 "passed: 7 gates" (log
-  `/var/tmp/abfs/logs/ci-g5-s4-usbfs.log`); `scripts/docs-check.sh` ok. No device: `Usbfs` never ran against USB hardware.
+## State: session g5-s5a-usb-tablet (stopped by the usage limit)
+- **Committed:**
+  - 7802f22 usbfs prints the errno of a gone device (G24)
+  - 8f3afe4 `smoke-walk::read_source` takes `Option<identity>`; None skips the fdinfo check
+  - b88fdcd smoke app USB mode: Java (`mode=usb`, `walks`) gets permission for the one device
+    with class 8, subclass 6, protocol 0x50, then passes the fd. Rust opens
+    `Aligned<UsbDisk<Usbfs>>` and walks it N times, logging each walk's time. A failure gives
+    `engine: walk K of N, failed after T s: ...`. `usbNotOpened` reports why no device was opened.
+    android-build.sh checks the 3 exports. Also adds 3 tests and a direct dependency on the
+    `bcachefs-kernel` path crate (lock: 1 line).
+  - c9bec02 `scripts/usb-smoke.sh` (`--phase walk|unplug|both`, `--serial`, `--walks`, `--keep`,
+    `--expect`) and its section in `docs/android-build.md`
+- **Uncommitted:** nothing (only `tools/target/`, not ours).
+- **Ran (dev container, 2026-12-19):**
+  - `scripts/android-build.sh`: exit 0 (log `/var/tmp/abfs/logs/android-build-g5-s5a.log`)
+  - tools tests: 105 passed, 1 ignored (log `/var/tmp/abfs/logs/tools-test-g5-s5a.log`)
+  - `scripts/lint.sh`: ok
+  - usb-smoke.sh argument errors only (no adb call)
+- **Not run:** `scripts/ci.sh`, `scripts/docs-check.sh`. Nothing ran on the tablet: the image-mode
+  regression (`android-smoke.sh`) and `usb-smoke.sh` are both untested there.
 
 ## Exact next step
-**S5 (g5-s5-usb-tablet) needs the owner** with the tablet and the E12 stick made as
-`docs/usb-stick.md` says (OTG adapter, adb over Wi-Fi): not for a session alone. Without the
-owner, next is session **g5-s6-fs-read** (plan-goal5 S6): `tools/fs-read` with `open_engine` moved
-from smoke-walk, `Volume { label, uuid, stat, read_dir, read_at, read_link }`, smoke-walk's walk
-rebuilt on it (manifests unchanged), tests by `FileSource` and `UsbSim`. Gates
-`scripts/host-smoke.sh`, tools tests.
+1. Make the two owner-approved contract edits:
+   - `docs/contracts/block-source.md` *Checks*, line 94: replace "The USB source's tests come
+     with goal 5." with the S3 line ("USB source on the host (goal 5): `UsbDisk` over a simulated
+     BOT device ... a walk with recoveries (`scripts/host-smoke.sh`).", text in git show
+     a483698:HANDOFF.md), plus a revision-history row.
+   - `docs/contracts/test-images.md` *Real USB disks*: a pointer to `docs/usb-stick.md` (owner
+     approved 2026-12-19), plus a revision-history row and an updated "Last updated" line.
+2. Update works.md, G23/G24/G30, the plan-goal5 status (S5 built, not run), and choices.md: no fd
+   check for USB, the walks loop (1000 in the unplug phase), `usbNotOpened`, Java's device filter,
+   receiver flags.
+3. Run `scripts/ci.sh` (log `/var/tmp/abfs/logs/ci-g5-s5a-usb-tablet.log`) and
+   `scripts/docs-check.sh`, then commit.
+4. Then: run `scripts/usb-smoke.sh` on the tablet with the owner, and record G24 and G30 in
+   `docs/probes/usb.md`.
