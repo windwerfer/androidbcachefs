@@ -87,7 +87,8 @@ patches 0/2/2.
 17. **should** · `tools/block-source/src/file.rs:101-105` · rule 1 (duplicated logic, magic
     numbers). `ENXIO`, `ENODEV` and `EIO` are redefined as literals although the engine's `Errno`
     (`bcachefs_errno`, already linked through `bcachefs-kernel`) has them. Fix: compare with
-    `Errno::ENODEV.get()` and so on. (C)
+    `Errno::ENODEV.get()` and so on. (C) **Fixed** in 912d002 (`ENODEV`, `ENXIO`, `EIO` from the
+    engine's `Errno`; the literals are gone).
 18. **should** · `file.rs:96, 127` (and the engine's own `eprintln!`, e.g. patch 0007's
     "read-only source:") · rule 5. A source's error detail (path, offset, OS error) goes to stderr
     only; the engine sees only an errno. In an Android app stderr is not kept (`/dev/null` for app
@@ -96,9 +97,11 @@ patches 0/2/2.
     library (a pipe pump: needs `pipe`/`dup2`, so `libc` or `rustix` as a direct dependency, an
     owner question) or a log hook in our crates. (E)
 19. **nit** · `file.rs:126-127` vs `:96` · rule 1. Two `eprintln!` sites for read errors in the
-    same format. Fix: one helper. (C)
+    same format. Fix: one helper. (C) **Fixed** in 912d002 (`read_error`, the one print).
 20. **nit** · `src/file/tests.rs:38`, `tools/host-smoke/src/fault.rs:75` · rule 1 (magic numbers).
-    `512` where `FILE_BLOCK_BYTES` (or a named test constant) is meant. (C)
+    `512` where `FILE_BLOCK_BYTES` (or a named test constant) is meant. (C) **Fixed** in 0ab4b6d
+    (`FILE_BLOCK_BYTES` in `file/tests.rs`; `BLOCK` in `fault.rs`'s tests, whose `Zeroes` is no
+    file).
 
 ### tools/host-smoke
 
