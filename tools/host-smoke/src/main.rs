@@ -183,27 +183,46 @@ struct Args {
 }
 
 /// @open set to @to, unless it was set already: one way of opening per run.
-fn set_once(open: &mut Option<Open>, to: Open) -> Option<()> {
-    open.replace(to).is_none().then_some(())
+fn set_once(open: &mut Option<Open>, to: Open) -> Result<()> {
+    match open.replace(to) {
+        None => Ok(()),
+        Some(_) => Err("--by-path, --count-reads and --gone-after: one of them only".into()),
+    }
 }
 
-fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
+/// The value after option @opt in @args, a path.
+fn path_after(args: &[OsString], opt: &str) -> Result<PathBuf> {
+    args.get(1)
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{opt} needs a file"))
+}
+
+/// The value after option @opt in @args, a number.
+fn number_after(args: &[OsString], opt: &str) -> Result<u64> {
+    args.get(1)
+        .and_then(|a| a.to_str())
+        .and_then(|a| a.parse().ok())
+        .ok_or_else(|| format!("{opt} needs a number"))
+}
+
+/// The command line @args (without the program's name), or what is wrong with it.
+fn parse_args(mut args: Vec<OsString>) -> Result<Args> {
     let mut budget = DEFAULT_MAX_BYTES;
     let mut manifest = None;
     let mut passphrase_file = None;
     let mut open = None;
     loop {
         let took = match args.first().and_then(|a| a.to_str()) {
-            Some("--max-bytes") => {
-                budget = args.get(1)?.to_str()?.parse().ok()?;
+            Some(opt @ "--max-bytes") => {
+                budget = number_after(&args, opt)?;
                 2
             }
-            Some("--manifest") => {
-                manifest = Some(PathBuf::from(args.get(1)?));
+            Some(opt @ "--manifest") => {
+                manifest = Some(path_after(&args, opt)?);
                 2
             }
-            Some("--passphrase-file") => {
-                passphrase_file = Some(PathBuf::from(args.get(1)?));
+            Some(opt @ "--passphrase-file") => {
+                passphrase_file = Some(path_after(&args, opt)?);
                 2
             }
             Some("--by-path") => {
@@ -214,8 +233,8 @@ fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
                 set_once(&mut open, Open::Fault { gone_after: None })?;
                 1
             }
-            Some("--gone-after") => {
-                let after = args.get(1)?.to_str()?.parse().ok()?;
+            Some(opt @ "--gone-after") => {
+                let after = number_after(&args, opt)?;
                 set_once(
                     &mut open,
                     Open::Fault {
@@ -224,13 +243,15 @@ fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
                 )?;
                 2
             }
+            Some(opt) if opt.starts_with("--") => return Err(format!("unknown option {opt}")),
             _ => break,
         };
         args.drain(..took);
     }
-    let [image, out] = <[OsString; 2]>::try_from(args).ok()?;
+    let [image, out] = <[OsString; 2]>::try_from(args)
+        .map_err(|_| "needs IMAGE and OUTDIR after the options".to_string())?;
     let open = open.unwrap_or(Open::Source);
-    Some(Args {
+    Ok(Args {
         open,
         budget,
         manifest,
@@ -241,9 +262,12 @@ fn parse_args(mut args: Vec<OsString>) -> Option<Args> {
 }
 
 fn main() -> ExitCode {
-    let Some(args) = parse_args(std::env::args_os().skip(1).collect()) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    let args = match parse_args(std::env::args_os().skip(1).collect()) {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("abfs-host-smoke: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
     };
 
     abfs_smoke_walk::init();
@@ -254,5 +278,98 @@ fn main() -> ExitCode {
             eprintln!("abfs-host-smoke: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args> {
+        parse_args(args.iter().map(OsString::from).collect())
+    }
+
+    fn error(args: &[&str]) -> String {
+        parse(args).err().expect("a command line refused")
+    }
+
+    #[test]
+    fn image_and_outdir() {
+        let args = parse(&["img", "out"]).expect("a good command line");
+        assert!(matches!(args.open, Open::Source));
+        assert_eq!(args.budget, DEFAULT_MAX_BYTES);
+        assert_eq!((args.manifest, args.passphrase_file), (None, None));
+        assert_eq!((args.image, args.out), ("img".into(), "out".into()));
+    }
+
+    #[test]
+    fn every_option() {
+        let args = parse(&[
+            "--max-bytes",
+            "7",
+            "--manifest",
+            "m",
+            "--passphrase-file",
+            "p",
+            "--gone-after",
+            "3",
+            "img",
+            "out",
+        ])
+        .expect("a good command line");
+        assert!(matches!(
+            args.open,
+            Open::Fault {
+                gone_after: Some(3)
+            }
+        ));
+        assert_eq!(args.budget, 7);
+        assert_eq!(args.manifest, Some("m".into()));
+        assert_eq!(args.passphrase_file, Some("p".into()));
+        assert_eq!((args.image, args.out), ("img".into(), "out".into()));
+    }
+
+    #[test]
+    fn unknown_option_named() {
+        assert_eq!(error(&["--typo", "out"]), "unknown option --typo");
+        assert_eq!(
+            error(&["--by-path", "--typo", "img", "out"]),
+            "unknown option --typo"
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_value_named() {
+        assert_eq!(
+            error(&["--max-bytes", "lots", "img", "out"]),
+            "--max-bytes needs a number"
+        );
+        assert_eq!(error(&["--max-bytes"]), "--max-bytes needs a number");
+        assert_eq!(
+            error(&["--gone-after", "-1", "img", "out"]),
+            "--gone-after needs a number"
+        );
+        assert_eq!(error(&["--manifest"]), "--manifest needs a file");
+        assert_eq!(
+            error(&["--passphrase-file"]),
+            "--passphrase-file needs a file"
+        );
+    }
+
+    #[test]
+    fn one_way_of_opening() {
+        assert_eq!(
+            error(&["--by-path", "--count-reads", "img", "out"]),
+            "--by-path, --count-reads and --gone-after: one of them only"
+        );
+    }
+
+    #[test]
+    fn image_and_outdir_needed() {
+        assert_eq!(error(&["img"]), "needs IMAGE and OUTDIR after the options");
+        assert_eq!(
+            error(&["img", "out", "more"]),
+            "needs IMAGE and OUTDIR after the options"
+        );
     }
 }
