@@ -3,6 +3,13 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
+## State: Kotlin dropped (session drop-kotlin, 2026-12-19); gates running
+- 124c7b2: owner decision 2026-12-17 "drop Kotlin" in decisions.md. f184b52: the smoke test's
+  logic is Rust (`runSmoke(filesDir)`), one Java activity (35 lines), no Kotlin; lockfiles
+  rewritten offline, entries only dropped. `cargo test` for abfs-android-smoke: 3 passed.
+- Running: `scripts/ci.sh` (log `/var/tmp/abfs/logs/ci-drop-kotlin.log`). Next: its result here,
+  the works.md row, the devlog line.
+
 ## State: goals 1, 2 and 3 met; G10 S1-S4 built (patches 0006-0009); S4 not run on the tablet
 - Session g10-s4 (2026-12-18), commit f6d1d28: `tools/android-smoke/rust` `read_image(fd)` opens
   `FileSource::from_fd(fd)` (D7: `/proc/self/fd/N` reopened `O_RDONLY` with std; the caller's
