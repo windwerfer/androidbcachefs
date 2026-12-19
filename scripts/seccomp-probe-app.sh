@@ -17,8 +17,8 @@ need_adb
 PKG=org.abfs.seccompprobe
 SRC=$ROOT/tools/seccomp-probe
 OUT=$ABFS/build/seccomp-probe-app
-TOOLS=$ANDROID_HOME/build-tools/36.0.0
-ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar
+TOOLS=$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS
+ANDROID_JAR=$ANDROID_HOME/platforms/android-$ANDROID_COMPILE_SDK/android.jar
 JDK_BIN=$JAVA_HOME/bin
 # How long the probe may take on the device, in seconds.
 WAIT_S=30
@@ -29,7 +29,8 @@ mkdir -p "$OUT/lib/arm64-v8a"
   -Wl,-z,defs -Wl,-soname,libprobe.so -o "$OUT/lib/arm64-v8a/libprobe.so" \
   "$SRC/probe.c" "$SRC/app/main.c" -llog -landroid
 
-"$TOOLS/aapt2" link -o "$OUT/unaligned.apk" -I "$ANDROID_JAR" --manifest "$SRC/app/AndroidManifest.xml"
+"$TOOLS/aapt2" link -o "$OUT/unaligned.apk" -I "$ANDROID_JAR" --manifest "$SRC/app/AndroidManifest.xml" \
+  --min-sdk-version "$ANDROID_MIN_SDK" --target-sdk-version "$ANDROID_COMPILE_SDK"
 (cd "$OUT" && zip -q unaligned.apk lib/arm64-v8a/libprobe.so)
 "$TOOLS/zipalign" -f 4 "$OUT/unaligned.apk" "$OUT/probe.apk"
 

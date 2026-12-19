@@ -47,6 +47,8 @@ cp "$SO" "$ANDROID_SMOKE_OUT/jniLibs/arm64-v8a/"
 . "$ROOT/scripts/android-toolchain.sh"
 "$GRADLE" -q -p "$ROOT/tools/android-smoke" --no-daemon --console=plain \
   --project-cache-dir "$ANDROID_SMOKE_OUT/project-cache" -PabfsOut="$ANDROID_SMOKE_OUT" \
+  -PabfsMinSdk="$ANDROID_MIN_SDK" -PabfsCompileSdk="$ANDROID_COMPILE_SDK" \
+  -PabfsBuildTools="$ANDROID_BUILD_TOOLS" \
   "${GRADLE_LOCKS[@]}" assembleDebug
 [ -f "$ANDROID_SMOKE_APK" ] || { echo "android-build: FAIL: no APK at $ANDROID_SMOKE_APK" >&2; exit 1; }
 echo "android-build: $ANDROID_SMOKE_APK ($(stat -c %s "$ANDROID_SMOKE_APK") bytes)"

@@ -4,7 +4,7 @@
     package="org.abfs.seccompprobe"
     android:versionCode="1"
     android:versionName="1">
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <!-- No uses-sdk: scripts/seccomp-probe-app.sh gives aapt2 the minSdk and targetSdk. -->
     <application
         android:label="abfs seccomp probe"
         android:hasCode="false"

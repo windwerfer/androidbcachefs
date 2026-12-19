@@ -18,12 +18,18 @@ host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 | Gradle | 9.9.4 | `scripts/android-toolchain.sh` (sha256, the same as Gradle's published one) |
 | Android Gradle plugin (AGP) | 9.5.3 | `tools/android-smoke/build.gradle.kts` |
 | Kotlin Gradle plugin (build classpath only; no Kotlin is compiled, none is in the APK) | 2.5.0 | a `classpath` constraint in `tools/android-smoke/build.gradle.kts` |
-| SDK platform | android-36, revision 2 | `scripts/android-toolchain.sh` (sha256) |
-| SDK build-tools | 36.0.0 | `scripts/android-toolchain.sh` (sha256); `buildToolsVersion` in `app/build.gradle.kts` |
-| minSdk / targetSdk / compileSdk | 29 / 36 / 36 | `tools/android-smoke/app/build.gradle.kts` |
+| SDK platform, the apps' compileSdk and targetSdk | android-36, revision 2 | `ANDROID_COMPILE_SDK` in `scripts/android-toolchain.sh` (sha256) |
+| SDK build-tools | 36.0.0 | `ANDROID_BUILD_TOOLS` in `scripts/android-toolchain.sh` (sha256) |
+| minSdk, the compiler's API level | 29 | `ANDROID_MIN_SDK` in `scripts/android-ndk.sh`, which writes it into `/var/tmp/abfs/env.sh` |
 | ABI | arm64-v8a only | `abiFilters` in `app/build.gradle.kts` |
 | NDK | r27c (27.2.12479018), compiler for API 29 | `scripts/android-ndk.sh` (sha256), which writes `/var/tmp/abfs/env.sh` |
 | Rust | 1.100.0 | `rust-toolchain.toml` (policy below) |
+
+The SDK pins are set only in those two scripts. `scripts/android-build.sh` gives them to Gradle
+(`-PabfsCompileSdk`, `-PabfsBuildTools`, `-PabfsMinSdk`; `app/build.gradle.kts` fails, naming the
+property, when one is missing) and `scripts/seccomp-probe-app.sh` to aapt2 (`--min-sdk-version`,
+`--target-sdk-version`; the probe's manifest has no `uses-sdk`). A move of the platform or the
+build-tools changes the version and the zip's URL and sha256 together.
 
 The app has no Kotlin (owner decision 2026-12-17): `gradle.properties` turns the plugin's built-in
 Kotlin off (`android.builtInKotlin=false`). AGP 9.5.3 still needs the Kotlin Gradle plugin on its
