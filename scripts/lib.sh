@@ -18,11 +18,11 @@ upstream_field() {
 # printed; fails, naming NAME, unless it is at least one component below $ABFS or /tmp, the only
 # trees a script may remove (AGENTS.md section 1.5).
 scratch_dir() {
-  local path abfs
+  local path top
   path=$(realpath -m -- "$2")
-  abfs=$(realpath -m -- "$ABFS")
+  top=$(realpath -m -- "$ABFS")
   case "$path" in
-    "$abfs"/?*|/tmp/?*) printf '%s\n' "$path" ;;
+    "$top"/?*|/tmp/?*) printf '%s\n' "$path" ;;
     *) echo "$(basename "$0"): $1 must be below $ABFS or /tmp, not $2" >&2; return 1 ;;
   esac
 }
