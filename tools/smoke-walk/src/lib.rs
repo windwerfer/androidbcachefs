@@ -270,7 +270,7 @@ fn sectors_written(fs: &Fs) -> u64 {
 /// the file @identity) read-only, then a check that the engine wrote nothing; @fs is closed
 /// whatever the outcome.
 fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
-    let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL.into(), inum: BCACHEFS_ROOT_INO.into() };
+    let root = SubvolInum { subvol: BCACHEFS_ROOT_SUBVOL, inum: BCACHEFS_ROOT_INO.into() };
     let walked = check_image_fds_read_only(label, identity, visit).and_then(|_| {
         let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
             .map_err(|_| format!("no memory for a read buffer of {} bytes", read::MAX_IO_SIZE))?;

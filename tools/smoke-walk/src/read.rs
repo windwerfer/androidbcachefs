@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! A file's data, read through the engine's public API. Mirrors the CLI's `read()` in
-//! bcachefs-tools/src/wrappers/io.rs (at 11c35f7): the read path runs on one of the engine's
+//! bcachefs-tools/src/wrappers/io.rs (at 66f0d49): the read path runs on one of the engine's
 //! tasks and the caller waits for it. Unlike the CLI's, a task that ends without a result is an
 //! error, not a panic.
 
@@ -21,7 +21,7 @@ pub const MAX_IO_SIZE: usize = 1 << 20;
 /// @buf filled from @offset (a multiple of the block size) of @inum, whose inode is @inode: all
 /// of it, holes and what is past the data as zeroes.
 pub fn read(fs: &Fs, inum: SubvolInum, offset: u64, inode: &InodeUnpacked, buf: &mut [u8]) -> Result<(), String> {
-    let subvol = u32::try_from(inum.subvol).map_err(|_| format!("subvolume {} is out of range", inum.subvol))?;
+    let subvol = inum.subvol;
     let opts = inode_opts::get_inode(fs, inode);
     let mut bio = BioBox::new(Buffer::nr_vecs(&&mut *buf), c::req_op_REQ_OP_READ, |b| {
         let into = &mut *buf;
