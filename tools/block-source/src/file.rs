@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bcachefs_kernel::os::block_source::{
     BlockSource, IoCause, SourceError, check_geometry, check_range,
 };
+use bcachefs_kernel::util::errno::Errno;
 
 /// The logical block a file reports: `pread` reads any range, so the smallest the engine takes.
 const FILE_BLOCK_BYTES: u32 = 512;
@@ -92,26 +93,32 @@ impl FileSource {
         self.identity
     }
 
-    /// The error of a failed `pread`, said once here: the engine sees only its errno.
+    /// The error of a failed `pread`, said once here: the engine sees only its errno. A file
+    /// whose medium went away (`ENODEV`, `ENXIO`) is gone for good; an error std gives without an
+    /// OS number is `EIO`.
     fn failed(&self, offset: u64, e: io::Error) -> SourceError {
+        let gone = [Errno::ENODEV, Errno::ENXIO].map(|n| i32::from(n.get()));
         let err = match e.raw_os_error() {
-            Some(ENODEV | ENXIO) => {
+            Some(n) if gone.contains(&n) => {
                 self.gone.store(true, Ordering::Relaxed);
                 SourceError::Gone
             }
             Some(n) => SourceError::Io(IoCause::Os(n)),
-            None => SourceError::Io(IoCause::Os(EIO)),
+            None => SourceError::Io(IoCause::Os(Errno::EIO.get().into())),
         };
-        eprintln!("{}: read at {offset}: {err} ({e})", self.path.display());
+        self.read_error(offset, err, Some(&e))
+    }
+
+    /// @err of a read at @offset, said on stderr with the path and the OS error, if any, behind
+    /// it; the one place a read error is printed.
+    fn read_error(&self, offset: u64, err: SourceError, os: Option<&io::Error>) -> SourceError {
+        match os {
+            Some(e) => eprintln!("{}: read at {offset}: {err} ({e})", self.path.display()),
+            None => eprintln!("{}: read at {offset}: {err}", self.path.display()),
+        }
         err
     }
 }
-
-/// The OS error numbers a `pread` is told apart by: a file whose medium went away.
-const ENXIO: i32 = 6;
-const ENODEV: i32 = 19;
-/// An error std gives without an OS number.
-const EIO: i32 = 5;
 
 impl BlockSource for FileSource {
     fn size(&self) -> u64 {
@@ -133,8 +140,7 @@ impl BlockSource for FileSource {
             match self.file.read_at(&mut buf[done..], offset + done as u64) {
                 Ok(0) => {
                     let err = SourceError::Io(IoCause::Short { done: done as u64 });
-                    eprintln!("{}: read at {offset}: {err}", self.path.display());
-                    return Err(err);
+                    return Err(self.read_error(offset, err, None));
                 }
                 Ok(n) => done += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
