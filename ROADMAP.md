@@ -32,10 +32,12 @@ long shots. No time estimates.
   The test image is unencrypted, so 0005's path is built in but not reached.
 
 ### 4. Code-quality review
-- [ ] Only after goals 2 and 3 pass: a dedicated review session against
+- [x] Only after goals 2 and 3 pass: a dedicated review session against
   [docs/contracts/code-quality.md](docs/contracts/code-quality.md). Findings are recorded and fixed
   in small briefs. Recorded 2026-12-19 in
-  [docs/agents/review-goal4.md](docs/agents/review-goal4.md); not yet fixed.
+  [docs/agents/review-goal4.md](docs/agents/review-goal4.md); fixed by 2026-12-19 apart from
+  finding 45 (a nit in the patch series), deferred to the upstream offer, and the findings recorded
+  as gaps (G11, G21).
 
 ### Before goal 5: CI and an upstream canary
 Moved here from "before goal 2" by the owner on 2026-12-16 ([decision](docs/agents/decisions.md),

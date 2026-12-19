@@ -235,7 +235,9 @@ Withdrawn: it concerned tooling outside this repository.
   the DocumentsProvider, anything reachable by an intent) must not be exported without protection.
 
 ## G22: the engine's stderr is lost in an Android app
-- **Status:** open, fix approved (owner decision 2026-12-19, review-goal4 finding 18).
+- **Status:** closed 2026-12-19 by 7610fde (owner decision 2026-12-19, review-goal4 finding 18);
+  the line splitting is tested on the host, the pump is built for Android but not yet run on the
+  tablet.
 - A block source's error detail (path, offset, OS error: `tools/block-source/src/file.rs`) and the
   engine's own messages (patch 0007's "read-only source:") go to stderr only; the engine sees an
   errno. An app process's stderr is not kept (not measured on the tablet), so the one message that

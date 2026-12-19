@@ -4,6 +4,13 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
 ## For the owner
+- **Goal 4 is complete.** Review-goal4 open: 0 must, 0 should, 1 nit (finding 45, deferred to
+  the upstream offer, session K).
+- **Finding 18 (G22) done, not run on the tablet:** the library now sends its process's stderr
+  to logcat (tag `abfs-smoke`, lines prefixed `stderr: `, priority warn). `rustix` 1.1.4 is a
+  direct dependency on Android only (feature `stdio`); it was already in the lock and the .so: no
+  new crate, still 68 in the .so. The pipe is `std::io::pipe`. A tablet run shows it working
+  only when you ask for one.
 - **`Aligned` in the upstream series:** about 240 lines of 0006 with no caller in the engine
   (D3). Keep it, or move it to `tools/block-source` before the series is offered upstream.
 - Still open from before: minSdk set in `android-ndk.sh` (finding 25, choices.md); the new
@@ -12,28 +19,22 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   partly met; the B11 contract change; upstream bug (`format` with a passphrase skips
   `--source`); G15 before any publication; G2.
 
-## Owner decisions of 2026-12-19 (recorded in docs/agents/decisions.md)
-- **Finding 44:** block-source.md's error table has the sixth kind `Geometry` (`EINVAL`). Done
-  in bf0fdfc.
-- **Finding 41:** code-quality rule 7 says sourced files carry `# shellcheck shell=bash`, an SPDX
-  line and what they set, no shebang or `set`. Done in bf0fdfc; the three sourced scripts comply
-  (`lib.sh` and `android-env.sh` headers now name what they set).
-- **Finding 18:** engine stderr to logcat inside the JNI library, with `libc` or `rustix` as a
-  direct dependency, is approved. Not implemented: session E.
-
-## State: session goal4-fix-j2 (finishes goal4-fix-j)
-- **Committed:** 3a3467b (patches 0006, 0007, 0009: findings 43, 44, 46), 4fc8739
-  (seccomp-probe manifest SPDX), bf0fdfc (contracts, decisions, sourced-script headers), and
-  this file with review-goal4 (41, 43, 44, 46 marked fixed; open: 18, 45) and the devlog.
-- **Uncommitted:** nothing (`git status` clean apart from `tools/target/`). bcachefs-tools/ and
-  patches/ untouched this session.
-- **Ran (dev container, 2026-12-19):** `scripts/lint.sh` ok; `scripts/docs-check.sh` ok;
-  `scripts/ci.sh` on 8c9d450 "passed: 7 gates", exit 0 (log `ci-goal4-fix-j2.log`).
+## State: session goal4-fix-e
+- **Committed:** 981a411 (gap G22), 7610fde (the stderr pump in
+  `tools/android-smoke/rust/src/lib.rs`, Cargo.toml, Cargo.lock: one dependency edge,
+  licences.md), and the wrap-up (review-goal4 18 fixed, G22 closed, ROADMAP goal 4 checked).
+- **Uncommitted:** nothing (`git status` clean apart from `tools/target/`). bcachefs-tools/,
+  patches/ and docs/contracts/ untouched.
+- **Ran (dev container, 2026-12-19):** tools `cargo test --locked` ok (android-smoke 9 tests,
+  5 new for the line splitting); `scripts/lint.sh` ok; `scripts/android-build.sh` ok, no warning
+  from our crate; `scripts/ci.sh`: see the devlog entry of this session.
+- The brief named the tag `androidbcachefs`; the library's tag is `abfs-smoke`
+  (`scripts/android-smoke.sh` filters on it), so the stderr lines use that.
 
 ## Exact next step
-1. Session E, review-goal4 finding 18 (android-logging): pump the engine's stderr to logcat
-   inside `tools/android-smoke/rust/`, with `libc` or `rustix` as a direct dependency (owner
-   decision 2026-12-19); record the gap first; licences.md for the dependency. No tablet run
-   unless the owner asks.
-2. Then Goal 4 is complete (finding 45 waits for the upstream offer, session K). The tablet runs
-   (d927972, 0c4b277, seccomp-probe changes) only when the owner asks.
+1. Goal 5 plan session: a USB mass storage block source in Rust (SCSI over USB bulk, a
+   `BlockSource` behind the Android USB host API), minimal Java for the USB permission, then the
+   DocumentsProvider; egui later. Plan first, as a brief with gap ids; "Before goal 5" (CI, the
+   upstream canary) is ordered before it in ROADMAP.md: the owner says which comes first.
+2. The tablet runs (d927972, 0c4b277, seccomp-probe changes, the stderr pump) only when the owner
+   asks.

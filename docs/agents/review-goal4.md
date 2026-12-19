@@ -18,8 +18,8 @@ Counts: **1 must, 11 should, 34 nit** (46). Per area: android-smoke Rust 1/1/5, 
 block-source 0/2/2, host-smoke 0/0/4, Java and Gradle 0/1/5, scripts 0/2/9, Rust formatting 0/1/0,
 patches 0/2/2.
 
-Open after the fix sessions (2026-12-19): **0 must, 1 should, 1 nit** (2): 18 (session E), 45
-(session K). Deferred or recorded, not fixed: 14 (G11), 27 and 29 (G21).
+Open after the fix sessions (2026-12-19): **0 must, 0 should, 1 nit** (1): 45, deferred to the
+upstream offer (session K). Deferred or recorded, not fixed: 14 (G11), 27 and 29 (G21).
 
 ## Findings
 
@@ -98,7 +98,9 @@ Open after the fix sessions (2026-12-19): **0 must, 1 should, 1 nit** (2): 18 (s
     processes; not measured on the tablet here), so the app loses the one message that says what
     failed. No gap records this. Fix: record a gap; then either route stderr to logcat inside the
     library (a pipe pump: needs `pipe`/`dup2`, so `libc` or `rustix` as a direct dependency, an
-    owner question) or a log hook in our crates. (E)
+    owner question) or a log hook in our crates. (E) **Fixed** in 981a411 (gap G22) and 7610fde
+    (a pipe pump to logcat in the library, `rustix` direct on Android; owner decision 2026-12-19;
+    not yet run on the tablet).
 19. **nit** · `file.rs:126-127` vs `:96` · rule 1. Two `eprintln!` sites for read errors in the
     same format. Fix: one helper. (C) **Fixed** in 912d002 (`read_error`, the one print).
 20. **nit** · `src/file/tests.rs:38`, `tools/host-smoke/src/fault.rs:75` · rule 1 (magic numbers).
