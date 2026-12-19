@@ -10,13 +10,12 @@
 # usage: scripts/ci.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 0 ] || { echo "usage: scripts/ci.sh" >&2; exit 2; }
 "$ROOT/scripts/android-ndk.sh"
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 LOG_DIR=${LOG_DIR:-$ABFS/logs/ci}
 TAIL_LINES=30
-
-[ $# -eq 0 ] || { echo "usage: scripts/ci.sh" >&2; exit 2; }
 
 host_check() {
   cd "$ROOT/bcachefs-tools" && cargo check --locked -p bcachefs-kernel
