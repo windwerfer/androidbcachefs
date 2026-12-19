@@ -29,21 +29,22 @@ patches 0/2/2.
    queued behind a hung one; the engine thread then reopens `/proc/self/fd/N` of a number that is
    closed or already reused by another file, and reads that file. Read-only still holds; the
    wrong file is read. Fix: make the `FileSource` (`from_fd`) on the calling thread and send the
-   source in the job, or move an owned `File` into the job. (group A)
+   source in the job, or move an owned `File` into the job. (group A) **Fixed** in d927972: the job carries the
+   source; test `image_source_outlives_the_callers_descriptor`.
 2. **should** · `lib.rs:107, 153, 225` · rule 1 (one job, one place). Panics are caught three
    times: `caught` at the JNI entry, `unpoisoned` in `read_image_in` and `unpoisoned` on the engine
    thread. The middle one adds nothing (the engine thread checks the poison and catches its own
-   panic; the entry catches the rest). Fix: drop the middle wrapper. (A)
+   panic; the entry catches the rest). Fix: drop the middle wrapper. (A) **Fixed** in d927972.
 3. **nit** · `lib.rs:154-156` · rule 1 (ignored errors). A result that arrives after the timeout
-   is dropped with an empty `if`; logcat is somewhere to say it. Fix: log it. (A)
+   is dropped with an empty `if`; logcat is somewhere to say it. Fix: log it. (A) **Fixed** in d927972.
 4. **nit** · `lib.rs:166` · rule 1. `CString::new(format!("fd:{fd}"))` cannot fail; the error arm
-   is dead text. Fix: state the invariant (`expect`). (A)
+   is dead text. Fix: state the invariant (`expect`). (A) **Fixed** in d927972.
 5. **nit** · `lib.rs:36` and `scripts/android-smoke.sh:28` · rule 1 (magic numbers). The library
    waits 600 s for the engine, the script 180 s for a result; neither names the other. Fix: one
-   derived from the other, or a line saying why they differ. (A)
+   derived from the other, or a line saying why they differ. (A) **Fixed** in d927972 (a line each side).
 6. **nit** · `lib.rs:282-287` · tests clean up. `unwritable_directory_is_reported_on_screen`
-   leaves its `scratch("gone")` directory in the temporary directory. Fix: remove it. (A)
-7. **nit** · `lib.rs:119` · readability. `Job` is a tuple; named fields say what each part is. (A)
+   leaves its `scratch("gone")` directory in the temporary directory. Fix: remove it. (A) **Fixed** in d927972.
+7. **nit** · `lib.rs:119` · readability. `Job` is a tuple; named fields say what each part is. (A) **Fixed** in d927972.
 
 ### tools/smoke-walk
 

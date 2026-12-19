@@ -3,25 +3,20 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goal 4's review done; findings recorded, none fixed yet
-- Session goal4-review (2026-12-19), at 7c825c6, review only (no code, script, build or patch
-  change): [review-goal4.md](docs/agents/review-goal4.md), 46 numbered findings against
-  [code-quality.md](docs/contracts/code-quality.md), and upstream's rules for patches 0006-0009.
-- Counts: **1 must, 11 should, 34 nit**. Per area (must/should/nit): android-smoke Rust 1/1/5,
-  smoke-walk 0/2/7, block-source 0/2/2, host-smoke 0/0/4, Java and Gradle 0/1/5, scripts 0/2/9,
-  Rust formatting 0/1/0, patches 0/2/2.
-- The must (finding 1): the JNI library hands the engine thread a descriptor *number* it does not
-  own; after the 600 s reply timeout the number can be closed or reused, and the engine thread
-  would read another file (read-only still holds). Breaks jni-boundary *Ownership*.
-- Main shoulds: smoke-walk's read-only fd check skips a descriptor on any error (8); the read
-  path mirrors the CLI's `read()` with no gap (9); errno values redefined by hand (17); source
-  errors go to stderr, which an Android app loses (18); `make-test-image.sh` can `rm -rf`
-  `/tmp/` or `$ABFS/` itself (31); pins and NDK paths in several files (25, 32); no rustfmt gate
-  (42); SAFETY and name-restating comments in 0006/0007 against upstream's rules (43); bad
-  geometry reported as `OutOfRange` with a misleading message (44).
-- Gates: `scripts/docs-check.sh` exit 0. ci.sh not rerun (docs only; last pass at 649362d).
+## State: goal 4 review, fix session A (jni-fd) done
+- Session goal4-fix-a (2026-12-19): findings 1-7 of [review-goal4.md](docs/agents/review-goal4.md)
+  fixed in d927972 (`tools/android-smoke/rust/src/lib.rs`, one comment in
+  `scripts/android-smoke.sh`). The must is closed: `FileSource::from_fd` runs on the calling
+  thread and the job carries the owned source, so a timed-out call can never make the engine
+  thread reopen a closed or reused descriptor. Middle panic catch dropped, late result logged,
+  `expect` for the source name, `Job` with named fields, the 600 s / 180 s waits name each other,
+  the test cleans up. New host test `image_source_outlives_the_callers_descriptor`.
+- Gates at d927972's tree: `cargo test --locked` in `tools/` (20 tests) ok;
+  `scripts/android-build.sh` exit 0; `scripts/ci.sh` exit 0, "passed: 7 gates"
+  (log `/var/tmp/abfs/logs/ci-goal4-fix-a.log`). Not run on the tablet (brief: no device).
+- Open from the review: 1 must 0, 10 should, 29 nit; sessions I, B, C, D, F, G, H, J, E, K.
 - Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
-  on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin.
+  on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin or d927972.
 
 ## For the owner
 - **Rule 7 and sourced files (finding 41):** `lib.sh`, `android-env.sh`, `android-toolchain.sh`
@@ -41,9 +36,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Fix session A, `jni-fd` (findings 1-7, review-goal4.md): in `tools/android-smoke/rust/src/lib.rs`
-make the `FileSource` on the calling thread and send the source (not the fd number) to the
-engine thread; drop the redundant `unpoisoned` in `read_image_in`; log a late result. Gates:
-`cargo test --locked` in `tools/` (with `RUSTC_BOOTSTRAP` as `scripts/lint.sh`), `scripts/ci.sh`.
-Then session I (rustfmt gate), then B, C, D, F, G, H, J, E in the review's order. Before goal 5:
-hosted CI and a scheduled canary (G9), the tablet run on the new pin.
+Fix session I, `rustfmt` (finding 42, review-goal4.md): a formatter gate for `tools/`, before the
+other Rust sessions so their diffs are formatted by the tool. Then B, C, D, F, G, H, J, E in the
+review's order. The tablet run of d927972 only when the owner asks. Before goal 5: hosted CI and
+a scheduled canary (G9), the tablet run on the new pin.
