@@ -28,7 +28,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - **Uncommitted:** nothing (`git status` clean apart from `tools/target/`). bcachefs-tools/ and
   patches/ untouched this session.
 - **Ran (dev container, 2026-12-19):** `scripts/lint.sh` ok; `scripts/docs-check.sh` ok;
-  `scripts/ci.sh` running on this commit (log `/var/tmp/abfs/logs/ci-goal4-fix-j2.log`).
+  `scripts/ci.sh` on 8c9d450 "passed: 7 gates", exit 0 (log `ci-goal4-fix-j2.log`).
 
 ## Exact next step
 1. Session E, review-goal4 finding 18 (android-logging): pump the engine's stderr to logcat
