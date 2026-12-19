@@ -41,6 +41,7 @@ EXPECT=${EXPECT:-$OUT/smoke.manifest}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
 (cd "$ROOT/tools/host-smoke" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo build --locked --release --quiet)
 SMOKE=$CARGO_TARGET_DIR/release/abfs-host-smoke
+BCACHEFS=$CARGO_TARGET_DIR/release/bcachefs
 
 fail=0
 problem() { echo "host-smoke: FAIL: $*"; fail=1; }
@@ -151,23 +152,36 @@ kind() {
   "$ROOT/scripts/make-test-image.sh" --kind "$kind" "$dir" | tail -n 1
   check_read "$kind" "$dir/$kind.img" "$dir/$kind.manifest" "$dir/read" "$@"
 }
+# count_listed NAME PATTERN LIST_ARGUMENT...: sets listed to the number of lines of `bcachefs list
+# LIST_ARGUMENT...` that match PATTERN. A failing list is the failure, with its stderr; returns 1.
+count_listed() {
+  local name=$1 pattern=$2 out=$ABFS/images/$1/list status=0
+  shift 2
+  "$BCACHEFS" list "$@" > "$out" 2> "$out.stderr" || status=$?
+  if [ "$status" -ne 0 ]; then
+    tail -n 20 "$out.stderr" | sed "s/^/  $name list stderr: /"
+    problem "$name: bcachefs list $*: exit $status"
+    return 1
+  fi
+  listed=$(grep -c -- "$pattern" "$out" || true)
+}
 # zstd: some extents must be compressed (bcachefs list shows them), so the read decompresses.
 kind compressed
-zstd_extents=$("$CARGO_TARGET_DIR/release/bcachefs" list -b extents "$ABFS/images/compressed/compressed.img" 2>/dev/null |
-  grep -c 'compress zstd' || true)
-if [ "$zstd_extents" -gt 0 ]; then
-  echo "host-smoke: compressed: ok: $zstd_extents extents compressed with zstd"
-else
-  problem "compressed: no extent is compressed with zstd"
+if count_listed compressed 'compress zstd' -b extents "$ABFS/images/compressed/compressed.img"; then
+  if [ "$listed" -gt 0 ]; then
+    echo "host-smoke: compressed: ok: $listed extents compressed with zstd"
+  else
+    problem "compressed: no extent is compressed with zstd"
+  fi
 fi
 # 10 000 entries in one directory: its dirents must fill more than one btree node.
 kind many
-dirent_nodes=$("$CARGO_TARGET_DIR/release/bcachefs" list -b dirents -m nodes "$ABFS/images/many/many.img" 2>/dev/null |
-  grep -c 'type btree_ptr_v2' || true)
-if [ "$dirent_nodes" -gt 1 ]; then
-  echo "host-smoke: many: ok: the dirents fill $dirent_nodes btree nodes"
-else
-  problem "many: the dirents fill $dirent_nodes btree node(s), not more than one"
+if count_listed many 'type btree_ptr_v2' -b dirents -m nodes "$ABFS/images/many/many.img"; then
+  if [ "$listed" -gt 1 ]; then
+    echo "host-smoke: many: ok: the dirents fill $listed btree nodes"
+  else
+    problem "many: the dirents fill $listed btree node(s), not more than one"
+  fi
 fi
 # Unlocked by the passphrase's key handed to the engine's open, no keyring. The data is not in
 # the image in the clear; a wrong passphrase, or none, is a clean error.
@@ -235,7 +249,6 @@ make_image() {
   truncate -s "${HOSTILE_IMAGE_MIB}M" "$dir/image"
   "$BCACHEFS" format --quiet "$@" --source="$dir/source" "$dir/image" > /dev/null
 }
-BCACHEFS=$CARGO_TARGET_DIR/release/bcachefs
 HOSTILE_IMAGE_MIB=64
 
 # A sparse file of 1 PiB: the walk streams it, so memory is no limit, but reading it would take
