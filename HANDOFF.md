@@ -23,21 +23,24 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   in `android-ndk.sh`; AGP's Kotlin Gradle plugin at 2.5.0; the app crashes if the library does not
   load; B11 contract change; upstream `format --source` with a passphrase bug; G15; G2.
 
-## State: session g5-s3-sim-smoke (S3 of plan-goal5 done)
-- **Committed:** 4fa993d host-smoke `--usb BS`, `--usb-gone-after N`, `--usb-recover` (image as
-  `Aligned<UsbDisk<UsbSim>>`, device-log summary; usb-sim `unfired()`, `gone()`); f052d03
-  host-smoke.sh: every kind through the sim at 512 and 4096, allow-list check, recovery walk,
-  unplugged mid-walk; make-test-image.sh kind `usb-stick` (smoke tree + 128 MiB file);
-  `docs/usb-stick.md`; 50a66f1 works.md, G23, plan status, choices.md.
+## State: session g5-s4-usbfs (S4 of plan-goal5 done)
+- **Committed:** a941399 `tools/block-source/src/usb/usbfs.rs`: `Usbfs: Transport` on a dup of the
+  connection's fd (rustix ioctls, E3): descriptors by `pread` from 0, BOT interface found, kernel
+  driver unbound, interface claimed (released on drop); bulk, clear halt, BOT reset, GET MAX LUN;
+  errno to kind; `android-build.sh` checks ioctl numbers and struct layouts against the NDK's
+  `linux/usbdevice_fs.h`; licences.md (rustix now also block-source's); 3b31ca9 works.md, G23,
+  plan status, choices.md (alt setting other than 0 refused; driver not rebound on drop).
 - **Ran (dev container, 2026-12-19):** `cd tools && RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs
-  cargo test --locked`: 98 passed (host-smoke 14, usb-sim 20, block-source 51); `scripts/lint.sh`
-  ok; `scripts/host-smoke.sh` passed (log `/var/tmp/abfs/logs/host-smoke-g5-s3.log`);
-  `scripts/ci.sh` on 50a66f1 "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-g5-s3-sim-smoke.log`);
-  `scripts/docs-check.sh` ok. No device.
+  cargo test --locked`: 102 passed, 1 ignored (the NDK check, run by android-build.sh);
+  `scripts/lint.sh` ok; `scripts/android-build.sh` exit 0 (log
+  `/var/tmp/abfs/logs/android-build-g5-s4.log`); `scripts/licences.sh` ok (68 crates, no new
+  one); `scripts/ci.sh` on a941399 "passed: 7 gates" (log
+  `/var/tmp/abfs/logs/ci-g5-s4-usbfs.log`); `scripts/docs-check.sh` ok. No device: `Usbfs` never ran against USB hardware.
 
 ## Exact next step
-Session **g5-s4-usbfs** (plan-goal5 S4): `tools/block-source/src/usb/usbfs.rs`, `Transport` over
-the dup'd fd (the ioctls of 1.4, errno to error kind, timeouts), interface claim and release,
-descriptor read; ioctl numbers and struct sizes checked against the NDK's `linux/usbdevice_fs.h`;
-rustix's ioctl API (E3); licences.md if anything changed. Gates `scripts/android-build.sh`,
-`scripts/licences.sh`.
+**S5 (g5-s5-usb-tablet) needs the owner** with the tablet and the E12 stick made as
+`docs/usb-stick.md` says (OTG adapter, adb over Wi-Fi): not for a session alone. Without the
+owner, next is session **g5-s6-fs-read** (plan-goal5 S6): `tools/fs-read` with `open_engine` moved
+from smoke-walk, `Volume { label, uuid, stat, read_dir, read_at, read_link }`, smoke-walk's walk
+rebuilt on it (manifests unchanged), tests by `FileSource` and `UsbSim`. Gates
+`scripts/host-smoke.sh`, tools tests.
