@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The Android smoke test's native library (roadmap goal 3). One JNI call,
-//! `org.androidbcachefs.smoke.Engine.readTree(fd)`: read the bcachefs image open on descriptor `fd`
-//! through the engine from a block source (tools/block-source's `FileSource`; the walk of
-//! tools/smoke-walk, as tools/host-smoke) and return the tree's manifest, in the format of
-//! scripts/tree-manifest.py. A failure, a panic included, is thrown as
-//! an `EngineException` carrying its message; nothing unwinds into the JVM. The first panic poisons
-//! the engine: that call and every later one fail without running it again
-//! (docs/contracts/jni-boundary.md, *Errors*).
+//! `org.androidbcachefs.smoke.SmokeActivity.runSmoke(filesDir)`: open `smoke.img` in the app's
+//! files directory read-only, read it through the engine from a block source (tools/block-source's
+//! `FileSource`; the walk of tools/smoke-walk, as tools/host-smoke), write the tree's manifest (the
+//! format of scripts/tree-manifest.py) to `result.manifest` or the error to `result.error`, log
+//! both to logcat under `abfs-smoke`, and return the text for the screen. scripts/android-smoke.sh
+//! reads those files and lines; nothing is judged here. Every failure becomes text; no exception is
+//! thrown and nothing unwinds into the JVM. The first panic poisons the engine: that call and every
+//! later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*).
 
 use std::any::Any;
 use std::ffi::{CStr, CString};
+use std::fs::{self, File};
+use std::os::fd::AsRawFd;
 use std::panic::{self, UnwindSafe};
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 use abfs_block_source::FileSource;
 use abfs_smoke_walk::{Manifest, NamedSource, Result};
-use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jsize};
+use jni_sys::{JNIEnv, jclass, jint, jsize, jstring};
 
-const EXCEPTION_CLASS: &CStr = c"org/androidbcachefs/smoke/EngineException";
+/// The logcat tag scripts/android-smoke.sh filters on.
+const TAG: &CStr = c"abfs-smoke";
+/// In the app's files directory: the image scripts/android-smoke.sh puts there, and the two
+/// results it waits for.
+const IMAGE: &str = "smoke.img";
+const RESULT: &str = "result.manifest";
+const ERROR: &str = "result.error";
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
 /// image takes, so only a hung engine reaches it.
@@ -28,16 +38,81 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 /// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
 static POISONED: OnceLock<String> = OnceLock::new();
 
-/// @f, unless the engine is poisoned; a panic in it poisons the engine and becomes the call's error.
-fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
-    if let Some(first) = POISONED.get() {
-        return Err(format!("the engine is poisoned by an earlier panic ({first}); restart the app"));
-    }
+/// @f, with a panic in it caught: it poisons the engine and becomes the call's error.
+fn caught<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
     panic::catch_unwind(f).unwrap_or_else(|p| {
         let msg = format!("panic: {}", panic_message(&*p));
         POISONED.get_or_init(|| msg.clone());
         Err(format!("internal error: {msg}; the engine is poisoned, every later call fails"))
     })
+}
+
+/// @f, unless the engine is poisoned; see [`caught`].
+fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
+    if let Some(first) = POISONED.get() {
+        return Err(format!("the engine is poisoned by an earlier panic ({first}); restart the app"));
+    }
+    caught(f)
+}
+
+/// Android's log priorities (`android/log.h`).
+#[derive(Clone, Copy)]
+enum Priority {
+    Info = 4,
+    Error = 6,
+}
+
+#[cfg(target_os = "android")]
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(prio: std::ffi::c_int, tag: *const std::ffi::c_char, text: *const std::ffi::c_char)
+        -> std::ffi::c_int;
+}
+
+/// @line to logcat under [`TAG`] (a NUL in it becomes `?`); to stderr off Android.
+fn log(prio: Priority, line: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let text = CString::new(line.replace('\0', "?")).expect("NULs were replaced");
+        // SAFETY: two NUL-terminated strings that outlive the call. The return value says only
+        // whether logd took the line; there is nowhere else to report that.
+        unsafe { __android_log_write(prio as std::ffi::c_int, TAG.as_ptr(), text.as_ptr()) };
+    }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{} {}: {line}", TAG.to_string_lossy(), prio as i32);
+}
+
+/// The smoke test in @dir: read [`IMAGE`], write the outcome, log it; returns the text for the
+/// screen.
+fn run_smoke(dir: &Path) -> String {
+    let (name, bytes) = match read_image_in(dir) {
+        Ok(manifest) => (RESULT, manifest),
+        Err(e) => (ERROR, format!("{e}\n").into_bytes()),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        log(Priority::Info, &format!("{name}: {line}"));
+    }
+    if let Err(e) = write_whole(dir, name, &bytes) {
+        log(Priority::Error, &e);
+        return e;
+    }
+    log(Priority::Info, &format!("done: {name}, {} bytes", bytes.len()));
+    format!("{name}\n\n{text}")
+}
+
+/// The manifest of [`IMAGE`] in @dir, or the error's text for [`ERROR`].
+fn read_image_in(dir: &Path) -> Result<Vec<u8>> {
+    let image = File::open(dir.join(IMAGE)).map_err(|e| format!("opening {IMAGE}: {e}"))?;
+    unpoisoned(|| read_tree(image.as_raw_fd())).map_err(|e| format!("engine: {e}"))
+}
+
+/// @bytes into @dir/@name, written whole to `@name.tmp` and then renamed: the script never sees
+/// half a result. The error is the text for the screen.
+fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let tmp: PathBuf = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, dir.join(name)).map_err(|e| format!("renaming {} to {name}: {e}", tmp.display()))
 }
 
 /// A request to the engine thread: the descriptor, and where the manifest goes.
@@ -100,62 +175,114 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("(no message)")
 }
 
-/// A new Java byte array holding @bytes; null with the JVM's exception pending if it has no
-/// memory for it.
+/// The Java string @s, or an error if it is null or not valid UTF-16.
 ///
 /// # Safety
-/// @env is the JNIEnv of the calling thread, with no exception pending.
-unsafe fn new_byte_array(env: *mut JNIEnv, bytes: &[u8]) -> jbyteArray {
-    let Ok(len) = jsize::try_from(bytes.len()) else {
+/// @env is the JNIEnv of the calling thread, with no exception pending; @s is null or a string.
+unsafe fn from_java(env: *mut JNIEnv, s: jstring) -> Result<String> {
+    if s.is_null() {
+        return Err("no files directory (null)".to_string());
+    }
+    // SAFETY: @env points to the JVM's function table; Android's has every JNI 1.6 function.
+    let jni = unsafe { (**env).v1_2 };
+    // SAFETY: a valid env and string.
+    let len = unsafe { (jni.GetStringLength)(env, s) };
+    let mut units = vec![0u16; usize::try_from(len).map_err(|_| "a negative string length".to_string())?];
+    // SAFETY: @units has room for the string's @len UTF-16 units.
+    unsafe { (jni.GetStringRegion)(env, s, 0, len, units.as_mut_ptr()) };
+    String::from_utf16(&units).map_err(|e| format!("the files directory is not valid UTF-16: {e}"))
+}
+
+/// A new Java string holding @s; null with the JVM's exception pending if it has no memory for it.
+///
+/// # Safety
+/// As [`from_java`].
+unsafe fn to_java(env: *mut JNIEnv, s: &str) -> jstring {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let Ok(len) = jsize::try_from(units.len()) else {
         // SAFETY: as this function's.
-        unsafe { throw(env, &format!("a result of {} bytes is too large for a Java array", bytes.len())) };
-        return std::ptr::null_mut();
+        return unsafe { to_java(env, &format!("a result of {} UTF-16 units is too large for a Java string", units.len())) };
     };
     // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
     let jni = unsafe { (**env).v1_1 };
-    // SAFETY: a valid env and length.
-    let array = unsafe { (jni.NewByteArray)(env, len) };
-    if !array.is_null() {
-        // SAFETY: @array has @len elements, and @bytes is @len bytes long.
-        unsafe { (jni.SetByteArrayRegion)(env, array, 0, len, bytes.as_ptr().cast()) };
-    }
-    array
+    // SAFETY: a valid env, and @units holds @len UTF-16 units.
+    unsafe { (jni.NewString)(env, units.as_ptr(), len) }
 }
 
-/// Throws an `EngineException` with @msg (a NUL in it becomes `?`).
-///
-/// # Safety
-/// As [`new_byte_array`].
-unsafe fn throw(env: *mut JNIEnv, msg: &str) {
-    let msg: Vec<u8> = msg.bytes().map(|b| if b == 0 { b'?' } else { b }).chain([0]).collect();
-    // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
-    let jni = unsafe { (**env).v1_1 };
-    // SAFETY: a valid env and a NUL-terminated class name. If the class is missing, FindClass
-    // leaves NoClassDefFoundError pending, which is thrown instead.
-    let class = unsafe { (jni.FindClass)(env, EXCEPTION_CLASS.as_ptr()) };
-    if !class.is_null() {
-        // SAFETY: a class with a (String) constructor and a NUL-terminated message.
-        unsafe { (jni.ThrowNew)(env, class, msg.as_ptr().cast()) };
-    }
-}
-
-/// `Engine.readTree(fd: Int): ByteArray`. @fd stays the caller's: it is neither kept nor closed.
+/// `SmokeActivity.runSmoke(filesDir: String): String`: the smoke test in @files_dir (see the
+/// crate's documentation); the returned text is for the screen. Throws nothing of its own.
 ///
 /// # Safety
 /// Called by the JVM only: @env is the calling thread's JNIEnv, with no exception pending.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_Engine_readTree(
+pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke(
     env: *mut JNIEnv,
     _class: jclass,
-    fd: jint,
-) -> jbyteArray {
-    match unpoisoned(|| read_tree(fd)) {
-        // SAFETY: as this function's.
-        Ok(bytes) => unsafe { new_byte_array(env, &bytes) },
+    files_dir: jstring,
+) -> jstring {
+    // SAFETY: as this function's.
+    let shown = match unsafe { from_java(env, files_dir) } {
+        Ok(dir) => caught(|| Ok(run_smoke(Path::new(&dir)))).unwrap_or_else(|e| {
+            log(Priority::Error, &e);
+            e
+        }),
         Err(e) => {
-            // SAFETY: as above.
-            unsafe { throw(env, &e) };
-            std::ptr::null_mut()
+            log(Priority::Error, &e);
+            e
         }
+    };
+    // SAFETY: as this function's.
+    unsafe { to_java(env, &shown) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new, empty directory below the system's temporary directory, for one test.
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("abfs-android-smoke-{test}-{}", std::process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).expect("removing an old scratch directory");
+        }
+        fs::create_dir_all(&dir).expect("making a scratch directory");
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir).expect("listing")
+            .map(|e| e.expect("an entry").file_name().into_string().expect("a UTF-8 name"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn missing_image_is_an_opening_error_in_result_error() {
+        let dir = scratch("missing");
+        let shown = run_smoke(&dir);
+        let error = fs::read_to_string(dir.join(ERROR)).expect("result.error written");
+        assert!(error.starts_with("opening smoke.img: "), "{error:?}");
+        assert!(error.ends_with('\n'), "{error:?}");
+        assert_eq!(shown, format!("{ERROR}\n\n{error}"));
+        assert_eq!(names(&dir), [ERROR], "only the result, no .tmp");
+        fs::remove_dir_all(&dir).expect("cleaning up");
+    }
+
+    #[test]
+    fn write_whole_replaces_and_leaves_no_tmp() {
+        let dir = scratch("replace");
+        fs::write(dir.join(RESULT), b"old").expect("an old result");
+        write_whole(&dir, RESULT, b"new\n").expect("written");
+        assert_eq!(fs::read(dir.join(RESULT)).expect("read back"), b"new\n");
+        assert_eq!(names(&dir), [RESULT]);
+        fs::remove_dir_all(&dir).expect("cleaning up");
+    }
+
+    #[test]
+    fn unwritable_directory_is_reported_on_screen() {
+        let dir = scratch("gone").join("not-there");
+        let shown = run_smoke(&dir);
+        assert!(shown.starts_with("writing ") && shown.contains("result.error.tmp: "), "{shown:?}");
     }
 }

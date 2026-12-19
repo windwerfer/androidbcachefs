@@ -16,7 +16,7 @@ host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 | JDK (Temurin) | 21.0.13.1+2 | `scripts/android-toolchain.sh` (sha256) |
 | Gradle | 9.9.4 | `scripts/android-toolchain.sh` (sha256, the same as Gradle's published one) |
 | Android Gradle plugin (AGP) | 9.5.3 | `tools/android-smoke/build.gradle.kts` |
-| Kotlin (the plugin's built-in Kotlin, compiler and stdlib) | 2.5.0 | `tools/android-smoke/build.gradle.kts` |
+| Kotlin Gradle plugin (build classpath only; no Kotlin is compiled, none is in the APK) | 2.5.0 | a `classpath` constraint in `tools/android-smoke/build.gradle.kts` |
 | SDK platform | android-36, revision 2 | `scripts/android-toolchain.sh` (sha256) |
 | SDK build-tools | 36.0.0 | `scripts/android-toolchain.sh` (sha256); `buildToolsVersion` in `app/build.gradle.kts` |
 | minSdk / targetSdk / compileSdk | 29 / 36 / 36 | `tools/android-smoke/app/build.gradle.kts` |
@@ -24,7 +24,11 @@ host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 | NDK | r27c (27.2.12479018), compiler for API 29 | `scripts/android-ndk.sh` (sha256), which writes `/var/tmp/abfs/env.sh` |
 | Rust | 1.100.0 | `rust-toolchain.toml` (policy below) |
 
-The plugin and Kotlin come from Google's Maven and Maven Central at build time; Gradle keeps them
+The app has no Kotlin (owner decision 2026-12-17): `gradle.properties` turns the plugin's built-in
+Kotlin off (`android.builtInKotlin=false`). AGP 9.5.3 still needs the Kotlin Gradle plugin on its
+own classpath (its POM asks for 2.2.10); the constraint holds it at the 2.5.0 already locked and
+verified, so dropping Kotlin dropped dependencies and added none. The plugins come from Google's
+Maven and Maven Central at build time; Gradle keeps them
 in `/var/tmp/abfs/toolchain/gradle-home`. No Gradle wrapper is checked in: the script runs the
 pinned Gradle itself. The SDK directory (`/var/tmp/abfs/toolchain/sdk`) holds the build-tools and
 platform zips under the names the plugin looks for. platform-tools is not needed for a build:
@@ -35,7 +39,7 @@ the build still prints `Warning: License for package Android SDK Platform-Tools 
 Every Gradle dependency, the plugins' included, is locked (`buildscript-gradle.lockfile`,
 `app/gradle.lockfile`) and every downloaded file is checked against the sha256 in
 `gradle/verification-metadata.xml`, all under `tools/android-smoke/` and committed. A file that
-does not match fails the build. After a change of the plugin, Kotlin or a dependency,
+does not match fails the build. After a change of the plugin or a dependency,
 `scripts/android-build.sh --write-locks` rewrites the three files (it reruns every task, so a
 dependency an up-to-date task would skip is still recorded); review their diff before committing.
 A failed check writes Gradle's report below `tools/android-smoke/build/` (ignored by git): the
@@ -75,12 +79,12 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 | `tools/smoke-walk` | Rust library: open an image read-only through the engine, walk its tree; shared by the host and Android smoke tests |
 | `tools/host-smoke` | the host smoke test's binary |
 | `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): one JNI call |
-| `tools/android-smoke/app` | the app: Kotlin, one activity, package `org.androidbcachefs.smoke` |
+| `tools/android-smoke/app` | the app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
 | `tools/Cargo.toml` | one cargo workspace for the three crates, with the engine's `[patch.crates-io]` |
 
 Build output goes to `/var/tmp/abfs/build/android-smoke` (Gradle's `-PabfsOut`), never into the
-repository. Gradle, the plugin and Kotlin are kept out of the home directory by
-`GRADLE_USER_HOME`, `ANDROID_USER_HOME` and the in-process Kotlin compiler.
+repository. Gradle and the plugin are kept out of the home directory by `GRADLE_USER_HOME` and
+`ANDROID_USER_HOME`.
 
 ## The app on the tablet
 
@@ -108,10 +112,16 @@ and remove it with **`adb uninstall org.androidbcachefs.smoke`**.
 
 ## The JNI boundary of the smoke test
 
-One call, `Engine.readTree(fd: Int): ByteArray`, hand-written JNI over `jni-sys`, not uniffi: one
-function that passes an `Int` and returns bytes needs no generated bindings, and uniffi would bring
-its bindgen step, JNA in the APK and licences the owner has not looked at yet ([gaps](gaps.md)
-G15). Kotlin opens the image read-only and passes the descriptor; Rust hands the engine
-`/proc/self/fd/N`, which the engine opens again itself, read-only ([gaps](gaps.md) G10). An error
-or a panic comes back as `EngineException` with its message; after the first panic every call
-fails with a message naming the poisoned engine ([jni-boundary](contracts/jni-boundary.md)).
+One call, `SmokeActivity.runSmoke(filesDir: String): String`, hand-written JNI over `jni-sys`, not
+uniffi: one function that passes a string and returns one needs no generated bindings, and uniffi
+would bring its bindgen step, JNA in the APK and licences the owner has not looked at yet
+([gaps](gaps.md) G15). The Java activity only loads the library, makes the call on a worker thread
+and shows the returned text; it has no real UI, so egui (the owner's choice for the real UI) is not
+used here. Rust does the rest: it opens `smoke.img` in the files directory read-only, hands the
+engine the descriptor (`FileSource::from_fd`, which opens `/proc/self/fd/N` again, read-only,
+[gaps](gaps.md) G10), writes `result.manifest` or `result.error` whole (a `.tmp` file, then a
+rename) and logs each line to logcat under `abfs-smoke`, then `done: NAME, N bytes`. An error, or a
+caught panic, becomes the text of `result.error` (`opening smoke.img: ...`, `engine: ...`); nothing
+is thrown. After the first panic every call fails with a message naming the poisoned engine
+([jni-boundary](contracts/jni-boundary.md)). A library that does not load is not caught: the app
+crashes, and `scripts/android-smoke.sh` reports the crash.

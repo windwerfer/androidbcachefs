@@ -5,6 +5,23 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session drop-kotlin
+
+- AGP 9.5.3 asks for the Kotlin Gradle plugin 2.2.10 on its own classpath (its POM), even with no
+  Kotlin to build. Removing the `org.jetbrains.kotlin.android` plugin alone would have resolved
+  2.2.10, a new artifact; a `classpath` constraint in `tools/android-smoke/build.gradle.kts` holds
+  it at the 2.5.0 already locked and verified, and `android.builtInKotlin=false` keeps Kotlin out
+  of the app module. The lockfile rewrite (offline) only dropped entries.
+- Rust opens `smoke.img` with std (`O_RDONLY`) and still hands the engine the descriptor through
+  `FileSource::from_fd` (D7), so the Android path S4 built is the one the tablet run would prove.
+- The Java glue catches nothing. A library that does not load (the one failure Rust cannot report)
+  crashes the app; `scripts/android-smoke.sh` already reports a crash from the crash buffer. Before,
+  Kotlin wrote it to `result.error`; keeping that would have put a second writer of the result file
+  in Java.
+- `runSmoke` returns a Java `String` built with `NewString` from UTF-16 (the manifest decoded as
+  UTF-8, lossily, as Kotlin's `String(bytes, UTF_8)` did); the file gets the exact bytes.
+- `EngineException` and `readTree(fd)` are gone: nothing throws or calls them.
+
 ## 2026-12-18: taken by session g10-s4
 
 - The Android smoke test's `read_image(fd)` names its source `fd:N` (the label in the engine's

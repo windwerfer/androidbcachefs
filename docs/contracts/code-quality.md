@@ -1,6 +1,6 @@
 # Code-quality contract
 
-> **Status:** draft · **Last updated:** 2026-12-16 · adapted from winbcachefs's code-quality contract
+> **Status:** draft · **Last updated:** 2026-12-19 · adapted from winbcachefs's code-quality contract
 
 ## The owner's direction
 
@@ -57,29 +57,31 @@ This is the bar for every change, and for judging what is already there.
    top; downloads are checked against a pinned sha256; nothing outside the repo and
    `/var/tmp/abfs` is written.
 
-## Rules for Kotlin
+## Rules for the Java glue
 
-The Android layer is thin: USB permission, the DocumentsProvider and the UI.
+There is no Kotlin (owner decision 2026-12-17). Java is minimal glue, only where Android requires
+it: the Activity, USB permission, the DocumentsProvider's entry points. The app's logic is Rust;
+its real UI will be egui.
 
-8. **No filesystem logic in Kotlin.** Parsing, paths, metadata and caching of bcachefs data live in
-   Rust. Kotlin turns calls from Android into calls across the [boundary](jni-boundary.md) and back.
-9. **Never block the main thread.** Every call into Rust runs off the main thread (a coroutine on
-   `Dispatchers.IO`, or the binder thread the provider is called on). No `runBlocking` on the main
-   thread, no `GlobalScope`.
-10. **Null safety is used, not bypassed.** No `!!` outside tests; platform types from the Android
-    API are given an explicit nullable or non-null type where they enter our code.
+8. **No logic in Java.** Parsing, paths, metadata, caching of bcachefs data, error text and the
+   result files live in Rust. Java turns calls from Android into calls across the
+   [boundary](jni-boundary.md) and back.
+9. **Never block the main thread.** Every call into Rust runs off the main thread (a worker
+   thread, or the binder thread the provider is called on).
+10. **Nulls are checked where they enter.** A value from the Android API that may be null is checked
+    where it enters our code, not passed on.
 11. **Resources are closed.** File descriptors, `UsbDeviceConnection`s and cursors are closed with
-    `use {}` or in one owner; ownership of an fd passed to Rust is stated per function.
+    try-with-resources or in one owner; ownership of an fd passed to Rust is stated per function.
 12. **Exceptions are not swallowed.** A caught exception is logged with its cause or turned into a
     result the caller sees. No catch-all that returns an empty result.
 13. **No secrets in logs.** Keys and passphrases are never logged or put in an `Intent`.
 
 ## Gates
 
-The Android toolchain's pins (JDK, Gradle, AGP, Kotlin, SDK, minSdk 29) are in
+The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](../android-build.md). Rust in `tools/` passes `cargo clippy` with warnings
-as errors, and `scripts/*.sh` pass shellcheck (`scripts/lint.sh`). There are no Kotlin gates yet:
-no formatter and no lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md
+as errors, and `scripts/*.sh` pass shellcheck (`scripts/lint.sh`). There are no Java gates yet:
+no formatter and no Android lint ([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md
 section 3, and review. The code-quality review (roadmap goal 4) is a dedicated session against this file.
 
 ## How a change is judged
@@ -92,6 +94,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Rules for Kotlin become rules for the Java glue |
 | 2026-12-17 | factual correction | *Gates*: the lint gate (clippy, shellcheck) |
 | 2026-12-16 | factual correction; "decisions and contracts" | *Gates*: where the pins are, G16; rule 1 names choices.md as a place for a reason |
 | 2026-12-15 | "the contracts, first version" | First version, adapted from winbcachefs, plus Kotlin and shell rules |

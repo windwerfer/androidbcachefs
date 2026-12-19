@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Every gate of AGENTS.md section 3 that needs no device, in this container, one after another.
-# At the end it prints the APK's Java libraries and the Kotlin layer's size (scripts/licences.sh).
+# At the end it prints the APK's Java libraries and the Java glue's size, and fails if a Kotlin
+# file is in the repository (scripts/licences.sh).
 # Each gate's output goes to $LOG_DIR/NAME.log; the first failure stops the run with that gate's
 # exit status and the end of its log. The Android smoke test is not run (it needs the tablet).
 # Cold, the run takes as long as android-check.sh and host-smoke.sh together: run it in the
@@ -50,5 +51,5 @@ for gate in "${GATES[@]}"; do
   echo "ci: ok: $name ($((SECONDS - start)) s)"
 done
 echo "ci: passed: ${#GATES[@]} gates"
-# For the owner, not a gate (AGENTS.md section 2): what the APK carries besides our code.
+# For the owner (AGENTS.md section 2): what the APK carries besides our code; fails on a Kotlin file.
 "$ROOT/scripts/licences.sh" | sed -n '/^## Java libraries/,$p' | sed 's/^/ci: /'

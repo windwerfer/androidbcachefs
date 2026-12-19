@@ -8,9 +8,9 @@ ask the owner for a change; never a reason to edit the contract on the side.
 
 | Contract | What it fixes | Checked by |
 |---|---|---|
-| [code-quality](code-quality.md) | the no-shortcuts bar, the minimal upstream diff, comments, errors, Kotlin rules | review; the code-quality review stage (roadmap goal 4) |
+| [code-quality](code-quality.md) | the no-shortcuts bar, the minimal upstream diff, comments, errors, Java glue rules | review; the code-quality review stage (roadmap goal 4) |
 | [block-source](block-source.md) | the backend trait: image file and USB; read-only; error model | host smoke test (goal 2), Android smoke test (goal 3) |
-| [jni-boundary](jni-boundary.md) | what crosses between Rust and Kotlin, threading, errors, no panics across | Android smoke test (goal 3): `scripts/android-smoke.sh` |
+| [jni-boundary](jni-boundary.md) | what crosses between Rust and Java, threading, errors, no panics across | Android smoke test (goal 3): `scripts/android-smoke.sh` |
 | [documents-provider](documents-provider.md) | what other apps see; read-only behaviour | not yet: comes with goal 5 |
 | [test-images](test-images.md) | images are built in files, never on real devices without the owner | review; `scripts/make-test-image.sh` and `scripts/host-smoke.sh` |
 

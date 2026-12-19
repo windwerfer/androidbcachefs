@@ -117,8 +117,9 @@ Withdrawn: it concerned tooling outside this repository.
   into the smoke-test library, not tried: no panic was forced, not run on the tablet.
 - The app's library is built in our own workspace (`tools/`) with the default `panic = "unwind"`;
   upstream's `panic = "abort"` release profile does not reach it. A panic, on the calling thread or
-  the engine thread, is caught and thrown as `EngineException`, and poisons the engine: every later
-  call fails with a message naming the poisoning ([jni-boundary](contracts/jni-boundary.md)).
+  the engine thread, is caught, becomes the call's error text (written to `result.error`), and
+  poisons the engine: every later call fails with a message naming the poisoning
+  ([jni-boundary](contracts/jni-boundary.md)).
 - A panic on one of the engine's own threads (RCU, shrinkers) is not caught by either and ends
   the process. A test that forces a panic is still missing.
 
@@ -163,22 +164,25 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** open, needs owner (licences): no decision yet; nothing is distributed. Decide before
   any publication (owner, 2026-12-16, "licences"). Inventory: [licences](licences.md).
 - [jni-boundary](contracts/jni-boundary.md) prefers uniffi. The smoke test has one call
-  (`Engine.readTree(fd): ByteArray`) over `jni-sys` (MIT OR Apache-2.0), because uniffi brings a
-  bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
-  compatibility with the GPL-2.0 app the owner has not decided. The errors are one
-  `EngineException` with a message, not the contract's kinds. Needs: the owner's word on those
+  (`SmokeActivity.runSmoke(filesDir): String`) over `jni-sys` (MIT OR Apache-2.0), because uniffi
+  brings a bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
+  compatibility with the GPL-2.0 app the owner has not decided. An error is text (the result
+  file's and the screen's), not the contract's kinds. Needs: the owner's word on those
   licences, then uniffi for the goal-5 boundary, with the error kinds.
 
 ## G16: no Kotlin gates
-- **Status:** open.
-- The pins exist now ([android-build](android-build.md)), but there is no Kotlin formatter or lint
-  gate, and Gradle's own lint is not run. Needs: a pinned formatter (ktlint or ktfmt) and Android
-  lint in a script, as code-quality.md's *Gates* section foresees.
+- **Status:** open (Kotlin part moot since 2026-12-19: the app has no Kotlin, owner decision
+  2026-12-17).
+- The pins exist now ([android-build](android-build.md)), but the Java glue has no formatter or
+  lint gate, and Gradle's own Android lint is not run. Needs: Android lint (and a Java formatter if
+  the glue grows) in a script, as code-quality.md's *Gates* section foresees.
 
 ## G17: the APK carries kotlin-stdlib (Apache-2.0)
-- **Status:** open, needs owner: no decision yet; nothing is distributed. Decide before any
-  publication (owner, 2026-12-16, "licences").
-  Inventory of the APK and the library: [licences](licences.md).
+- **Status:** closed 2026-12-19 by the commit "android-smoke: the smoke test in Rust, Java glue, no
+  Kotlin" (owner decision 2026-12-17, "drop Kotlin"): the app is Java glue and Rust, and its
+  `debugRuntimeClasspath` is empty, so the APK carries no kotlin-stdlib and no
+  `org.jetbrains:annotations`. The rest of the licence question (G15, the Rust crates) stays
+  before any publication. Inventory of the APK and the library: [licences](licences.md).
 - Any Kotlin APK bundles the Kotlin standard library, Apache-2.0. The FSF holds Apache-2.0 to be
   incompatible with GPL-2.0-only; the engine is GPL-2.0. The founding decisions chose Kotlin for
   the Android layer, so this is the owner's question, not a session's: whether the app is

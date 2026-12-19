@@ -6,12 +6,17 @@ buildscript {
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
     }
+    // The plugin needs the Kotlin Gradle plugin on its own classpath even with no Kotlin to build
+    // (android.builtInKotlin=false); held at the version locked and verified before (docs/android-build.md).
+    dependencies {
+        constraints {
+            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+        }
+    }
 }
 
 plugins {
     id("com.android.application") version "9.5.3" apply false
-    // The Kotlin the plugin's built-in Kotlin support compiles with.
-    id("org.jetbrains.kotlin.android") version "2.5.0" apply false
 }
 
 // Everything built goes below -PabfsOut (scripts/android-smoke.sh), not into the repository.

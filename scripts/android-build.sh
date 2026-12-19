@@ -20,7 +20,7 @@ case "${1-}" in
   *) echo "usage: scripts/android-build.sh [--write-locks]" >&2; exit 2 ;;
 esac
 
-JNI_EXPORT=Java_org_androidbcachefs_smoke_Engine_readTree
+JNI_EXPORT=Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
 # What the library may link against: the system libraries every app has.
 NEEDED_OK=(libc.so libdl.so libm.so libz.so liblog.so)
 NDK_BIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
@@ -48,7 +48,6 @@ cp "$SO" "$ANDROID_SMOKE_OUT/jniLibs/arm64-v8a/"
 . "$ROOT/scripts/android-toolchain.sh"
 "$GRADLE" -q -p "$ROOT/tools/android-smoke" --no-daemon --console=plain \
   --project-cache-dir "$ANDROID_SMOKE_OUT/project-cache" -PabfsOut="$ANDROID_SMOKE_OUT" \
-  -Pkotlin.project.persistent.dir="$ANDROID_SMOKE_OUT/kotlin" \
   "${GRADLE_LOCKS[@]}" assembleDebug
 [ -f "$ANDROID_SMOKE_APK" ] || { echo "android-build: FAIL: no APK at $ANDROID_SMOKE_APK" >&2; exit 1; }
 echo "android-build: $ANDROID_SMOKE_APK ($(stat -c %s "$ANDROID_SMOKE_APK") bytes)"

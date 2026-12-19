@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The toolchain for the Android layer's Gradle build; source it, after lib.sh. Downloads, each at a
 # pinned sha256, into $ABFS: a JDK, Gradle, and the SDK's build-tools and platform, laid
-# out as an SDK directory for the Android Gradle plugin. Nothing is installed on the host; Gradle,
-# the plugin and Kotlin keep their files under $ABFS. The pins: docs/android-build.md.
+# out as an SDK directory for the Android Gradle plugin. Nothing is installed on the host; Gradle
+# and the plugin keep their files under $ABFS. The pins: docs/android-build.md.
 # usage: . scripts/android-toolchain.sh   (sets JAVA_HOME, ANDROID_HOME, GRADLE and Gradle's homes)
 
 TOOLCHAIN=$ABFS/toolchain
@@ -29,6 +29,6 @@ mkdir -p "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
 ln -sfn "$TOOLCHAIN/build-tools-36.0.0/android-16" "$ANDROID_HOME/build-tools/36.0.0"
 ln -sfn "$TOOLCHAIN/platform-36/android-36" "$ANDROID_HOME/platforms/android-36"
 
-# Where Gradle, the plugin (its debug key, its analytics settings) and Kotlin would otherwise
+# Where Gradle and the plugin (its debug key, its analytics settings) would otherwise
 # write in the home directory.
 export GRADLE_USER_HOME=$TOOLCHAIN/gradle-home ANDROID_USER_HOME=$TOOLCHAIN/android-user-home

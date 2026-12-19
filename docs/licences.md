@@ -59,13 +59,15 @@ Built by `scripts/android-deps.sh` from the pinned sources; licences from their 
 
 | Part | Licence (SPDX) | Note |
 |---|---|---|
-| The app's Kotlin (2 files) and resources | `GPL-2.0-only` | |
-| `org.jetbrains.kotlin:kotlin-stdlib` 2.5.0 | `Apache-2.0` | G17: Apache-2.0 with GPL-2.0-only is the open question |
-| `org.jetbrains:annotations` 13.0 | `Apache-2.0` | annotations only |
+| The app's Java glue (1 file) and resources | `GPL-2.0-only` | |
 | `libabfs_android_smoke.so` | as above | |
 
-No AndroidX library is in the APK. The Kotlin layer's size and the APK's runtime libraries are
-printed by `scripts/licences.sh`; their growth goes to the owner (AGENTS.md section 2).
+No Java library is in the APK: its `debugRuntimeClasspath` is empty, so no kotlin-stdlib, no
+`org.jetbrains:annotations` and no AndroidX (Kotlin dropped, owner decision 2026-12-17; G17 closed).
+The debug build's `classes*.dex` also hold the D8 compiler's own synthetic helper classes
+(`com.android.tools.r8.*`) and stubs of `android.*` API classes. The Java glue's size and the APK's runtime
+libraries are printed by `scripts/licences.sh`, which fails on a Kotlin file in the repository;
+their growth goes to the owner (AGENTS.md section 2).
 
 ## Not distributed
 

@@ -12,8 +12,9 @@ product is **read-only**; write support is "later, not planned" and no document 
 gives it a phase or a date. Root, Shizuku, FUSE, kernel modules and other filesystems are not
 goals. The engine is bcachefs-tools userspace (Rust) at the commit in `UPSTREAM`, changed only by
 the minimal series in `patches/`. Rust for the core, the block backends and mass storage (SCSI
-over USB bulk); Kotlin only for the thin Android layer (USB permission, DocumentsProvider, UI),
-joined over JNI (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [README.md](README.md).
+over USB bulk) and the app's logic, with egui for the real UI; no Kotlin; minimal Java only where
+Android requires it (Activity, USB permission, DocumentsProvider entry points), joined over JNI
+(uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [README.md](README.md).
 
 ## Orientation, in this order
 
@@ -36,7 +37,7 @@ What to read before a kind of change, beyond the list above:
 |---|---|
 | The engine, `patches/`, the pin | section 1.4, [android-build](docs/android-build.md) (*Moving the upstream pin*), upstream's `AGENTS.md`, G9 |
 | `tools/smoke-walk`, the read path | [block-source](docs/contracts/block-source.md), G10, G13 |
-| The JNI library or the Kotlin app | [jni-boundary](docs/contracts/jni-boundary.md), [code-quality](docs/contracts/code-quality.md) (Kotlin rules), section 2 (Kotlin growth) |
+| The JNI library or the Java glue | [jni-boundary](docs/contracts/jni-boundary.md), [code-quality](docs/contracts/code-quality.md) (Java glue rules), section 2 (Java growth) |
 | Test images, host-smoke | [test-images](docs/contracts/test-images.md), G14, G19 |
 | `scripts/`, gates, downloads | code-quality rule 7, section 3, [android-build](docs/android-build.md) |
 | A dependency (crate, Gradle, C library) | section 1.6, [licences](docs/licences.md), G15, G17 |
@@ -68,10 +69,10 @@ What to read before a kind of change, beyond the list above:
 - **Report only what ran**, where and when. A flake is recorded with its numbers; never silently
   rerun a gate until it passes.
 - Keep docs in sync in the same commit as the change they describe.
-- **The Kotlin layer stays thin** (decision 2026-12-16): a new Kotlin file, growth of the Kotlin
-  layer beyond the thin smoke activity, or a new AndroidX or Apache-2.0 dependency in the APK goes
-  in HANDOFF.md's "For the owner" section. `scripts/licences.sh` prints the Kotlin line count and
-  the APK's libraries.
+- **No Kotlin; the Java glue stays minimal** (decisions 2026-12-16 and 2026-12-17): a new Java
+  file, growth of the Java glue beyond the smoke activity, or any Java library in the APK goes in
+  HANDOFF.md's "For the owner" section. `scripts/licences.sh` prints the Java line count and the
+  APK's libraries, and fails on a Kotlin file.
 - **The bcachefs-tools clone is not usable standalone**: patch 0001 points at
   `../third_party/linux-keyutils`. Build it only inside this repo, after `scripts/apply-patches.sh`.
 - **android-check.sh takes about 5 minutes cold**: run it in the background with a log
@@ -91,9 +92,9 @@ What to read before a kind of change, beyond the list above:
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 
-The Android toolchain's pins (JDK, Gradle, AGP, Kotlin, SDK, minSdk 29) are in
-[docs/android-build.md](docs/android-build.md). There are **no Kotlin gates yet** (lint, formatter:
-gap G16).
+The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
+[docs/android-build.md](docs/android-build.md). There are **no Java gates yet** (Android lint,
+formatter: gap G16).
 
 ## 4. Git
 
@@ -141,7 +142,7 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 
 ## 9. Code style
 
-[docs/contracts/code-quality.md](docs/contracts/code-quality.md), Rust and Kotlin. Rationale goes in
+[docs/contracts/code-quality.md](docs/contracts/code-quality.md), Rust and the Java glue. Rationale goes in
 `docs/`, not in comments.
 
 ## 10. Progress documents

@@ -4,8 +4,9 @@
 # docs/licences.md: the Rust crates linked into libabfs_android_smoke.so (cargo metadata for
 # aarch64-linux-android, normal dependencies; proc-macro crates and what only they use run at
 # build time and are listed apart), the Java libraries in the APK (the Gradle lockfile's
-# debugRuntimeClasspath) and the size of the Kotlin layer. Reads only; no network if the crates
-# are fetched (cargo metadata --locked).
+# debugRuntimeClasspath) and the size of the Java glue; fails if a Kotlin file is in the repository
+# (decisions.md, 2026-12-17). Reads only; no network if the crates are fetched (cargo metadata
+# --locked).
 # usage: scripts/licences.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,7 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ROOT_CRATE=abfs-android-smoke
 ANDROID_TARGET=aarch64-linux-android
 LOCKFILE=$ROOT/tools/android-smoke/app/gradle.lockfile
-KOTLIN_SRC=$ROOT/tools/android-smoke/app/src
+JAVA_SRC=$ROOT/tools/android-smoke/app/src
 
 echo "## Rust crates in the .so ($ROOT_CRATE, $ANDROID_TARGET)"
 (cd "$ROOT/tools" && cargo metadata --locked --format-version 1 --filter-platform "$ANDROID_TARGET") |
@@ -58,9 +59,13 @@ table(build_time)
 
 echo
 echo "## Java libraries in the APK (debugRuntimeClasspath, ${LOCKFILE#"$ROOT"/})"
-grep -E '(^|[=,])debugRuntimeClasspath(,|$)' "$LOCKFILE" | cut -d= -f1 | sed 's/^/- /'
+mapfile -t libs < <(grep -E '(^|[=,])debugRuntimeClasspath(,|$)' "$LOCKFILE" | cut -d= -f1 | grep -vx empty || true)
+if [ "${#libs[@]}" -eq 0 ]; then echo "- none"; else printf -- '- %s\n' "${libs[@]}"; fi
 
 echo
-echo "## The Kotlin layer"
-mapfile -t kotlin < <(find "$KOTLIN_SRC" -name '*.kt' | sort)
-echo "${#kotlin[@]} Kotlin files, $(cat "${kotlin[@]}" | wc -l) lines: ${kotlin[*]#"$ROOT"/}"
+echo "## The Java glue"
+mapfile -t java < <(find "$JAVA_SRC" -name '*.java' | sort)
+echo "${#java[@]} Java files, $(cat "${java[@]}" | wc -l) lines: ${java[*]#"$ROOT"/}"
+mapfile -t kotlin < <(git -C "$ROOT" ls-files -co --exclude-standard -- '*.kt')
+echo "${#kotlin[@]} Kotlin files"
+[ "${#kotlin[@]}" -eq 0 ] || { echo "licences: FAIL: Kotlin in the repository: ${kotlin[*]}" >&2; exit 1; }
