@@ -62,7 +62,7 @@ mod tests {
 
     use bcachefs_kernel::c;
     use bcachefs_kernel::os::bio::{Bio, BioBox, BioSubmit, Buffer};
-    use bcachefs_kernel::os::blkdev::open_source;
+    use bcachefs_kernel::os::blkdev::{BdevFile, open_source};
     use bcachefs_kernel::os::block_source::{NamedSource, check_range};
     use bcachefs_kernel::util::errno::Errno;
 
@@ -103,15 +103,21 @@ mod tests {
         assert!(src.gone());
     }
 
-    /// Bios of @opf at @sector, sent through the engine's submit_bio() to a device opened from a
-    /// counting source: the result of each and the reads the source saw.
-    fn submit(opf: u32, sector: u64) -> (bool, u64) {
+    /// A counting source and a device the engine opened read-only from it.
+    fn open_counted() -> (Arc<Fault<Zeroes>>, BdevFile) {
         let fault = Arc::new(Fault::new(Zeroes(AtomicU64::new(0)), None));
         let named = NamedSource {
             name: c"fault".into(),
             source: fault.clone(),
         };
         let file = open_source(&named, c::BLK_OPEN_READ).expect("a read-only open of a source");
+        (fault, file)
+    }
+
+    /// Bios of @opf at @sector, sent through the engine's submit_bio() to a device opened from a
+    /// counting source: the result of each and the reads the source saw.
+    fn submit(opf: u32, sector: u64) -> (bool, u64) {
+        let (fault, file) = open_counted();
         let ok = Bio::empty(opf).submit_wait(file.bdev(), sector).is_ok();
         (ok, fault.reads())
     }
@@ -141,12 +147,7 @@ mod tests {
     /// A write with data and REQ_PREFLUSH, as a journal write without a separate flush: a write.
     #[test]
     fn preflush_write_with_data_refused_without_the_source() {
-        let fault = Arc::new(Fault::new(Zeroes(AtomicU64::new(0)), None));
-        let named = NamedSource {
-            name: c"fault".into(),
-            source: fault.clone(),
-        };
-        let file = open_source(&named, c::BLK_OPEN_READ).expect("a read-only open of a source");
+        let (fault, file) = open_counted();
         let data: &[u8] = &[0; 4096];
         let opf = c::req_op_REQ_OP_WRITE | c::REQ_PREFLUSH | c::REQ_FUA;
         let mut bio =
