@@ -6,6 +6,14 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-17: drop Kotlin; the app side is Rust, egui for real UI, minimal Java glue
+
+Kotlin is dropped completely. The app side is Rust, with egui for real UI later, plus minimal Java
+only where Android requires it (an Activity, loading the native library). This supersedes
+"the Kotlin layer stays thin" (2026-12-16): the rule becomes "the Java glue stays minimal", and its
+size is reported in the same way. Reason: one language for the app's logic, no Kotlin toolchain or
+kotlin-stdlib in the build or the APK.
+
 ## 2026-12-17: block-source hook, plan-g10 D1-D9
 
 Owner answers to D1-D9 of [plan-g10.md](plan-g10.md) (*Decisions for the owner*). D1-D4 and D6-D9
