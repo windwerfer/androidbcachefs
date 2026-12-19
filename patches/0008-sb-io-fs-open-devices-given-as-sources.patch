@@ -24,10 +24,10 @@ Assisted-by: Grok (project management and review)
  2 files changed, 66 insertions(+), 14 deletions(-)
 
 diff --git a/fs/fs.rs b/fs/fs.rs
-index ba70ee6c626a0ea3467d5655a6e8930fa98a307d..62bd585e6aac2f1a1aeeae5c8fb5f134c03bb2ec 100644
+index a7886a8cd21fc0525247c2dc49c96d3fa6cca144..f8a30018a8cf43c22ced299510cc2cffdec3ce1c 100644
 --- a/fs/fs.rs
 +++ b/fs/fs.rs
-@@ -44,7 +44,7 @@ use crate::journal::seq_blacklist::blacklist_table_initialize;
+@@ -41,7 +41,7 @@ use crate::journal::seq_blacklist::blacklist_table_initialize;
  use crate::locking::{Exclusive, ExclusiveGuard, Guard, Locked, LockedBy, Mutex, MutexNoio, Noio, PercpuRwsemNoio, RwSem, Shared, SharedGuard};
  use crate::{message, prt};
  use crate::sb::counters::{counters_init, FsCounters};
@@ -36,38 +36,38 @@ index ba70ee6c626a0ea3467d5655a6e8930fa98a307d..62bd585e6aac2f1a1aeeae5c8fb5f134
  use crate::sb::members::{dev_to_text_short, fs_mi_field_upgrades, member_exists, DevKobjRef, DevPieces, SbMembersMut};
  use crate::sb::version::prep_for_start;
  use crate::util::{Printbuf, ToText};
-@@ -1047,12 +1047,24 @@ impl OpenFs {
+@@ -1057,12 +1057,24 @@ impl OpenFs {
      /// @key unwraps the superblock's key, instead of the keyring
-     pub fn open<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
+     pub fn open<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut OptsGiven,
                      key: Option<&Key>) -> Result<OpenFs, BchError> {
 -        Self::claim(devs, opts, &Holder::new()?)?.open(opts, key)
 +        Self::open_devs(devs.map(DevSpec::Path), opts, key)
 +    }
 +
 +    /// open(), of paths or block sources
-+    pub fn open_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
++    pub fn open_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut OptsGiven,
 +                         key: Option<&Key>) -> Result<OpenFs, BchError> {
 +        Self::claim_devs(devs, opts, &Holder::new()?)?.open(opts, key)
      }
  
      /// The open's first half: @devs claimed for @holder, and read
-     pub fn claim<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
+     pub fn claim<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut OptsGiven,
                       holder: &Arc<Holder>) -> Result<Claimed, BchError> {
 +        Self::claim_devs(devs.map(DevSpec::Path), opts, holder)
 +    }
 +
 +    /// claim(), of paths or block sources
-+    pub fn claim_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
++    pub fn claim_devs<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut OptsGiven,
 +                          holder: &Arc<Holder>) -> Result<Claimed, BchError> {
          let mut out = Printbuf::new();
          out.indent_add_nextline(2);
  
-@@ -1062,15 +1074,15 @@ impl OpenFs {
+@@ -1072,15 +1084,15 @@ impl OpenFs {
          }
      }
  
--    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut Opts,
-+    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut Opts,
+-    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = &'a CStr>, opts: &mut OptsGiven,
++    fn claim_to<'a>(devs: impl ExactSizeIterator<Item = DevSpec<'a>>, opts: &mut OptsGiven,
                      holder: &Arc<Holder>, out: &mut Printbuf) -> Result<Vec<SbHandle>, BchError> {
          if devs.len() == 0 {
              return Err(Errcode::EINVAL_open_no_devices.into());
@@ -82,11 +82,11 @@ index ba70ee6c626a0ea3467d5655a6e8930fa98a307d..62bd585e6aac2f1a1aeeae5c8fb5f134
          filter_dead(&mut sbs, opts, Some(out))?;
          Ok(sbs)
 diff --git a/fs/sb/io.rs b/fs/sb/io.rs
-index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad733084b82 100644
+index 5eaf580aca56d1792821ca8343070525e0ae7e4a..486a911dab730a0094960ae7602a4e52d46e50e4 100644
 --- a/fs/sb/io.rs
 +++ b/fs/sb/io.rs
-@@ -160,6 +160,8 @@ use crate::locking::Guard as _;
- use crate::opts::{opt_from_sb, opt_to_text, OPTS, OPT_SHOW_FULL_LIST, OptFlags, OptId, Opts};
+@@ -159,6 +159,8 @@ use crate::locking::Guard as _;
+ use crate::opts::{OPTS, OptShowFlags, OptsGiven};
  use crate::os::bio::{buf_nr_bvecs, Bio, BioBox, BioOwner, BioSubmit};
  use crate::os::blkdev::{logical_block_size, open_by_path, BdevFile, BlockDevice};
 +#[cfg(not(kernel))]
@@ -94,11 +94,11 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
  use crate::os::kernel::{ktime_get_real_seconds, NSEC_PER_SEC, READ, WRITE};
  use crate::sb::clean::{fs_mark_clean, fs_mark_dirty};
  use crate::sb::counters_format::SbFieldCounters;
-@@ -1401,7 +1403,27 @@ fn buffered_instead(opts: &mut Opts) -> bool {
+@@ -1385,7 +1387,27 @@ fn buffered_instead(opts: &mut OptsGiven) -> bool {
      }
  }
  
--fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+-fn read_super_and_backups(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>,
 +/// A device to read a superblock from: a path the block layer opens, or - in
 +/// userspace - a block source the caller opened.
 +#[derive(Clone, Copy)]
@@ -119,11 +119,11 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
 +    }
 +}
 +
-+fn read_super_and_backups(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>,
++fn read_super_and_backups(dev: DevSpec<'_>, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>,
                            err: &mut Printbuf) -> Result<SbHandle, BchError>
  {
      let mut sb = SbHandle::default();
-@@ -1411,7 +1433,7 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+@@ -1395,7 +1417,7 @@ fn read_super_and_backups(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc
      let enomem = |_| BchError::from(Errcode::ENOMEM_read_super);
      io.holder = holder.map_or(core::ptr::null(), |h| Arc::into_raw(h.clone()));
      let mut name = Vec::new();
@@ -132,7 +132,7 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
      io.sb_name = Some(name.into_boxed_slice());
  
      io.mode |= open_buffered(opts);
-@@ -1430,7 +1452,11 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+@@ -1414,7 +1436,11 @@ fn read_super_and_backups(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc
          let ops = &raw const crate::init::dev::HOLDER_OPS;
          #[cfg(not(kernel))]
          let ops = core::ptr::null();
@@ -145,12 +145,12 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
      };
  
      let mut file = open(io.mode, io.holder);
-@@ -1520,10 +1546,10 @@ fn read_super_and_backups(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Hold
+@@ -1503,10 +1529,10 @@ fn read_super_and_backups(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc
  }
  
  /// read_super_and_backups(), again with buffered IO if direct IO can't.
--fn read_super_err(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
-+fn read_super_err(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+-fn read_super_err(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>,
++fn read_super_err(dev: DevSpec<'_>, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>,
                    err: &mut Printbuf) -> Result<SbHandle, BchError> {
      loop {
 -        match read_super_and_backups(path, opts, holder, err) {
@@ -158,16 +158,16 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
              Err(e) if e == BchError::from(Errcode::EINTR_sb_read_buffered_instead) => err.reset(),
              r => return r,
          }
-@@ -1535,15 +1561,22 @@ fn read_super_err(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+@@ -1518,15 +1544,22 @@ fn read_super_err(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>
  /// the device for @holder.
- pub fn read_super_to(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
+ pub fn read_super_to(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
      -> Result<SbHandle, BchError>
 +{
 +    read_super_dev_to(DevSpec::Path(path), opts, holder, out)
 +}
 +
 +/// read_super_to(), of a path or a block source.
-+pub fn read_super_dev_to(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
++pub fn read_super_dev_to(dev: DevSpec<'_>, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>, out: &mut Printbuf)
 +    -> Result<SbHandle, BchError>
  {
      let mut err = Printbuf::new();
@@ -183,16 +183,16 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
      match &ret {
          Err(e) => {
              out.write_bytes(name);
-@@ -1564,9 +1597,16 @@ pub fn read_super_to(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>,
+@@ -1547,9 +1580,16 @@ pub fn read_super_to(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Hold
  /// read_super_to(), printed: an error at err, a backup's read at notice.
- pub fn read_super(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>)
+ pub fn read_super(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>)
      -> Result<SbHandle, BchError>
 +{
 +    read_super_dev(DevSpec::Path(path), opts, holder)
 +}
 +
 +/// read_super(), of a path or a block source.
-+pub fn read_super_dev(dev: DevSpec<'_>, opts: &mut Opts, holder: Option<&Arc<Holder>>)
++pub fn read_super_dev(dev: DevSpec<'_>, opts: &mut OptsGiven, holder: Option<&Arc<Holder>>)
 +    -> Result<SbHandle, BchError>
  {
      let mut out = Printbuf::new();
@@ -201,10 +201,10 @@ index 1b01f58de30cca58bb25955296eb4b759f394f71..96c884cb0c18be12194c703fa1031ad7
      if !out.as_bytes().is_empty() {
          let log = Log::NO_FS;
          if ret.is_err() { log.err(&out) } else { log.notice(&out) }
-@@ -1576,7 +1616,7 @@ pub fn read_super(path: &CStr, opts: &mut Opts, holder: Option<&Arc<Holder>>)
+@@ -1559,7 +1599,7 @@ pub fn read_super(path: &CStr, opts: &mut OptsGiven, holder: Option<&Arc<Holder>
  
  /// read_super(), printing nothing: for mount.bcachefs.
- pub fn read_super_silent(path: &CStr, opts: &mut Opts) -> Result<SbHandle, BchError> {
+ pub fn read_super_silent(path: &CStr, opts: &mut OptsGiven) -> Result<SbHandle, BchError> {
 -    read_super_err(path, opts, None, &mut Printbuf::new())
 +    read_super_err(DevSpec::Path(path), opts, None, &mut Printbuf::new())
  }

@@ -7,5 +7,5 @@ members = ["block-source", "smoke-walk", "host-smoke", "android-smoke/rust"]
 # The same overrides as the bcachefs-tools workspace (its Cargo.toml and patch 0001): a path
 # dependency's [patch] does not reach this workspace.
 [patch.crates-io]
-num-traits = { git = "https://github.com/koverstreet/num-traits.git", rev = "34eeca40d5e25d564244cb43c0d32753422d3520" }
+funty = { git = "https://github.com/koverstreet/ferrilab.git", branch = "funty-2" }
 linux-keyutils = { path = "../third_party/linux-keyutils" }

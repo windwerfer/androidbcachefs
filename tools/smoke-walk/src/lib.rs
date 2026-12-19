@@ -18,7 +18,7 @@ use std::sync::Once;
 use bcachefs_kernel::errcode::BchError;
 use bcachefs_kernel::format::Key;
 use bcachefs_kernel::fs::{Fs, OpenFs};
-use bcachefs_kernel::opts::Opts;
+use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::io_buf;
 use bcachefs_kernel::os::kernel::WRITE;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
@@ -78,7 +78,7 @@ impl dirent::DirEmit for Names {
         self.1 = pos;
     }
 
-    fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _d_type: u32) -> bool {
+    fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _d_type: dirent::DType) -> bool {
         self.0.push(name.to_vec());
         true
     }
@@ -143,7 +143,7 @@ impl FileData<'_> {
 struct Walk<'f, V> {
     fs: &'f Fs,
     buf: &'f mut [u8],
-    seen: HashSet<(u64, u64)>,
+    seen: HashSet<(u32, u64)>,
     visit: &'f mut V,
 }
 
@@ -230,7 +230,7 @@ fn check_image_fds_read_only(label: &Path, identity: (u64, u64), visit: &mut imp
 
 /// The key that unlocks the encrypted image @label (@dev): derived from @passphrase with the
 /// scrypt parameters in its superblock, as `bcachefs unlock` derives it.
-fn passphrase_key(label: &Path, dev: DevSpec<'_>, opts: &mut Opts, passphrase: &[u8]) -> Result<Key> {
+fn passphrase_key(label: &Path, dev: DevSpec<'_>, opts: &mut OptsGiven, passphrase: &[u8]) -> Result<Key> {
     let sb = read_super_dev(dev, opts, None).map_err(|e| engine_err("reading the superblock of", label, e))?;
     let crypt = sb.sb().crypt()
         .ok_or_else(|| format!("{}: a passphrase was given, but the image is not encrypted", label.display()))?;
@@ -243,7 +243,7 @@ fn passphrase_key(label: &Path, dev: DevSpec<'_>, opts: &mut Opts, passphrase: &
 /// from @passphrase, handed to the engine's open: no keyring is asked (docs/gaps.md G1). @label
 /// names the image in errors. Call [`init`] first.
 fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<OpenFs> {
-    let mut opts = Opts::default();
+    let mut opts = OptsGiven::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
 

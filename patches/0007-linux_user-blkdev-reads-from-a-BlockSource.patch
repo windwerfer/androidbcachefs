@@ -391,10 +391,10 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
 +    }
 +}
 diff --git a/src/commands/dump.rs b/src/commands/dump.rs
-index cb68481527858ed168b46eb04a0d6f15bdff0454..c2c1a561b75f8827953a93f1f140f1e6b2b1aac9 100644
+index 7e0f8954042503c7671052de519134c483d40037..c696dde4507ea6772d1d99f7d847bb0258657bee 100644
 --- a/src/commands/dump.rs
 +++ b/src/commands/dump.rs
-@@ -538,7 +538,8 @@ fn write_dev_image(
+@@ -540,7 +540,8 @@ fn write_dev_image(
      let outfile = open_opts.open(path)
          .map_err(|e| anyhow!("{}: {}", path, e))?;
  
@@ -405,10 +405,10 @@ index cb68481527858ed168b46eb04a0d6f15bdff0454..c2c1a561b75f8827953a93f1f140f1e6
  
      img.write_ranges(&mut d.sb)?;
 diff --git a/src/commands/image.rs b/src/commands/image.rs
-index 93cda2151c798d1686ac0b56fa097455b54a3b8c..e0c5b1426726a294e81f52b2abbce36060faf1fe 100644
+index 80a5d5c619bb7193b2b34198874a3b56aebe269d..b08cbc5112bcd0431e75156ce4c5000da794a232 100644
 --- a/src/commands/image.rs
 +++ b/src/commands/image.rs
-@@ -342,7 +342,8 @@ fn finish_image(fs: &Fs, keep_alloc: bool, verbosity: u32) -> Result<(), anyhow:
+@@ -328,7 +328,8 @@ fn finish_image(fs: &Fs, keep_alloc: bool, verbosity: u32) -> Result<(), anyhow:
      // Truncate image to used size
      let ca = fs.dev_get_ioref::<DevReadRefKind>(0).expect("an image has device 0, online");
      let image_size = nbuckets * ca.bucket_bytes();
@@ -419,7 +419,7 @@ index 93cda2151c798d1686ac0b56fa097455b54a3b8c..e0c5b1426726a294e81f52b2abbce360
          .map_err(|e| anyhow!("truncate error: {}", e))?;
  
 diff --git a/src/commands/kill_btree_node.rs b/src/commands/kill_btree_node.rs
-index 7665fda8228f17f1eb42b01085182e43d3d790db..4f9c3e6096839d9c4a34fd86ec119e6da157be1d 100644
+index 8f1f0a75ac9fb5bc9fbbce80f5467d4670cbb8f4..f52fd2e0f0edd2fa1a383e849d098c5adc69d6d2 100644
 --- a/src/commands/kill_btree_node.rs
 +++ b/src/commands/kill_btree_node.rs
 @@ -262,10 +262,11 @@ fn cmd_kill_btree_node(cli: KillBtreeNodeCli) -> Result<()> {
@@ -436,10 +436,10 @@ index 7665fda8228f17f1eb42b01085182e43d3d790db..4f9c3e6096839d9c4a34fd86ec119e6d
                          ErrorType::Zero => write_all_at(fd, &zeroes, offset)?,
                          ErrorType::Csum | ErrorType::Keys => {
 diff --git a/src/wrappers/sb_display.rs b/src/wrappers/sb_display.rs
-index d8ee3bf4bf4bca87fe1fce3dd7b91d9967134494..8d61a0ae39cf63f6712a64abd23330dd61fdbaa3 100644
+index 58b3e9380788429347a69c898d659000b61f4f0b..cc1c9587d223b37d1feecac37ee64d6b7b6851c7 100644
 --- a/src/wrappers/sb_display.rs
 +++ b/src/wrappers/sb_display.rs
-@@ -37,9 +37,10 @@ fn print_one_member(
+@@ -32,9 +32,10 @@ fn print_one_member(
  
      write!(out, "Device {}:\t{}\t", idx, name_str);
  
