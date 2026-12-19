@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The Android smoke test app (roadmap goal 3). Built by scripts/android-smoke.sh; pins and layout in
+// The Android smoke test app (roadmap goal 3). Built by scripts/android-build.sh; pins and layout in
 // docs/android-build.md.
 pluginManagement {
     repositories {
