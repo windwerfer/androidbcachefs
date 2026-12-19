@@ -1,0 +1,11 @@
+[package]
+name = "abfs-usb-sim"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "Test equipment: a USB Bulk-Only mass-storage device in software over an image, with scheduled faults and a log of every command; never linked into the app"
+
+[dependencies]
+abfs-block-source = { path = "../block-source" }
+bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
