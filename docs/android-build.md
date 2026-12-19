@@ -85,7 +85,7 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 |---|---|
 | `tools/smoke-walk` | Rust library: open an image read-only through the engine, walk its tree; shared by the host and Android smoke tests |
 | `tools/host-smoke` | the host smoke test's binary |
-| `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): one JNI call |
+| `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): the smoke test's JNI call and its USB mode's two |
 | `tools/android-smoke/app` | the app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
 | `tools/Cargo.toml` | one cargo workspace for the three crates, with the engine's `[patch.crates-io]` |
 
@@ -103,7 +103,8 @@ calls that, then installs and runs it. The app is a debug build, package
 every run, also a failed one, and with it everything the run put on the tablet: the app writes only
 below its own data directory (`files/smoke.img`, `files/result.*`). `--keep` leaves it installed to
 be looked at; start it by hand with `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`
-and remove it with **`adb uninstall org.androidbcachefs.smoke`**.
+and remove it with **`adb uninstall org.androidbcachefs.smoke`**. `scripts/usb-smoke.sh` runs its
+USB mode on the owner's stick, only with the owner present (see below).
 
 ## Local set-up: where things go, and adb
 
@@ -134,3 +135,21 @@ caught panic, becomes the text of `result.error` (`opening smoke.img: ...`, `eng
 is thrown. After the first panic every call fails with a message naming the poisoned engine
 ([jni-boundary](contracts/jni-boundary.md)). A library that does not load is not caught: the app
 crashes, and `scripts/android-smoke.sh` reports the crash.
+
+**The USB mode** (plan-goal5 S5, decision E8): started with the extra `mode=usb` (and `walks`, an
+int, default 1), the activity finds the attached interfaces of class 8, subclass 6, protocol 0x50,
+asks the user's permission for the one device that has one, opens it and calls
+`runUsbSmoke(filesDir, fd, deviceName, walks)` on a worker thread, closing the connection when it
+returns. Rust duplicates the fd (`Usbfs`), opens `Aligned<UsbDisk<Usbfs>>` on the calling thread,
+and walks it on the engine thread `walks` times, logging each walk's entries, file bytes and time;
+every walk must read the same tree; the first failure ends it as `engine: walk K of N, failed
+after T s: ...`. No descriptor is checked in `/proc/self/fdinfo` (the usbfs fd is open for
+writing, as usbfs needs); the guard is the command allow-list, and the engine's write counter must
+stay 0. With no such device, two, a refused permission or a failed `openDevice`, Java calls
+`usbNotOpened(filesDir, devices, granted)` and Rust writes why. The results are those of the image
+mode. `scripts/usb-smoke.sh` (`--phase walk`, `--phase unplug`, both by default; `--serial`,
+`--walks`, `--keep`) compares the walk with `usb-stick.manifest` ([usb-stick](usb-stick.md)), and
+in the unplug phase starts 1000 walks and tells the owner to pull the stick once it is open: a
+walk's error is expected, with the app alive and no crash. Its adb is `$ADB`, the one on `PATH`, or
+`$HOME/.local/android/platform-tools/adb`; the device `--serial`, `$ANDROID_SERIAL`, or the one
+`adb devices` lists (a Wi-Fi device's `IP:PORT`).
