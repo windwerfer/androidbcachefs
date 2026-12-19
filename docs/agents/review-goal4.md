@@ -106,14 +106,18 @@ patches 0/2/2.
 ### tools/host-smoke
 
 21. **nit** · `tools/host-smoke/src/main.rs:14-15` and `:34-35` · rule 1, rule 4. The usage text
-    is written twice (module doc and `USAGE`). Fix: keep `USAGE`. (D)
+    is written twice (module doc and `USAGE`). Fix: keep `USAGE`. (D) **Fixed** in 17f57a3 (the
+    module doc points to `USAGE`).
 22. **nit** · `main.rs:89-97` · rule 1. `out.exists()` then `create_dir_all`: a check and an act
     that can race, and parents are made silently. Fix: `fs::create_dir`, which fails if it
-    exists. (D)
+    exists. (D) **Fixed** in 881a2eb (`AlreadyExists` keeps the "exists" words; a missing
+    parent is an error; host-smoke.sh makes every parent).
 23. **nit** · `main.rs:155-194` · rule 5. Any malformed or unknown option gives the bare usage, not
-    which argument was wrong; `--typo OUT` takes `--typo` as the image. (D)
+    which argument was wrong; `--typo OUT` takes `--typo` as the image. (D) **Fixed** in dd829ff
+    (the wrong argument named before the usage, unknown `--` options refused, exit 2 kept; six
+    `parse_args` tests).
 24. **nit** · `fault.rs:129-142` · rule 1. The data-carrying preflush test repeats `submit()`'s
-    set-up (fault, named source, open). Fix: share it. (D)
+    set-up (fault, named source, open). Fix: share it. (D) **Fixed** in 5a33266 (`open_counted`).
 
 ### The Java glue, manifest and Gradle (tools/android-smoke)
 
