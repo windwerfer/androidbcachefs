@@ -84,7 +84,7 @@ manifest do not. Not proved: the syscalls the read path issues (G13). Android: s
 
 | Fact | Command | Where, when |
 |---|---|---|
-| The `tools/` workspace (every target) has no clippy warning, and `scripts/*.sh` (19 scripts) have no shellcheck finding (shellcheck 0.10.0, clippy 0.1.100) | `scripts/lint.sh` (exit 0; inside `scripts/ci.sh`) | dev container, 2026-12-17, at 7174130 plus the gate (log `/var/tmp/abfs/logs/lint-fix5.log`) |
+| The `tools/` workspace is `cargo fmt` clean and (every target) has no clippy warning, and `scripts/*.sh` (21 scripts) have no shellcheck finding (shellcheck 0.10.0, clippy 0.1.100, rustfmt 1.11.0) | `scripts/lint.sh` (exit 0; inside `scripts/ci.sh`) | dev container, 2026-12-19, at 0c676ad (log `/var/tmp/abfs/logs/ci-goal4-fix-i.log`) |
 
 ## Upstream canary
 

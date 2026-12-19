@@ -175,6 +175,8 @@ patches 0/2/2.
     `scripts/` has no lint either. Upstream has a `rustfmt.toml` but its own tree is not
     rustfmt-clean, so there is no upstream rule to follow. Fix: a `tools/rustfmt.toml` (choice
     recorded in choices.md), one formatting-only commit, `cargo fmt --check` in `lint.sh`. (I)
+    **Fixed** in fb1ace7 (`tools/rustfmt.toml`, choices.md), 1b67c8e (`cargo fmt`, formatting
+    only), 0c676ad (`lint.sh`). The inline Python in `scripts/` still has no lint.
 
 ### Patches 0006-0009 (upstream-bound lines)
 

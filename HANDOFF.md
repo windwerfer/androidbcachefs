@@ -3,18 +3,17 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goal 4 review, fix session A (jni-fd) done
-- Session goal4-fix-a (2026-12-19): findings 1-7 of [review-goal4.md](docs/agents/review-goal4.md)
-  fixed in d927972 (`tools/android-smoke/rust/src/lib.rs`, one comment in
-  `scripts/android-smoke.sh`). The must is closed: `FileSource::from_fd` runs on the calling
-  thread and the job carries the owned source, so a timed-out call can never make the engine
-  thread reopen a closed or reused descriptor. Middle panic catch dropped, late result logged,
-  `expect` for the source name, `Job` with named fields, the 600 s / 180 s waits name each other,
-  the test cleans up. New host test `image_source_outlives_the_callers_descriptor`.
-- Gates at d927972's tree: `cargo test --locked` in `tools/` (20 tests) ok;
-  `scripts/android-build.sh` exit 0; `scripts/ci.sh` exit 0, "passed: 7 gates"
-  (log `/var/tmp/abfs/logs/ci-goal4-fix-a.log`). Not run on the tablet (brief: no device).
-- Open from the review: 1 must 0, 10 should, 29 nit; sessions I, B, C, D, F, G, H, J, E, K.
+## State: goal 4 review, fix sessions A (jni-fd) and I (rustfmt) done
+- Session goal4-fix-i (2026-12-19): finding 42 of [review-goal4.md](docs/agents/review-goal4.md)
+  fixed. fb1ace7: `tools/rustfmt.toml` (defaults, stable options only, edition 2024; reason in
+  choices.md). 1b67c8e: `cargo fmt` over the `tools/` workspace members, 8 files, formatting only
+  (`bcachefs-tools/` untouched: cargo fmt formats members, not path dependencies). 0c676ad:
+  `cargo fmt --check` in `scripts/lint.sh` (seen to fail on misformatted code), the gate text in
+  AGENTS.md section 3 and code-quality.md *Gates* (a factual correction, in its history).
+- Gates at 0c676ad: `cargo test --locked` in `tools/` (20 tests) ok; `scripts/ci.sh` exit 0,
+  "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-goal4-fix-i.log`). Not run on the tablet (brief).
+- Session goal4-fix-a: findings 1-7 fixed in d927972 (the must closed).
+- Open from the review: 0 must, 9 should, 29 nit; sessions B, C, D, F, G, H, J, E, K.
 - Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
   on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin or d927972.
 
@@ -36,7 +35,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Fix session I, `rustfmt` (finding 42, review-goal4.md): a formatter gate for `tools/`, before the
-other Rust sessions so their diffs are formatted by the tool. Then B, C, D, F, G, H, J, E in the
-review's order. The tablet run of d927972 only when the owner asks. Before goal 5: hosted CI and
+Fix session B, `smoke-walk` (findings 8-16, review-goal4.md; 9 is a gap entry plus a proposal);
+run `cargo fmt` in `tools/` before committing, lint.sh now checks it. Then C, D, F, G, H, J, E in
+the review's order. The tablet run of d927972 only when the owner asks. Before goal 5: hosted CI and
 a scheduled canary (G9), the tablet run on the new pin.
