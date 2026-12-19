@@ -30,15 +30,15 @@ Assisted-by: Grok (project management and review)
 ---
  os/block_source/aligned.rs      |   3 +-
  os/block_source/mod.rs          |   6 +-
- os/linux_user/blkdev.rs         | 195 ++++++++++++++++++++++++++++----
+ os/linux_user/blkdev.rs         | 194 ++++++++++++++++++++++++++++----
  src/commands/dump.rs            |   3 +-
  src/commands/image.rs           |   3 +-
  src/commands/kill_btree_node.rs |   3 +-
  src/wrappers/sb_display.rs      |   5 +-
- 7 files changed, 190 insertions(+), 28 deletions(-)
+ 7 files changed, 189 insertions(+), 28 deletions(-)
 
 diff --git a/os/block_source/aligned.rs b/os/block_source/aligned.rs
-index 13247600d002f7c1fbdf44b9c5708fdc3ef99a05..9afe7691eee898647bb9cd957b1ed7c9e9d41f0b 100644
+index 949885cce8f217bf9e058e5d48e347b7a970826c..8471bfa66f4505218aed869090b74999b4a0b87a 100644
 --- a/os/block_source/aligned.rs
 +++ b/os/block_source/aligned.rs
 @@ -4,9 +4,10 @@
@@ -50,11 +50,11 @@ index 13247600d002f7c1fbdf44b9c5708fdc3ef99a05..9afe7691eee898647bb9cd957b1ed7c9
  /// A device that reads whole blocks only.
 -pub trait BlockRead: Send + Sync {
 +pub trait BlockRead: Send + Sync + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach {
-     /// Its block in bytes.
      fn block_size(&self) -> u32;
-     /// How many blocks it has.
+     fn blocks(&self) -> u64;
+     /// The most blocks one read takes: its transfer limit.
 diff --git a/os/block_source/mod.rs b/os/block_source/mod.rs
-index 9a277b5016218a973d6823e91e02c409044c052c..c4eec8066e92e04cbef83fb21ccb84174339efb7 100644
+index 8b4fd12ffde3e0cf5b6f2ed3deb399995993adbd..c24ddd6866e9958d9695c5eef2d09f66f6df2ab8 100644
 --- a/os/block_source/mod.rs
 +++ b/os/block_source/mod.rs
 @@ -9,14 +9,16 @@ pub mod bio;
@@ -77,7 +77,7 @@ index 9a277b5016218a973d6823e91e02c409044c052c..c4eec8066e92e04cbef83fb21ccb8417
      fn size(&self) -> u64;
      /// Its logical block in bytes: a power of two, at least 512, checked when
 diff --git a/os/linux_user/blkdev.rs b/os/linux_user/blkdev.rs
-index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5e7185323 100644
+index db741f29496eba1c5780d5df1e2b993af6205883..4312c9bea48e27f966042751c6ad65452b38fe68 100644
 --- a/os/linux_user/blkdev.rs
 +++ b/os/linux_user/blkdev.rs
 @@ -2,11 +2,14 @@
@@ -104,7 +104,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  
  /// The kernel's: what a block device's holder is called back with. Userspace
  /// has no holders to call.
-@@ -23,22 +27,54 @@ pub struct blk_holder_ops {
+@@ -23,22 +27,53 @@ pub struct blk_holder_ops {
      _unused: [u8; 0],
  }
  
@@ -143,7 +143,6 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  
 -    fn fstat(&self) -> rustix::fs::Stat {
 -        rustix::fs::fstat(self.fd()).expect("fstat() of an open block device")
-+    /// Its block source, if it was opened from one.
 +    pub fn source(&self) -> Option<&dyn BlockSource> {
 +        match &self.io {
 +            Backing::Fd(_)       => None,
@@ -166,7 +165,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      }
  }
  
-@@ -55,7 +91,9 @@ impl BdevFile {
+@@ -55,7 +90,9 @@ impl BdevFile {
  
  impl Drop for BdevFile {
      fn drop(&mut self) {
@@ -177,7 +176,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      }
  }
  
-@@ -100,8 +138,30 @@ pub fn open_by_path(path: &CStr, mode: c::blk_mode_t, _holder: *const c_void,
+@@ -100,8 +137,30 @@ pub fn open_by_path(path: &CStr, mode: c::blk_mode_t, _holder: *const c_void,
      Ok(BdevFile(Box::new(BlockDevice {
          name: CString::new(name).expect("a path's last component, a CStr's"),
          dev:  dev_t::from_user(st.st_rdev),
@@ -209,7 +208,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      })))
  }
  
-@@ -110,7 +170,7 @@ pub fn dev(bdev: &BlockDevice) -> dev_t {
+@@ -110,7 +169,7 @@ pub fn dev(bdev: &BlockDevice) -> dev_t {
      bdev.dev
  }
  
@@ -218,7 +217,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  impl crate::util::ToText for BlockDevice {
      fn to_text(&self, out: &mut Printbuf) {
          out.write_bytes(self.name.to_bytes());
-@@ -148,19 +208,27 @@ pub fn is_rotational(fd: BorrowedFd<'_>) -> bool {
+@@ -148,19 +207,27 @@ pub fn is_rotational(fd: BorrowedFd<'_>) -> bool {
          unsafe { rustix::ioctl::ioctl(fd, BlkRotational::new()) }.is_ok_and(|r| r != 0)
  }
  
@@ -251,7 +250,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  }
  
  /// The most @bdev discards at once, in sectors - 0: userspace discards
-@@ -177,8 +245,9 @@ pub fn issue_discard(_bdev: &BlockDevice, _sector: u64, _nr_sectors: u64, _gfp:
+@@ -177,8 +244,9 @@ pub fn issue_discard(_bdev: &BlockDevice, _sector: u64, _nr_sectors: u64, _gfp:
      Ok(())
  }
  
@@ -262,7 +261,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  }
  
  /// Its page cache dropped: userspace has none.
-@@ -290,6 +359,23 @@ unsafe fn complete(bio: *mut c::bio, ret: i32) {
+@@ -290,6 +358,23 @@ unsafe fn complete(bio: *mut c::bio, ret: i32) {
      }
  }
  
@@ -286,7 +285,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
  /// @bio's data, as iovecs: its submitter's, till the IO's submitted.
  fn iovecs(bio: &c::bio) -> Vec<libc::iovec> {
      let mut iov = Vec::new();
-@@ -300,11 +386,19 @@ fn iovecs(bio: &c::bio) -> Vec<libc::iovec> {
+@@ -300,11 +385,19 @@ fn iovecs(bio: &c::bio) -> Vec<libc::iovec> {
  }
  
  /// submit_bio(): its bi_end_io is called when it's done - from the
@@ -307,7 +306,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      match RING.get().and_then(Option::as_ref) {
          Some(r) => unsafe { submit_ring(r, bio) },
          None    => unsafe { submit_sync(bio) },
-@@ -313,7 +407,10 @@ pub unsafe fn submit_bio(bio: *mut c::bio) {
+@@ -313,7 +406,10 @@ pub unsafe fn submit_bio(bio: *mut c::bio) {
  
  unsafe fn submit_ring(r: &Ring, bio: *mut c::bio) {
      let b = unsafe { &mut *bio };
@@ -319,7 +318,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      let op = b.bi_opf & ((1 << c::REQ_OP_BITS) - 1);
      let offset = b.bi_iter.bi_sector << 9;
      let iov = iovecs(b);
-@@ -399,7 +496,9 @@ unsafe fn pwritev(fd: BorrowedFd<'_>, iov: &[libc::iovec], offset: u64, _fua: bo
+@@ -399,7 +495,9 @@ unsafe fn pwritev(fd: BorrowedFd<'_>, iov: &[libc::iovec], offset: u64, _fua: bo
  
  unsafe fn submit_sync(bio: *mut c::bio) {
      let b = unsafe { &mut *bio };
@@ -330,7 +329,7 @@ index db741f29496eba1c5780d5df1e2b993af6205883..658719c5437456521365af4461e3f3d5
      let op = b.bi_opf & ((1 << c::REQ_OP_BITS) - 1);
      let offset = b.bi_iter.bi_sector << 9;
  
-@@ -465,3 +564,59 @@ unsafe fn submit_sync(bio: *mut c::bio) {
+@@ -465,3 +563,59 @@ unsafe fn submit_sync(bio: *mut c::bio) {
  pub fn plugged<R>(f: impl FnOnce() -> R) -> R {
      f()
  }

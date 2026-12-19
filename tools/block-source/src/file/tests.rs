@@ -105,10 +105,22 @@ fn dev_null_refused() {
 #[test]
 fn empty_file_refused() {
     let file = Scratch::new("empty", &[]);
-    assert!(matches!(
-        FileSource::open(&file.0),
-        Err(OpenError::Geometry(..))
-    ));
+    let err = FileSource::open(&file.0)
+        .err()
+        .expect("an empty file refused");
+    let want = SourceError::Geometry {
+        size: 0,
+        block_size: FILE_BLOCK_BYTES,
+    };
+    assert!(
+        matches!(&err, OpenError::Geometry(_, e) if *e == want),
+        "{err}"
+    );
+    assert!(
+        err.to_string()
+            .ends_with("bad geometry: 0 bytes in blocks of 512"),
+        "{err}"
+    );
 }
 
 #[test]

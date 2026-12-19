@@ -16,11 +16,11 @@ other ops.
 Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
 Assisted-by: Grok (project management and review)
 ---
- os/block_source/bio.rs | 19 ++++++++++++++-----
- 1 file changed, 14 insertions(+), 5 deletions(-)
+ os/block_source/bio.rs | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
 
 diff --git a/os/block_source/bio.rs b/os/block_source/bio.rs
-index 20031b34cf9fad23c638664f5af1af4bcabe57c7..3b1552e0e691e7382ed5feb44f4e9993a512699f 100644
+index 8d437cf919bb3dd9bbc03cd917c1f02a67fe5e84..1639f874c71303bda39dad36013d1b08b56c8344 100644
 --- a/os/block_source/bio.rs
 +++ b/os/block_source/bio.rs
 @@ -1,7 +1,8 @@
@@ -43,8 +43,11 @@ index 20031b34cf9fad23c638664f5af1af4bcabe57c7..3b1552e0e691e7382ed5feb44f4e9993
      Done,
      /// A write, a discard or another op a read-only source doesn't do
      Refused { op: u32 },
-@@ -31,12 +32,14 @@ pub unsafe fn submit(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {
+@@ -28,14 +29,17 @@ pub enum Submitted {
+ /// calls, so nothing of it is used after.
+ pub unsafe fn submit(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {
      let op = unsafe { (*bio).bi_opf } & ((1 << c::REQ_OP_BITS) - 1);
++    let empty_preflush = unsafe { (*bio).bi_opf & c::REQ_PREFLUSH != 0 && (*bio).bi_iter.bi_size == 0 };
  
      /*
 -     * A flush, and a read's REQ_PREFLUSH or REQ_FUA: nothing was written, so
@@ -56,20 +59,7 @@ index 20031b34cf9fad23c638664f5af1af4bcabe57c7..3b1552e0e691e7382ed5feb44f4e9993
      let ret = match op {
          c::req_op_REQ_OP_READ  => unsafe { read(bio, src) },
          c::req_op_REQ_OP_FLUSH => Submitted::Done,
-+        c::req_op_REQ_OP_WRITE if unsafe { empty_preflush(bio) } => Submitted::Done,
++        c::req_op_REQ_OP_WRITE if empty_preflush => Submitted::Done,
          _                      => Submitted::Refused { op },
      };
  
-@@ -47,6 +50,12 @@ pub unsafe fn submit(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {
-     ret
- }
- 
-+/// Whether @bio carries REQ_PREFLUSH and no data: a flush, sent as a write.
-+unsafe fn empty_preflush(bio: *mut c::bio) -> bool {
-+    let b = unsafe { &*bio };
-+    b.bi_opf & c::REQ_PREFLUSH != 0 && b.bi_iter.bi_size == 0
-+}
-+
- /// @bio's range read from @src: into its one segment, or through one bounce
- /// for several, so the source sees one read per bio.
- unsafe fn read(bio: *mut c::bio, src: &dyn BlockSource) -> Submitted {

@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session goal4-fix-j
+
+- A bad geometry is `SourceError::Geometry { size, block_size }` (errno `EINVAL`, text "bad
+  geometry: 0 bytes in blocks of 512"), not `OutOfRange`: this revises the 2026-12-17 "no new
+  error kind" below (review finding 44: an empty image read as "read of 512 bytes at 0 is outside
+  the source's 0 bytes"). `blocks * block size` overflowing reports `size` as `u64::MAX`; a
+  transfer limit of 0 is `Geometry` too, with the real size and block size.
+- Patch 0009 tests `empty_preflush` as a local in `submit`, its only caller (finding 46). The
+  comment pass of finding 43 also dropped the doc comments on `IoCause` and `Submitted::Failed`,
+  which restated their names; `fd()`'s, `read_super_dev()`'s and the like stay (they say when
+  or what for).
+
 ## 2026-12-19: taken by session goal4-fix-g
 
 - The apps' minSdk (`ANDROID_MIN_SDK`) is set in `scripts/android-ndk.sh` and reaches the other
