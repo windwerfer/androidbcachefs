@@ -14,36 +14,21 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   in `android-ndk.sh`; AGP's Kotlin Gradle plugin at 2.5.0; the app crashes if the library does not
   load; B11 contract change; upstream `format --source` with a passphrase bug; G15; G2.
 
-## State: session g5-s2-bot (stopped by the usage limit)
-- **Committed:** 29ca903 `tools/block-source/src/usb/descriptors.rs` (+ `descriptors/tests.rs`):
-  `find_bot` finds the BOT interface (0x08/0x06/0x50) and its bulk IN/OUT pair in raw usbfs
-  descriptors; hostile descriptors are errors; 10 `usb_descriptors` tests pass.
-- **Uncommitted, half-done (in the tree, not stashed):**
-  - `tools/block-source/src/usb/mod.rs`: `Pipe`, `TransferError` (errno, `From` for
-    `SourceError`), the `Transport` trait (bulk in/out, clear halt, reset, GET MAX LUN; RCU auto
-    traits as supertraits).
-  - `tools/block-source/src/usb/bot.rs`: `Timing` (`LINUX`), `Reply`, `Bot<T>`: exchange, stall
-    handling, reset recovery and retry once, REQUEST SENSE, the sense policy (UA 0x28 `Gone` only
-    once open), sticky `failed`.
-  - `tools/block-source/src/usb/disk.rs` (new): `UsbDisk<T>: BlockRead`, `InitError`, init
-    sequence, `TRANSFER_LIMIT_BYTES` (240*512), `SENSE_RETRIES` 5, `READY_RETRIES` 30.
-  - `tools/usb-sim/` (new crate: `Cargo.toml`, `src/lib.rs` the sim with faults and the event log,
-    `src/tests.rs` the `usb_` tests of every 2.4 row); `tools/Cargo.toml` (member `usb-sim`),
-    `tools/Cargo.lock` (its entry only).
-  - block-source with these builds and passes clippy; **none of it has been tested yet**.
-    `usb-sim/src/tests.rs` does not compile: local bindings `sim`/`disk` shadow the helper
-    functions `sim()`/`disk()`.
-- **Ran (dev container, 2026-12-19):** `cargo test -p abfs-block-source usb_descriptors` (10
-  passed); clippy on block-source clean. Not run: the full tools tests, lint.sh, ci.sh,
-  docs-check.
+## State: session g5-s2b-bot (S2 of plan-goal5 done)
+- **Committed:** 447c027 block-source `Transport`, `Bot` (the recovery of plan-goal5 2.4),
+  `UsbDisk<T>: BlockRead`; bb4325b `tools/usb-sim` (BOT device in software, faults, CDB log, 20
+  `usb_` tests over every row of 2.4) and its workspace entry; ae65e39 works.md, G23, plan status,
+  choices.md (constants' Linux basis, tests in usb-sim, UA 0x28 at open, GET MAX LUN as 0, residue).
+  The uncommitted work of g5-s2-bot was reviewed and kept; one fix: the sim's in-memory read
+  checks `start + len` for overflow. (29ca903 `descriptors.rs` was committed before.)
+- **Ran (dev container, 2026-12-19):** `cd tools && RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs
+  cargo test --locked`: 97 passed (block-source 51, usb-sim 20); `scripts/lint.sh` ok;
+  `scripts/ci.sh` on ae65e39 "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-g5-s2-bot.log`);
+  `scripts/docs-check.sh` ok. No device.
 
 ## Exact next step
-1. Finish g5-s2-bot from the tree: rename the test helpers in `tools/usb-sim/src/tests.rs`
-   (`fn sim` to `new_sim`, `fn disk` to `open_disk`, and their calls), then run `cd tools &&
-   RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs cargo test --locked` and fix
-   failures. Commit block-source (mod/bot/disk) and usb-sim separately.
-2. Then choices.md (Linux basis of the constants, tests in usb-sim not block-source (two crate
-   copies), UA 0x28 at open retried, GET MAX LUN failures as 0, residue ignored for delivered
-   bytes, `Timing` param), works.md row, G23 status, plan status; lint.sh, ci.sh (log
-   `/var/tmp/abfs/logs/ci-g5-s2-bot.log`), docs-check.
-3. Then session **g5-s3-sim-smoke** (plan-goal5 S3).
+Session **g5-s3-sim-smoke** (plan-goal5 S3): host-smoke reads every image kind through
+`Aligned<UsbDisk<UsbSim>>` at 512 and 4096 with manifests equal, the CDB log within the
+allow-list, gone mid-walk clean, one walk with stalls and a reset recovery; the stick's tree and
+manifest from `make-test-image.sh`; `docs/usb-stick.md`; block-source *Checks* (factual). Gate
+`scripts/host-smoke.sh`.
