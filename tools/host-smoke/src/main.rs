@@ -179,7 +179,12 @@ fn read_file(
 ) -> Result<()> {
     let name = image.file_name().unwrap_or(image.as_os_str());
     let name = CString::new(name.as_bytes()).map_err(|_| "image path has a NUL".to_string())?;
-    abfs_smoke_walk::read_source(&NamedSource { name, source }, identity, passphrase, copy)
+    abfs_smoke_walk::read_source(
+        &NamedSource { name, source },
+        Some(identity),
+        passphrase,
+        copy,
+    )
 }
 
 /// The device and inode numbers of the file at @path.

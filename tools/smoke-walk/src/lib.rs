@@ -2,8 +2,9 @@
 //! The smoke tests' read of a bcachefs image (roadmap goals 2 and 3), shared by tools/host-smoke
 //! and tools/android-smoke: open the image read-only through the engine, from a block source
 //! ([`read_source`]) or by its path ([`read_image`]), check that every descriptor on it is
-//! read-only, and walk every directory from the root, handing each entry and what the engine reads
-//! for it to a [`Visit`]; then check that the engine wrote nothing. A file's data is read as the visitor pulls it, a
+//! read-only (on an image file; a USB device's guard is its source's), and walk every directory
+//! from the root, handing each entry and what the engine reads for it to a [`Visit`]; then check
+//! that the engine wrote nothing. A file's data is read as the visitor pulls it, a
 //! piece at a time into one buffer, so a walk's memory does not depend on file sizes. [`Manifest`]
 //! turns a walk into the manifest of scripts/tree-manifest.py.
 
@@ -352,14 +353,23 @@ fn sectors_written(fs: &Fs) -> u64 {
 }
 
 /// @fs's walk from the root into @visit, after checking every descriptor on the image (@label,
-/// the file @identity) read-only, then a check that the engine wrote nothing; @fs is closed
-/// whatever the outcome.
-fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) -> Result<()> {
+/// the file @identity, if it is a file) read-only, then a check that the engine wrote nothing;
+/// @fs is closed whatever the outcome.
+fn walk(
+    fs: OpenFs,
+    label: &Path,
+    identity: Option<(u64, u64)>,
+    visit: &mut impl Visit,
+) -> Result<()> {
     let root = SubvolInum {
         subvol: BCACHEFS_ROOT_SUBVOL,
         inum: BCACHEFS_ROOT_INO.into(),
     };
-    let walked = check_image_fds_read_only(label, identity, visit).and_then(|_| {
+    let checked = match identity {
+        Some(identity) => check_image_fds_read_only(label, identity, visit),
+        None => Ok(()),
+    };
+    let walked = checked.and_then(|_| {
         let mut buf = io_buf(read::MAX_IO_SIZE, Flags::empty())
             .map_err(|e| format!("a read buffer of {} bytes: {e}", read::MAX_IO_SIZE))?;
         Walk {
@@ -382,11 +392,14 @@ fn walk(fs: OpenFs, label: &Path, identity: (u64, u64), visit: &mut impl Visit) 
 }
 
 /// Read the image @dev, a block source on the file with device and inode @identity (its
-/// descriptors are checked read-only), through the engine: walked into @visit and closed. An
-/// encrypted image is unlocked by @passphrase. Call [`init`] first.
+/// descriptors are checked read-only), through the engine: walked into @visit and closed. With no
+/// @identity, a source on no file (a USB device through usbfs, whose descriptor is open for
+/// writing as usbfs needs), no descriptor is checked: that source's read-only guard is its own
+/// (block-source.md, *Read-only*). An encrypted image is unlocked by @passphrase. Call [`init`]
+/// first.
 pub fn read_source(
     dev: &NamedSource,
-    identity: (u64, u64),
+    identity: Option<(u64, u64)>,
     passphrase: Option<&[u8]>,
     visit: &mut impl Visit,
 ) -> Result<()> {
@@ -401,7 +414,7 @@ pub fn read_image(image: &Path, passphrase: Option<&[u8]>, visit: &mut impl Visi
         .map_err(|_| "image path has a NUL".to_string())?;
     let meta = fs::metadata(image).map_err(|e| format!("{}: {e}", image.display()))?;
     let fs = open_devs(image, &[DevSpec::Path(&dev)], passphrase)?;
-    walk(fs, image, (meta.dev(), meta.ino()), visit)
+    walk(fs, image, Some((meta.dev(), meta.ino())), visit)
 }
 
 #[cfg(test)]
