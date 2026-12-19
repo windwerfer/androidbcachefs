@@ -5,6 +5,33 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session g5-s4-usbfs
+
+- **The ABI check** is a host test of `tools/block-source` (`usb_usbfs_abi_ndk_header`) that
+  writes `_Static_assert`s from our Rust values (opcodes, `size_of`, `offset_of!`) and compiles
+  them with the NDK's aarch64 compiler (`-fsyntax-only`); a deliberately wrong assert must fail,
+  so the check cannot pass without being evaluated. It is `#[ignore]` with its reason (it needs
+  the NDK's environment) and `scripts/android-build.sh` runs it and fails unless exactly one test
+  passed. The Rust layouts are the host's (x86_64); both targets are LP64 with the same ioctl
+  encoding in rustix, so they equal aarch64's.
+- **Our own `Ioctl` impl** (`Request`): rustix's `Updater` drops the syscall's return value, which
+  is the byte count of `USBDEVFS_BULK` and `USBDEVFS_CONTROL`.
+- **Errno kinds:** `ENODEV` and `ESHUTDOWN` are `Gone` (usbfs on a disconnected device, and a
+  transfer cut off by it); `EACCES` and `EPERM` `Refused`; the rest `Os`. What the tablet gives on
+  an unplug is S5's measurement (G24).
+- **Timeouts** are rounded to milliseconds and never 0: usbfs waits forever on 0.
+- **Descriptors** are read with `pread` from offset 0: the fd is shared with Android's
+  `UsbDeviceConnection`, whose native side may have read it; the caller's offset is left as it was.
+- **Alternate settings:** a BOT interface found only at an alternate setting other than 0 is
+  refused (`OpenError::AltSetting`): selecting it needs `USBDEVFS_SETINTERFACE`, not one of the
+  plan's ioctls (1.4). The active configuration is not checked: a claim of an interface that is
+  not in it fails with the kernel's errno, reported as `OpenError::Claim`.
+- **The kernel driver is not rebound** on drop (no `USBDEVFS_CONNECT`): the plan's list of ioctls
+  has none, and a rebound usb-storage would give the disk back to the system (vold, G30); not
+  measured.
+- The test helpers `Scratch` (file tests) and `stick()` (descriptor tests) became `pub(crate)`
+  for the usbfs tests instead of being copied.
+
 ## 2026-12-19: taken by session g5-s3-sim-smoke
 
 - The Linux constants of g5-s2-bot below stay **unverified**: no kernel tree is in the container
