@@ -15,8 +15,9 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream's API (`OptsGiven`, `DType`, `subvol: u32`). Rust stays 1.100.0 (no toolchain file).
 - Tests: `cargo test --locked -p bcachefs-kernel block_source` 17 passed; tools/ 19 passed.
 - ci.sh: first run at 48c72c3 failed at lint (clippy `useless_conversion`, exit 101; fixed in
-  649362d, lint exit 0 alone). Second run at 649362d: running, log
-  `/var/tmp/abfs/logs/ci-g9-pin-move.log`.
+  649362d). Second run at 649362d: exit 0, "passed: 7 gates" (host-smoke 639 s, every image kind
+  matched), log `/var/tmp/abfs/logs/ci-g9-pin-move.log` (the first run's log was overwritten).
+- Recorded in works.md (engine, tools-sync, host smoke), gaps.md G9 and G4, licences.md, devlog.
 - Earlier, unchanged: S4 and the Kotlin-free app proved on the tablet at ccaa4a1 (works.md).
 
 ## For the owner
@@ -35,5 +36,6 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 - The tablet has not run the moved pin (`scripts/android-smoke.sh` not run, by the brief).
 
 ## Exact next step
-Wait for ci.sh at 649362d; then works.md rows, devlog, this file. After that: goal 4, the
-code-quality review against [code-quality.md](docs/contracts/code-quality.md).
+Goal 4: the code-quality review session against
+[code-quality.md](docs/contracts/code-quality.md); findings recorded and fixed in small briefs.
+Then before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new pin.
