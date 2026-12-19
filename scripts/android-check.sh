@@ -6,8 +6,6 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
-# shellcheck source=scripts/lib.sh
-. "$ROOT/scripts/lib.sh"
 
 "$ROOT/scripts/android-deps.sh"
 "$ROOT/scripts/apply-patches.sh"
