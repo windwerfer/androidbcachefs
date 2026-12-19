@@ -13,9 +13,6 @@ import android.widget.TextView;
  * scripts/android-smoke.sh reports the crash.
  */
 public final class SmokeActivity extends Activity {
-    private static final String TAG = "abfs-smoke";
-    private static final String IMAGE = "smoke.img";
-
     /** The smoke test in filesDir; returns the text for the screen. Blocks for the whole read. */
     private static native String runSmoke(String filesDir);
 
@@ -23,13 +20,13 @@ public final class SmokeActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TextView status = new TextView(this);
-        status.setText(getString(R.string.reading, IMAGE));
+        status.setText(R.string.reading);
         setContentView(status);
         String filesDir = getFilesDir().getPath();
         new Thread(() -> {
             System.loadLibrary("abfs_android_smoke");
             String shown = runSmoke(filesDir);
             runOnUiThread(() -> status.setText(shown));
-        }, TAG).start();
+        }, "abfs-engine-call").start();
     }
 }

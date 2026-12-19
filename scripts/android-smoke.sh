@@ -24,6 +24,7 @@ OUT=$ANDROID_SMOKE_OUT
 LOG=${LOG:-$ABFS/logs/android-smoke.log}
 PKG=org.androidbcachefs.smoke
 ACTIVITY=$PKG/.SmokeActivity
+# The library's logcat TAG (tools/android-smoke/rust/src/lib.rs).
 TAG=abfs-smoke
 # The test's budget for a result. Shorter than the library's REPLY_TIMEOUT (600 s) on purpose:
 # that guards the app against a hung engine; a test fails on this clock first.
