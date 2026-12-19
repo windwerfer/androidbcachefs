@@ -4,12 +4,14 @@
 //! wraps them in CBWs and checks CSWs. Both are pure: bytes in, bytes or errors out, no IO.
 //! `descriptors` finds the interface and its pipes in the device's descriptors. The IO goes
 //! through a `Transport`: `bot::Bot` runs one command and its recovery over it, and `disk::UsbDisk`
-//! is the disk, a `BlockRead`.
+//! is the disk, a `BlockRead`. `usbfs::Usbfs` is the transport of a real device.
 
 pub mod bot;
 pub mod descriptors;
 pub mod disk;
 pub mod scsi;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub mod usbfs;
 
 use std::fmt;
 use std::time::Duration;
@@ -78,8 +80,8 @@ impl From<TransferError> for SourceError {
 }
 
 /// How the BOT interface of one device is reached: bulk transfers on its two pipes and the only
-/// control requests sent, none of which changes the medium (plan-goal5 section 2.2). `usbfs`
-/// (S4) on Android and Linux, `UsbSim` in the host tests. A source holds it, so it frees as a
+/// control requests sent, none of which changes the medium (plan-goal5 section 2.2). `Usbfs`
+/// on Android and Linux, `UsbSim` in the host tests. A source holds it, so it frees as a
 /// source does.
 pub trait Transport: Send + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach {
     /// At most @buf's length from the bulk IN pipe: the bytes received.

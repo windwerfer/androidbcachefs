@@ -63,7 +63,7 @@ fn bot_interface(number: u8, alt: u8) -> Vec<u8> {
 }
 
 /// A plain stick: one configuration, one BOT interface.
-fn stick() -> Vec<u8> {
+pub(in crate::usb) fn stick() -> Vec<u8> {
     [device(1), config(1, &bot_interface(0, 0))].concat()
 }
 

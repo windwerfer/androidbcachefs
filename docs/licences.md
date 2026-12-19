@@ -25,7 +25,7 @@ under a permissive licence, each expression offering MIT:
 | Licence (as the crate states it) | Crates |
 |---|---|
 | `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 47, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, g2p, sum-refinements |
-| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linux-raw-sys, rustix (the engine's, and since G22 a direct dependency of the library: stderr to logcat) |
+| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linux-raw-sys, rustix (the engine's, and since G22 a direct dependency of the library: stderr to logcat; since plan-goal5 S4 of `tools/block-source` on Android and Linux: the usbfs ioctls, E3) |
 | `MIT` | owo-colors, twox-hash, and since 66f0d49 bitvec (upstream's git fork), funty (upstream's git fork), radium, tap, wyz |
 | `0BSD OR MIT OR Apache-2.0` | adler2 |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | zerocopy |

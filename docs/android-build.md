@@ -95,7 +95,9 @@ repository. Gradle and the plugin are kept out of the home directory by `GRADLE_
 
 ## The app on the tablet
 
-`scripts/android-build.sh` builds it without a device (also a gate); `scripts/android-smoke.sh`
+`scripts/android-build.sh` builds it without a device (also a gate); it also checks the usbfs
+transport's ioctl numbers and structures (`tools/block-source/src/usb/usbfs.rs`) against the NDK's
+`linux/usbdevice_fs.h`, a host test compiled with the NDK's compiler. `scripts/android-smoke.sh`
 calls that, then installs and runs it. The app is a debug build, package
 **`org.androidbcachefs.smoke`**, with no launcher entry. The script uninstalls it at the end of
 every run, also a failed one, and with it everything the run put on the tablet: the app writes only

@@ -8,3 +8,6 @@ description = "Our block sources for the engine (docs/contracts/block-source.md)
 
 [dependencies]
 bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+rustix = "1.1.4"

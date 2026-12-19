@@ -7,10 +7,10 @@ use std::sync::Arc;
 use bcachefs_kernel::util::rcu::{DropAnytime, DropAtomic, FreeAnytime, NothingToDetach};
 
 /// A file of its own for one test, in the temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(test: &str, bytes: &[u8]) -> Scratch {
+    pub(crate) fn new(test: &str, bytes: &[u8]) -> Scratch {
         let path =
             std::env::temp_dir().join(format!("abfs-block-source-{}-{test}", std::process::id()));
         fs::write(&path, bytes).expect("writing a scratch file");
