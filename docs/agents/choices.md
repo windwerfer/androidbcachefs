@@ -5,6 +5,23 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session g5-s1-scsi
+
+- `Command::read` builds READ(10) when the start and the last LBA fit 32 bits and the count 16
+  bits, READ(16) otherwise; a read of no blocks or past LBA 2^64 - 1 is an error. Reason: READ(10)
+  is what every stick takes; READ(16) only where (10) cannot address.
+- A CSW with status 2 (phase error) is returned without a residue check: BOT 6.3 calls it
+  meaningful whatever the residue, and the caller does reset recovery anyway.
+- Sense data in descriptor format (0x72, 0x73) is parsed though fixed format is asked: a device
+  that sends it still names key, ASC and ASCQ, and refusing it would hide them.
+- INQUIRY's vendor, product and revision are made printable ASCII (`?` for anything else) and
+  trimmed: they go to logs, and the device's bytes are input.
+- `Command::decode` and `Cbw::decode` are in the codec, for the simulator of S2 and its CDB log:
+  they refuse any opcode off the allow-list and any CDB that `cdb()` would not build byte for byte.
+- Capacity checks reuse the engine's `check_geometry` (one place); `blocks * block size` overflow
+  is `CodecError::CapacityOverflow` with the device's last LBA. A power-of-two block size above
+  the transfer limit is left to `Aligned::new` (S2), which refuses a limit of 0 blocks.
+
 ## 2026-12-19: taken by session goal4-fix-j
 
 - A bad geometry is `SourceError::Geometry { size, block_size }` (errno `EINVAL`, text "bad

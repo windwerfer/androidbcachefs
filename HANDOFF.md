@@ -24,12 +24,9 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   sense; `bot.rs` CBW encode and decode, CSW encode and checked decode), 32 `usb_` tests, G23
   partly fixed, works.md row, plan status; then the devlog and this file. No `unsafe`, no new
   crate, no IO; `docs/contracts/`, `bcachefs-tools/`, `patches/` untouched; no device.
-- **Choices (session's own):** `Command::read` picks READ(10) when the start and last LBA fit 32
-  bits and the count 16 bits; a CSW with phase error is returned without a residue check (BOT 6.3);
-  sense data in descriptor format is accepted though fixed is asked; INQUIRY strings are made
-  printable ASCII for logs; `Command::decode` and `Cbw::decode` exist for the simulator of S2 and
-  refuse any CDB that `cdb()` would not build. Capacity checks reuse the engine's
-  `check_geometry`; a block size above the transfer limit is left to `Aligned::new` (S2).
+- **Choices (session's own):** in [choices.md](docs/agents/choices.md) (g5-s1-scsi): READ(10)
+  or (16), phase-error residue, descriptor sense, printable INQUIRY strings, the decoders, capacity
+  checks through `check_geometry`.
 - **Ran (dev container, 2026-12-19):** `cd tools && RUSTC_BOOTSTRAP=... cargo test --locked`
   (67 passed, 32 `usb_`); clippy on block-source clean; `scripts/ci.sh` at a99ecc3 exit 0,
   "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-g5-s1-scsi.log`); `scripts/docs-check.sh` ok.
