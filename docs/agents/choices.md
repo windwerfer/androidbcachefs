@@ -5,6 +5,31 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by sessions g5-s2-bot and g5-s2b-bot
+
+- The constants follow Linux, recalled, not re-read from a kernel tree (no tree local, web access
+  refused): the transfer limit `TRANSFER_LIMIT_BYTES` 240 sectors of 512 bytes (usb-storage's
+  `max_sectors` below SuperSpeed, `drivers/usb/storage/scsiglue.c`); 30 s per bulk transfer
+  (`SD_TIMEOUT`, `drivers/scsi/sd.h`); GET MAX LUN 10 s and the BOT reset 5 s
+  (`drivers/usb/storage/transport.c`); `SENSE_RETRIES` 5 (`SD_MAX_RETRIES`); TEST UNIT READY at
+  open up to `READY_RETRIES` 30 more times, 1 s apart for a unit becoming ready (sd's spin-up
+  pause), about one command timeout in all. Reason: Linux reads these sticks every day; one
+  `Timing` value (`Timing::LINUX`) so the tests run without the pauses.
+- The `UsbDisk` tests live in `tools/usb-sim`, not in block-source's unit tests (plan-goal5 section
+  7 expected both): a dev-dependency of block-source on usb-sim would build a second copy of
+  block-source inside its own tests, whose types are not the ones under test.
+- A UNIT ATTENTION 0x28 (medium may have changed) before the open completes is sent again like any
+  other unit attention: nothing was read yet, so no read can be from another medium. After the
+  open it is `Gone`, sticky.
+- GET MAX LUN: a stall, no data, a byte above 15, a timeout or another transfer error is LUN 0
+  (said once in the log), as usb-storage does; only `Gone` and `Refused` fail the open.
+- The CSW's residue is checked (not above the length asked) but the bytes that count are those
+  the data stage delivered: fewer is `Io(Short)` whatever the residue says, a residue that lies
+  about bytes that all came is ignored.
+- After a second failed exchange the reset recovery is done once more before the error is
+  returned, so the next command starts on a device in a known state; the error itself is not
+  sticky. A failed reset recovery is sticky `Io` with the transfer's errno.
+
 ## 2026-12-19: taken by session g5-s1-scsi
 
 - `Command::read` builds READ(10) when the start and the last LBA fit 32 bits and the count 16

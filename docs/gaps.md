@@ -249,8 +249,9 @@ Withdrawn: it concerned tooling outside this repository.
   direct dependency.
 
 ## G23: no USB mass-storage source
-- **Status:** partly fixed: S1's codec is in (`tools/block-source/src/usb/`: the allow-listed SCSI
-  commands, CDBs, CBW/CSW, INQUIRY, capacity and sense parsing, pure, `usb_` tests); S2-S4 open
+- **Status:** partly fixed: S1's codec and S2's `Transport`, `UsbDisk<T>: BlockRead` with the
+  recovery of plan-goal5 2.4, `descriptors.rs` and `tools/usb-sim` are in, tested on the host
+  through the sim (`usb_` tests); S3 (host-smoke through the sim) and S4 (the usbfs transport) open
   (roadmap goal 5, [plan-goal5](agents/plan-goal5.md)).
 - G10's USB part: nothing reads a USB disk yet. Planned: `UsbDisk<T: Transport>: BlockRead` behind
   `Aligned` in `tools/block-source` (SCSI over Bulk-Only Transport, a fixed allow-list of read
