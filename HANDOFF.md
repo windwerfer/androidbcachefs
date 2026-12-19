@@ -4,41 +4,46 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
 ## For the owner
-- **E1-E13 recorded** as your approval of all recommendations (decisions.md, 2026-12-19), with
-  the E12 test stick: Generic USB flash drive, 60 GB, 122,880,000 blocks of 512 bytes, verified
-  empty by you. Formatting it (plan-goal5 section 3.4) is your action before S5; no session
-  touches it before S5, and then only to read it.
-- **Hardware for S5 and S9** (plan section 3.4): the USB-C OTG adapter (data), adb over Wi-Fi on
-  the tablet (the stick takes the port), the stick made on a Linux PC with the CLI at the pin. If
-  Android offers to set up or format the stick, decline (G30).
-- Still open from before: CI is local only (G9); finding 45 deferred to the upstream offer;
-  finding 18 (stderr pump) and other changes not run on the tablet; `Aligned` in the upstream
-  series (D3); minSdk in `android-ndk.sh`; engine dependencies with the pin (licences.md); AGP's
-  Kotlin Gradle plugin held at 2.5.0; the app crashes if the library does not load; Gradle scripts
-  in Kotlin DSL; "flushes are counted" partly met; the B11 contract change; upstream bug (`format`
-  with a passphrase skips `--source`); G15 before any publication; G2.
+- **Hardware for S5 and S9** (plan-goal5 3.4): format the E12 stick as 3.4 says before S5; OTG
+  adapter (data); adb over Wi-Fi. If Android offers to set up or format the stick, decline (G30).
+- **Linux constants not re-read:** web access was refused in g5-s2-bot and no kernel tree is
+  local, so the transfer limit (usb-storage `max_sectors` 240, scsiglue.c), `SD_TIMEOUT` 30 s and
+  `SD_MAX_RETRIES` 5 (sd.h), GET MAX LUN 10 s and reset 5 s (usb-storage transport.c) are from
+  memory of Linux's source. A session with a kernel tree or web access should check them.
+- Still open from before: CI local only (G9); finding 45 deferred; `Aligned` upstream (D3); minSdk
+  in `android-ndk.sh`; AGP's Kotlin Gradle plugin at 2.5.0; the app crashes if the library does not
+  load; B11 contract change; upstream `format --source` with a passphrase bug; G15; G2.
 
-## State: session g5-s1-scsi
-- **Committed:** 6835cb7 decisions.md E1-E13 and E12's stick; a99ecc3 `tools/block-source/src/usb/`
-  (`mod.rs` `CodecError`, `scsi.rs` the allow-listed `Command`, CDBs, `decode`, INQUIRY, capacity,
-  sense; `bot.rs` CBW encode and decode, CSW encode and checked decode), 32 `usb_` tests, G23
-  partly fixed, works.md row, plan status; then the devlog and this file. No `unsafe`, no new
-  crate, no IO; `docs/contracts/`, `bcachefs-tools/`, `patches/` untouched; no device.
-- **Choices (session's own):** in [choices.md](docs/agents/choices.md) (g5-s1-scsi): READ(10)
-  or (16), phase-error residue, descriptor sense, printable INQUIRY strings, the decoders, capacity
-  checks through `check_geometry`.
-- **Ran (dev container, 2026-12-19):** `cd tools && RUSTC_BOOTSTRAP=... cargo test --locked`
-  (67 passed, 32 `usb_`); clippy on block-source clean; `scripts/ci.sh` at a99ecc3 exit 0,
-  "passed: 7 gates" (log `/var/tmp/abfs/logs/ci-g5-s1-scsi.log`); `scripts/docs-check.sh` ok.
-- **Uncommitted:** nothing (`git status` clean apart from `tools/target/`).
+## State: session g5-s2-bot (stopped by the usage limit)
+- **Committed:** 29ca903 `tools/block-source/src/usb/descriptors.rs` (+ `descriptors/tests.rs`):
+  `find_bot` finds the BOT interface (0x08/0x06/0x50) and its bulk IN/OUT pair in raw usbfs
+  descriptors; hostile descriptors are errors; 10 `usb_descriptors` tests pass.
+- **Uncommitted, half-done (in the tree, not stashed):**
+  - `tools/block-source/src/usb/mod.rs`: `Pipe`, `TransferError` (errno, `From` for
+    `SourceError`), the `Transport` trait (bulk in/out, clear halt, reset, GET MAX LUN; RCU auto
+    traits as supertraits).
+  - `tools/block-source/src/usb/bot.rs`: `Timing` (`LINUX`), `Reply`, `Bot<T>`: exchange, stall
+    handling, reset recovery and retry once, REQUEST SENSE, the sense policy (UA 0x28 `Gone` only
+    once open), sticky `failed`.
+  - `tools/block-source/src/usb/disk.rs` (new): `UsbDisk<T>: BlockRead`, `InitError`, init
+    sequence, `TRANSFER_LIMIT_BYTES` (240*512), `SENSE_RETRIES` 5, `READY_RETRIES` 30.
+  - `tools/usb-sim/` (new crate: `Cargo.toml`, `src/lib.rs` the sim with faults and the event log,
+    `src/tests.rs` the `usb_` tests of every 2.4 row); `tools/Cargo.toml` (member `usb-sim`),
+    `tools/Cargo.lock` (its entry only).
+  - block-source with these builds and passes clippy; **none of it has been tested yet**.
+    `usb-sim/src/tests.rs` does not compile: local bindings `sim`/`disk` shadow the helper
+    functions `sim()`/`disk()`.
+- **Ran (dev container, 2026-12-19):** `cargo test -p abfs-block-source usb_descriptors` (10
+  passed); clippy on block-source clean. Not run: the full tools tests, lint.sh, ci.sh,
+  docs-check.
 
 ## Exact next step
-1. Session **g5-s2-bot** (plan-goal5 section 5, S2): the `Transport` trait; `UsbDisk<T>: BlockRead`
-   with init (GET MAX LUN, INQUIRY with `check_direct_access`, TEST UNIT READY loop, READ CAPACITY
-   10 then 16 on `AskSixteen`), reads and the recovery of section 2.4 on the S1 codec;
-   `descriptors.rs` (find the BOT interface; hostile descriptors); `tools/usb-sim` (E4) with faults
-   and the CDB log (`Cbw::decode`); every row of 2.4 as a test. Name the transfer limit and the
-   per-command timeout from Linux's source. Gate: tools tests, lint, `scripts/ci.sh`.
-2. Owner: format the E12 stick as plan 3.4 says before S5.
-3. Rerun `scripts/upstream-canary.sh` when upstream moves past 66f0d49. Tablet runs only when the
-   owner asks.
+1. Finish g5-s2-bot from the tree: rename the test helpers in `tools/usb-sim/src/tests.rs`
+   (`fn sim` to `new_sim`, `fn disk` to `open_disk`, and their calls), then run `cd tools &&
+   RUSTC_BOOTSTRAP=bcachefs_kernel,bcachefs_errno,bcachefs_vstructs cargo test --locked` and fix
+   failures. Commit block-source (mod/bot/disk) and usb-sim separately.
+2. Then choices.md (Linux basis of the constants, tests in usb-sim not block-source (two crate
+   copies), UA 0x28 at open retried, GET MAX LUN failures as 0, residue ignored for delivered
+   bytes, `Timing` param), works.md row, G23 status, plan status; lint.sh, ci.sh (log
+   `/var/tmp/abfs/logs/ci-g5-s2-bot.log`), docs-check.
+3. Then session **g5-s3-sim-smoke** (plan-goal5 S3).
