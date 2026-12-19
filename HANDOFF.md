@@ -3,39 +3,47 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goals 1, 2, 3 met; the pin is upstream 66f0d49 (G9 pin move)
-- Session g9-pin-move (2026-12-19): the pin moved from 11c35f7 (2026-12-04) to 66f0d49
-  (2026-12-15, v1.40.2, upstream HEAD on 2026-12-19, 546 commits later). Commits 48c72c3 (pin,
-  patches, tools/) and 649362d (smoke-walk clippy fix).
-- Series: 0001 redone on upstream's new `[patch.crates-io]` table (adds linux-keyutils only);
-  0008 rebased (`Opts` is `OptsGiven` upstream); 0002-0007, 0009 apply unchanged; none dropped.
-  `scripts/apply-patches.sh` applies all 9 from scratch on a copy (exit 0).
-- tools/: num-traits entry removed (upstream dropped its fork); funty entry added as upstream's;
-  Cargo.lock at upstream's versions (`scripts/tools-sync.sh` ok, 109 packages). smoke-walk follows
-  upstream's API (`OptsGiven`, `DType`, `subvol: u32`). Rust stays 1.100.0 (no toolchain file).
-- Tests: `cargo test --locked -p bcachefs-kernel block_source` 17 passed; tools/ 19 passed.
-- ci.sh: first run at 48c72c3 failed at lint (clippy `useless_conversion`, exit 101; fixed in
-  649362d). Second run at 649362d: exit 0, "passed: 7 gates" (host-smoke 639 s, every image kind
-  matched), log `/var/tmp/abfs/logs/ci-g9-pin-move.log` (the first run's log was overwritten).
-- Recorded in works.md (engine, tools-sync, host smoke), gaps.md G9 and G4, licences.md, devlog.
-- Earlier, unchanged: S4 and the Kotlin-free app proved on the tablet at ccaa4a1 (works.md).
+## State: goal 4's review done; findings recorded, none fixed yet
+- Session goal4-review (2026-12-19), at 7c825c6, review only (no code, script, build or patch
+  change): [review-goal4.md](docs/agents/review-goal4.md), 46 numbered findings against
+  [code-quality.md](docs/contracts/code-quality.md), and upstream's rules for patches 0006-0009.
+- Counts: **1 must, 11 should, 34 nit**. Per area (must/should/nit): android-smoke Rust 1/1/5,
+  smoke-walk 0/2/7, block-source 0/2/2, host-smoke 0/0/4, Java and Gradle 0/1/5, scripts 0/2/9,
+  Rust formatting 0/1/0, patches 0/2/2.
+- The must (finding 1): the JNI library hands the engine thread a descriptor *number* it does not
+  own; after the 600 s reply timeout the number can be closed or reused, and the engine thread
+  would read another file (read-only still holds). Breaks jni-boundary *Ownership*.
+- Main shoulds: smoke-walk's read-only fd check skips a descriptor on any error (8); the read
+  path mirrors the CLI's `read()` with no gap (9); errno values redefined by hand (17); source
+  errors go to stderr, which an Android app loses (18); `make-test-image.sh` can `rm -rf`
+  `/tmp/` or `$ABFS/` itself (31); pins and NDK paths in several files (25, 32); no rustfmt gate
+  (42); SAFETY and name-restating comments in 0006/0007 against upstream's rules (43); bad
+  geometry reported as `OutOfRange` with a misleading message (44).
+- Gates: `scripts/docs-check.sh` exit 0. ci.sh not rerun (docs only; last pass at 649362d).
+- Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
+  on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin.
 
 ## For the owner
-- **New engine dependencies with the pin** (upstream's, not ours): bitvec, funty (upstream's git
-  forks), radium, tap, wyz (`MIT`), sum-refinements, pin-init from git (`MIT OR Apache-2.0`);
-  68 crates in the .so (was 63); all permissive ([licences](docs/licences.md)). Accept, or say.
-- **AGP needs the Kotlin Gradle plugin anyway:** AGP 9.5.3 asks for `kotlin-gradle-plugin`
-  2.2.10 on the build classpath even with no Kotlin; a `classpath` constraint holds it at the
-  cached 2.5.0 (build tool only, not in the APK; choices.md). Keep this, or accept a download.
-- **Changed failure mode:** if the native library does not load, the app crashes (the crash
-  buffer shows it in android-smoke.sh) instead of writing `result.error`.
-- Gradle's own scripts are still Kotlin DSL (`*.gradle.kts`, not in the APK); Groovy if wanted.
-- Still open: "flushes are counted" only partly met; the B11 contract change (one constructor,
-  R22); upstream bug (`format` with a passphrase skips `--source`, not reported); G15 (uniffi,
-  jni-sys licences) before any publication; G2 (keyutils fix upstream).
-- The tablet has not run the moved pin (`scripts/android-smoke.sh` not run, by the brief).
+- **Rule 7 and sourced files (finding 41):** `lib.sh`, `android-env.sh`, `android-toolchain.sh`
+  are sourced, so they have no `#!/bin/bash`/`set -euo pipefail`. Options: (a) add to rule 7
+  "sourced files: `# shellcheck shell=bash`, an SPDX line and what they set; no shebang or `set`"
+  (recommended, a factual correction); (b) leave the contract as it is.
+- **Engine errors on Android (finding 18):** the clean fix pumps stderr to logcat inside the
+  library, which needs `libc` or `rustix` as a direct dependency of our crate (both already in
+  the engine's tree, MIT/Apache-2.0). Accept that dependency, or prefer a log hook in our crates.
+- **`Aligned` in the upstream series:** about 240 lines of 0006 with no caller in the engine (D3
+  put it there). Upstream's rules say "don't over-engineer". Keep it (D3), or move it to
+  `tools/block-source` before the series is offered upstream. No change asked now.
+- Still open from before: the new engine dependencies with the pin (bitvec, funty, radium, tap,
+  wyz, sum-refinements, pin-init; all permissive, [licences](docs/licences.md)); AGP's Kotlin
+  Gradle plugin held at 2.5.0 by a classpath constraint; the app crashes if the library does not
+  load; Gradle scripts in Kotlin DSL; "flushes are counted" partly met; the B11 contract change;
+  upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Goal 4: the code-quality review session against
-[code-quality.md](docs/contracts/code-quality.md); findings recorded and fixed in small briefs.
-Then before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new pin.
+Fix session A, `jni-fd` (findings 1-7, review-goal4.md): in `tools/android-smoke/rust/src/lib.rs`
+make the `FileSource` on the calling thread and send the source (not the fd number) to the
+engine thread; drop the redundant `unpoisoned` in `read_image_in`; log a late result. Gates:
+`cargo test --locked` in `tools/` (with `RUSTC_BOOTSTRAP` as `scripts/lint.sh`), `scripts/ci.sh`.
+Then session I (rustfmt gate), then B, C, D, F, G, H, J, E in the review's order. Before goal 5:
+hosted CI and a scheduled canary (G9), the tablet run on the new pin.

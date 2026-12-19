@@ -34,7 +34,8 @@ long shots. No time estimates.
 ### 4. Code-quality review
 - [ ] Only after goals 2 and 3 pass: a dedicated review session against
   [docs/contracts/code-quality.md](docs/contracts/code-quality.md). Findings are recorded and fixed
-  in small briefs.
+  in small briefs. Recorded 2026-12-19 in
+  [docs/agents/review-goal4.md](docs/agents/review-goal4.md); not yet fixed.
 
 ### Before goal 5: CI and an upstream canary
 Moved here from "before goal 2" by the owner on 2026-12-16 ([decision](docs/agents/decisions.md),
