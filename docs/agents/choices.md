@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session goal4-fix-g
+
+- The apps' minSdk (`ANDROID_MIN_SDK`) is set in `scripts/android-ndk.sh` and reaches the other
+  scripts through `env.sh`; the SDK platform and build-tools (`ANDROID_COMPILE_SDK`,
+  `ANDROID_BUILD_TOOLS`) in `scripts/android-toolchain.sh`, next to their zips' sha256. The NDK's
+  compiler is chosen by the minSdk and `android-ndk.sh` runs (ci.sh, android-check.sh) without
+  sourcing `android-toolchain.sh`, which downloads the JDK, Gradle and the SDK. targetSdk is the
+  compileSdk, so one variable holds both. Gradle gets them as `-Pabfs*` properties rather than by
+  a check that compares copies: there are no copies.
+
 ## 2026-12-19: taken by session goal4-fix-i
 
 - `tools/rustfmt.toml` keeps rustfmt's defaults (`max_width` 100) and sets only stable options:

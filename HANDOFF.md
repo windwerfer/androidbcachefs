@@ -3,26 +3,33 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: goal 4 review, fix sessions A, I, B, C, D and F done
-- Session goal4-fix-f (2026-12-19): findings 31, 33-40 of [review-goal4.md](docs/agents/review-goal4.md),
-  `scripts/`. 937e453, 70ca0ca: `lib.sh` `scratch_dir` (`realpath -m`, a component below `$ABFS`
-  or `/tmp`) guards make-test-image's OUTDIR and the canary's CANARY (31). f27a7f6 lib.sh sourced
-  once (33); 2da48e5 ci.sh checks arguments first (34); 156fb54 usage lines, host-smoke's
-  `--expect` (35); 0cc9174 a failing `bcachefs list` is the failure (36); 4af013e seccomp-probe-app
-  (37, not run: tablet); 34a4c2a keyutils `VERSION` (38); aabaeb9 zlib version checked (39);
-  45c79b1 export-patches via a temporary directory (40; tried on a copy: same 9 patches, and a
-  failing export leaves the series as it was). No new dependency; patches/ untouched.
-- Gates at 70ca0ca: `scripts/lint.sh` ok; `scripts/ci.sh` exit 0, "passed: 7 gates" (log
-  `/var/tmp/abfs/logs/ci-goal4-fix-f.log`; host-smoke: 24 zstd extents, 14 dirent nodes). Not run
+## State: goal 4 review, fix sessions A, I, B, C, D, F and G done
+- Session goal4-fix-g (2026-12-19): findings 25, 30, 32 of [review-goal4.md](docs/agents/review-goal4.md).
+  3acbe1d: the NDK's prebuilt path only in `android-ndk.sh`, written into `env.sh` as `NDK_BIN`
+  and `NDK_SYSROOT`, required by `android-env.sh` (32). f3c2df3: SDK pins set once,
+  `ANDROID_MIN_SDK` in `android-ndk.sh` (env.sh), `ANDROID_COMPILE_SDK`/`ANDROID_BUILD_TOOLS` in
+  `android-toolchain.sh`; `android-build.sh` passes `-PabfsMinSdk/-PabfsCompileSdk/-PabfsBuildTools`,
+  `app/build.gradle.kts` fails naming a missing one (tried); seccomp-probe-app gives aapt2
+  `--min-sdk-version/--target-sdk-version`, its manifest has no `uses-sdk` (aapt2 link tried on
+  the host: 29/36; the script not run, tablet) (25). 9ebb4b5, 3b20a8a: Gradle text names
+  `android-build.sh` (30). APK: minSdk 29, targetSdk 36. A stale `env.sh` fails clearly: rerun
+  `scripts/android-ndk.sh` (ci.sh does). Pin values unchanged; patches/ untouched.
+- Gates at 3b20a8a: `scripts/lint.sh` ok; `scripts/ci.sh` exit 0, "passed: 7 gates" (log
+  `/var/tmp/abfs/logs/ci-goal4-fix-g.log`; host-smoke: 24 zstd extents, 14 dirent nodes). Not run
   on the tablet (brief).
+- Session F (937e453, 70ca0ca, f27a7f6, 2da48e5, 156fb54, 0cc9174, 4af013e, 34a4c2a, aabaeb9,
+  45c79b1; findings 31, 33-40) done; ci.sh "passed: 7 gates" at 70ca0ca.
 - Session D (17f57a3, 881a2eb, dd829ff, 5a33266, findings 21-24), C (912d002, 0ab4b6d, findings
   17, 19, 20) and B (f7b0276, 988bdf5, findings 8-16; 14 deferred to G11) done.
 - Sessions A (d927972, findings 1-7) and I (fb1ace7, 1b67c8e, 0c676ad, finding 42) done.
-- Open from the review: 0 must, 5 should, 8 nit, 1 deferred; sessions G, H, J, E, K.
+- Open from the review: 0 must, 3 should, 7 nit, 1 deferred; sessions H, J, E, K.
 - Earlier, unchanged: pin 66f0d49 proved by ci.sh at 649362d; S4 and the Kotlin-free app proved
   on the tablet at ccaa4a1 (works.md); the tablet has not run the moved pin or d927972.
 
 ## For the owner
+- **Pins, finding 25 (no answer needed):** minSdk is set in `android-ndk.sh`, not in
+  `android-toolchain.sh` as the review suggested: the compiler needs it and that script runs
+  without the JDK and SDK downloads (choices.md). Say if you want one file for all three.
 - **Rule 7 and sourced files (finding 41):** `lib.sh`, `android-env.sh`, `android-toolchain.sh`
   are sourced, so they have no `#!/bin/bash`/`set -euo pipefail`. Options: (a) add to rule 7
   "sourced files: `# shellcheck shell=bash`, an SPDX line and what they set; no shebang or `set`"
@@ -40,8 +47,8 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   upstream bug (`format` with a passphrase skips `--source`); G15 before any publication; G2.
 
 ## Exact next step
-Fix session G, `pins in one place` (findings 25, 30, 32, review-goal4.md; `android-build.sh`
-proves it). Then H, J, E in the review's order; run `cargo fmt` in `tools/` before committing
-Rust. The tablet run of d927972 and of seccomp-probe-app.sh's change only when the owner asks.
-Before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new pin. G20 (move
-the read into the engine) waits for the series' offer.
+Fix session H, `java-glue` (findings 26-29, review-goal4.md; 27 and 29 are notes for the real
+app). Then J, E in the review's order; run `cargo fmt` in `tools/` before committing Rust. The
+tablet run of d927972 and of seccomp-probe-app.sh's changes (4af013e, f3c2df3) only when the
+owner asks. Before goal 5: hosted CI and a scheduled canary (G9), the tablet run on the new pin.
+G20 (move the read into the engine) waits for the series' offer.

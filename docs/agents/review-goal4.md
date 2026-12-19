@@ -127,6 +127,8 @@ patches 0/2/2.
     files with nothing checking they agree; a pin move must find every copy
     ([android-build](../android-build.md) lists them, it does not enforce them). Fix: variables
     exported by `android-toolchain.sh`, passed to Gradle as properties, or a check. (G)
+    **Fixed** in f3c2df3 (`ANDROID_MIN_SDK` in `android-ndk.sh`, `ANDROID_COMPILE_SDK` and
+    `ANDROID_BUILD_TOOLS` in `android-toolchain.sh`; Gradle `-Pabfs*`, aapt2 flags).
 26. **nit** · `SmokeActivity.java:16-17` · rules 1 and 8. `TAG` and `IMAGE` repeat the library's
     `TAG` and `IMAGE` (and the script's `TAG`); the Java `IMAGE` exists only for the status line.
     Fix: a status line without the name, or the thread's name without the tag. (H)
@@ -141,6 +143,7 @@ patches 0/2/2.
     entry points must not be. Record for goal 5. (H)
 30. **nit** · `build.gradle.kts:22-24`, `app/build.gradle.kts:25` · rule 4. The comments and the
     error say `scripts/android-smoke.sh` builds the app; `scripts/android-build.sh` does. (G)
+    **Fixed** in 9ebb4b5 and 3b20a8a (`settings.gradle.kts` said it too).
 
 ### scripts/
 
@@ -153,6 +156,7 @@ patches 0/2/2.
 32. **should** · `scripts/android-env.sh:19`, `android-ndk.sh:26`, `android-deps.sh:62`,
     `android-build.sh:26` · rule 1 (one place). The NDK's `toolchains/llvm/prebuilt/linux-x86_64`
     path is written in four scripts. Fix: `env.sh` exports it once (`NDK_BIN`, the sysroot). (G)
+    **Fixed** in 3acbe1d (`NDK_BIN`, `NDK_SYSROOT` in `env.sh`).
 33. **nit** · `android-check.sh:7-10` · rule 1. Sources `lib.sh` twice (`android-env.sh` already
     does). (F) **Fixed** in f27a7f6.
 34. **nit** · `ci.sh:13, 19` · rule 7. Runs `android-ndk.sh` (a download when cold) before its own
