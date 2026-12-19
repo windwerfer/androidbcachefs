@@ -57,10 +57,13 @@ if ! have libzstd "$ZSTD"; then
     PREFIX="$SYSROOT" MOREFLAGS=-fPIC CC="$CC" AR="$AR"
 fi
 
+ZLIB_H=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/zlib.h
+ZLIB=$(sed -n 's/^#define ZLIB_VERSION "\([0-9.]*\).*/\1/p' "$ZLIB_H")
+[ -n "$ZLIB" ] || { echo "android-deps: no ZLIB_VERSION found in $ZLIB_H" >&2; exit 1; }
 cat >"$SYSROOT/lib/pkgconfig/zlib.pc" <<EOF
 Name: zlib
 Description: the NDK's zlib
-Version: $(sed -n 's/^#define ZLIB_VERSION "\([0-9.]*\).*/\1/p' "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/zlib.h")
+Version: $ZLIB
 Libs: -lz
 EOF
 
