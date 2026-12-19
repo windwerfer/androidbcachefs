@@ -2,15 +2,98 @@
 //! USB mass storage, read-only (docs/agents/plan-goal5.md section 2): SCSI commands over
 //! Bulk-Only Transport. `scsi` builds the allow-listed commands and parses their answers, `bot`
 //! wraps them in CBWs and checks CSWs. Both are pure: bytes in, bytes or errors out, no IO.
-//! `descriptors` finds the interface and its pipes in the device's descriptors.
+//! `descriptors` finds the interface and its pipes in the device's descriptors. The IO goes
+//! through a `Transport`: `bot::Bot` runs one command and its recovery over it, and `disk::UsbDisk`
+//! is the disk, a `BlockRead`.
 
 pub mod bot;
 pub mod descriptors;
+pub mod disk;
 pub mod scsi;
 
 use std::fmt;
+use std::time::Duration;
 
-use bcachefs_kernel::os::block_source::SourceError;
+use bcachefs_kernel::os::block_source::{IoCause, SourceError};
+use bcachefs_kernel::util::errno::Errno;
+use bcachefs_kernel::util::rcu::{DropAnytime, DropAtomic, FreeAnytime, NothingToDetach};
+
+/// One of the interface's two bulk pipes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pipe {
+    In,
+    Out,
+}
+
+/// Why a transfer failed, as the host side reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferError {
+    /// The endpoint answered with a stall (`EPIPE`).
+    Stall,
+    /// No answer within the transfer's timeout (`ETIMEDOUT`).
+    Timeout,
+    /// The device is no longer there (`ENODEV`; what an unplug gives on the tablet is G24).
+    Gone,
+    /// The system refused the transfer (`EACCES`, `EPERM`).
+    Refused,
+    /// Any other OS error number.
+    Os(i32),
+}
+
+impl TransferError {
+    /// The OS error number it stands for.
+    pub fn errno(self) -> i32 {
+        let n = |e: Errno| i32::from(e.get());
+        match self {
+            TransferError::Stall => n(Errno::EPIPE),
+            TransferError::Timeout => n(Errno::ETIMEDOUT),
+            TransferError::Gone => n(Errno::ENODEV),
+            TransferError::Refused => n(Errno::EACCES),
+            TransferError::Os(e) => e,
+        }
+    }
+}
+
+impl fmt::Display for TransferError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TransferError::Stall => write!(f, "stall"),
+            TransferError::Timeout => write!(f, "timeout"),
+            TransferError::Gone => write!(f, "device gone"),
+            TransferError::Refused => write!(f, "access refused"),
+            TransferError::Os(e) => write!(f, "{}", IoCause::Os(*e)),
+        }
+    }
+}
+
+impl From<TransferError> for SourceError {
+    fn from(e: TransferError) -> SourceError {
+        match e {
+            TransferError::Timeout => SourceError::Timeout,
+            TransferError::Gone => SourceError::Gone,
+            TransferError::Refused => SourceError::Refused,
+            TransferError::Stall | TransferError::Os(_) => SourceError::Io(IoCause::Os(e.errno())),
+        }
+    }
+}
+
+/// How the BOT interface of one device is reached: bulk transfers on its two pipes and the only
+/// control requests sent, none of which changes the medium (plan-goal5 section 2.2). `usbfs`
+/// (S4) on Android and Linux, `UsbSim` in the host tests. A source holds it, so it frees as a
+/// source does.
+pub trait Transport: Send + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach {
+    /// At most @buf's length from the bulk IN pipe: the bytes received.
+    fn bulk_in(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize, TransferError>;
+    /// @data to the bulk OUT pipe: the bytes sent.
+    fn bulk_out(&mut self, data: &[u8], timeout: Duration) -> Result<usize, TransferError>;
+    /// `CLEAR_FEATURE(ENDPOINT_HALT)` on @pipe, the host's data toggle reset with it.
+    fn clear_halt(&mut self, pipe: Pipe) -> Result<(), TransferError>;
+    /// Bulk-Only Mass Storage Reset, class request 0xFF to the interface (BOT 3.1).
+    fn reset(&mut self, timeout: Duration) -> Result<(), TransferError>;
+    /// GET MAX LUN, class request 0xFE to the interface (BOT 3.2): the byte answered, `None` if
+    /// the device answered with no data.
+    fn get_max_lun(&mut self, timeout: Duration) -> Result<Option<u8>, TransferError>;
+}
 
 /// Why bytes from or for a USB mass-storage device could not be encoded or decoded. Everything a
 /// device sends is input: a bad answer is one of these, never a panic.
