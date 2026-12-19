@@ -1,6 +1,6 @@
 # Contracts
 
-> **Status of all contracts:** draft · **Last updated:** 2026-12-16 · **Target:** bcachefs-tools at 11c35f7
+> **Status of all contracts:** draft · **Last updated:** 2026-12-16 · **Target:** bcachefs-tools at 66f0d49
 
 A contract is a promise two parts of this project rely on, written down so that a session cannot
 quietly change it. Contracts are normative: code that disagrees with one is a bug, or a reason to

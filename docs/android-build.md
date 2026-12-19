@@ -69,7 +69,7 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 4. `tools/`: let cargo update `Cargo.lock` as little as it needs (`cargo metadata`), copy a changed
    `[patch.crates-io]` entry from upstream, until `scripts/tools-sync.sh` passes.
 5. Rust moves only by the policy above.
-6. `scripts/ci.sh`; then correct the contracts' "at 11c35f7" facts (factual correction), works.md
+6. `scripts/ci.sh`; then correct the contracts' "at <old pin>" facts (factual correction), works.md
    and README, and commit `UPSTREAM`, `patches/` and `tools/Cargo.lock` together.
 
 ## Layout

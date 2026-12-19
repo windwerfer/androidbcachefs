@@ -4,7 +4,7 @@ Read a bcachefs disk on Android, from a normal app, over USB OTG. Read-only.
 
 ## Where it stands
 
-- The engine, bcachefs-tools userspace (Rust) at upstream 11c35f7 plus seven small patches in
+- The engine, bcachefs-tools userspace (Rust) at upstream 66f0d49 plus nine small patches in
   `patches/`, **compiles for Android** (`aarch64-linux-android`, API 29).
 - On a Linux host it **reads a bcachefs image file read-only** and returns the right listing and
   file contents (`scripts/host-smoke.sh`).

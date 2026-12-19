@@ -13,7 +13,7 @@
    open today. Reading `/proc/partitions` or `lsblk` is fine; a write is not.
 3. **No privileges.** Images are made without root, sudo, loop devices or a mount. Files get into
    an image at format time, by `bcachefs format --source=DIR` on the image file (upstream
-   `src/commands/format.rs` and `src/copy_fs.rs` at 11c35f7), as `scripts/make-test-image.sh` does.
+   `src/commands/format.rs` and `src/copy_fs.rs` at 66f0d49), as `scripts/make-test-image.sh` does.
 4. **An image is made by a script** in `scripts/`, from pinned tools, so that anyone can make it
    again. The script records what the image contains (names, sizes, a hash of each file), and that
    record is what a test compares against.

@@ -4,7 +4,7 @@ What the Android smoke test's native library (`libabfs_android_smoke.so`) and it
 with the licence of each part. An inventory, not a decision: nothing is distributed, and the
 owner decides the open questions before any publication ([gaps](gaps.md) G15, G17). The Rust
 and Java lists come from `scripts/licences.sh` (cargo metadata and the Gradle lockfile); run it
-after a dependency change and update this file. Taken 2026-12-17, at upstream 11c35f7 with
+after a dependency change and update this file. Taken 2026-12-19, at upstream 66f0d49 with
 `patches/`.
 
 ## Our code and the engine
@@ -13,20 +13,20 @@ after a dependency change and update this file. Taken 2026-12-17, at upstream 11
 |---|---|---|
 | This repository's code (`scripts/`, `tools/`) | `GPL-2.0-only` | the app follows the engine (AGENTS.md section 1.6) |
 | bcachefs-tools at the pin, and `patches/` (crates `bcachefs-kernel`, `-errno`, `-futex`, `-shim`, `-vstructs`) | `GPL-2.0-only` | `COPYING` is GPL v2; the files say `GPL-2.0`, the old id for the same; the crates' `Cargo.toml` name none |
-| `pin-init` (the kernel's, vendored by upstream under `os/linux_kernel/vendor/pin-init`) | `Apache-2.0 OR MIT` | its sources' SPDX lines; upstream's `Cargo.toml` for it carries a `GPL-2.0` comment |
+| `pin-init` 0.3.0 (Rust-for-Linux's, from git as upstream's lockfile pins it) | `Apache-2.0 OR MIT` | |
 | `third_party/linux-keyutils` 0.2.6, with one change ([PROVENANCE](../third_party/linux-keyutils/PROVENANCE)) | `Apache-2.0 OR MIT` | |
 
 ## Rust crates linked into the .so
 
-63 crates reach the library as normal dependencies for `aarch64-linux-android` (the linker may
+68 crates reach the library as normal dependencies for `aarch64-linux-android` (the linker may
 drop unused code; this counts what can be linked). Apart from the parts above, every one is
 under a permissive licence, each expression offering MIT:
 
 | Licence (as the crate states it) | Crates |
 |---|---|
-| `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 47, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, num-traits (upstream's git fork) |
+| `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 47, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, g2p, sum-refinements |
 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linux-raw-sys, rustix |
-| `MIT` | owo-colors, twox-hash |
+| `MIT` | owo-colors, twox-hash, and since 66f0d49 bitvec (upstream's git fork), funty (upstream's git fork), radium, tap, wyz |
 | `0BSD OR MIT OR Apache-2.0` | adler2 |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | zerocopy |
 | `MIT OR Zlib OR Apache-2.0` | miniz_oxide |

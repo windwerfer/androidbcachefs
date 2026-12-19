@@ -28,7 +28,8 @@ Items marked *needs owner* wait for a decision only the owner can make.
 ## G4: which rust-toolchain.toml wins inside bcachefs-tools/
 - **Status:** answered 2026-12-16: the logs show it.
 - Checked 2026-12-15: upstream at 11c35f7 has no toolchain file, so the root `rust-toolchain.toml`
-  (1.100.0) applies. A pin bump can add one that wins. Since fix-3 (B1), `scripts/android-check.sh`
+  (1.100.0) applies; 66f0d49 (the pin since 2026-12-19) has none either. A pin bump can add one
+  that wins. Since fix-3 (B1), `scripts/android-check.sh`
   and `scripts/host-smoke.sh` print `rustc -V`, `cargo -V` (as resolved in `bcachefs-tools/`, and
   for host-smoke also in `tools/`) and the NDK release at the start, so a log shows what was used
   (`android-check: rustc 1.100.0 (0ef1bc386 2026-11-09), cargo 1.100.0 (3acc79c0c 2026-11-05), NDK
@@ -63,10 +64,12 @@ Withdrawn: it concerned tooling outside this repository.
   [android-build](android-build.md#moving-the-upstream-pin). Hosted CI and a scheduled canary are
   still missing.
 - **Canary, 2026-12-16 at 4e07444:** upstream HEAD 66f0d49 (2026-12-15, 546 commits after the
-  pin): patch 0001 (linux-keyutils `[patch.crates-io]`) conflicts in `Cargo.toml`, because upstream
-  rewrote its patch table (new funty, fuser, walkdir entries; num-traits gone). 0002-0005 and the
-  build were not tried. Moving the pin means redoing 0001 on the new table and checking whether
-  `tools/Cargo.toml` still needs the num-traits entry ([works](works.md#upstream-canary)).
+  pin 11c35f7): patch 0001 conflicted in `Cargo.toml` (upstream rewrote its patch table).
+- **Pin moved, 2026-12-19:** to 66f0d49 (v1.40.2, upstream HEAD that day). 0001 redone on the new
+  table (it only adds linux-keyutils), 0008 rebased (upstream's `Opts` is `OptsGiven` in the
+  signatures it touches), the rest apply unchanged; none is upstream. `tools/Cargo.toml` lost the
+  num-traits entry and mirrors upstream's funty entry; `tools/smoke-walk` follows upstream's API
+  ([works](works.md#engine)). Still missing: hosted CI and a scheduled canary.
 
 ## G10: how the engine reads from a block source
 - **Status:** open for USB only: S1-S4 built; the host reads through the trait (roadmap goal 2
@@ -203,7 +206,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** open.
 - The kinds of `scripts/make-test-image.sh` (smoke, compressed, encrypted, many) cover one
   subvolume only. `bcachefs subvolume create` and `snapshot` work through an ioctl on a mounted
-  filesystem (upstream `src/commands/subvolume.rs` at 11c35f7), and `format --source` fills subvolume
+  filesystem (upstream `src/commands/subvolume.rs` at 66f0d49), and `format --source` fills subvolume
   1 only, so without a mount (test-images rule 3) there is no way to make one today. The walk also
   reads only the root subvolume (`tools/smoke-walk`): a snapshot's dirent would need handling.
   Needs: an offline maker built on the engine's subvolume code, or an image the owner makes with a

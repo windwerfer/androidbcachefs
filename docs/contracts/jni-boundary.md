@@ -59,7 +59,7 @@ mutable state. Adding a kind of call is a change to this contract.
   `Unsupported` (an on-disk feature the engine does not read) and `Internal`.
 - **No panics across the boundary.** Rust code reachable from the boundary does not panic on any
   input; a panic is a bug. The app's library is built with `panic = "unwind"` (upstream's release
-  profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 11c35f7; it does not apply to our
+  profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 66f0d49; it does not apply to our
   own workspace). The boundary catches a panic (uniffi does this; hand-written JNI uses
   `catch_unwind`), on the calling thread and on the engine thread, and turns it into `Internal`.
 - **The first caught panic poisons the engine.** That call and every later call return an error
