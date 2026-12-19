@@ -213,3 +213,13 @@ Withdrawn: it concerned tooling outside this repository.
   mount (as the kernel-written one in G14), and the walk following subvolume dirents.
 - An image from an older tools tag: `format --version` cannot be combined with `--source`, and
   building an older tag is a second full engine build at another pin. Not cheap; not made.
+
+## G20: the file read is a copy of the CLI's
+- **Status:** open.
+- `tools/smoke-walk/src/read.rs` mirrors the CLI's `read()` in `src/wrappers/io.rs` (at 66f0d49),
+  with `MAX_IO_SIZE`, because upstream's lives in the CLI crate, not in `bcachefs-kernel`, which
+  is all we link (G10). A fix upstream makes there is not picked up by our copy (review-goal4
+  finding 9).
+- Proposed fix (not built): a patch in `patches/` that moves `read()` and `MAX_IO_SIZE` into
+  `bcachefs-kernel`, the CLI calling it from there, offered upstream with the block-source series
+  (G10); then `read.rs` goes and smoke-walk calls the engine's.

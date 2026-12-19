@@ -2,7 +2,7 @@
 //! A file's data, read through the engine's public API. Mirrors the CLI's `read()` in
 //! bcachefs-tools/src/wrappers/io.rs (at 66f0d49): the read path runs on one of the engine's
 //! tasks and the caller waits for it. Unlike the CLI's, a task that ends without a result is an
-//! error, not a panic.
+//! error, not a panic. A copy, not a reuse: docs/gaps.md G20 holds the fix.
 
 use bcachefs_kernel::c;
 use bcachefs_kernel::data::extents::ReadFlags;
