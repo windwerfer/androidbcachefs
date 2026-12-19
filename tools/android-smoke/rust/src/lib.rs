@@ -183,25 +183,34 @@ fn stderr_to_logcat() {
 fn start_stderr_pump() -> io::Result<()> {
     let (reader, writer) =
         io::pipe().map_err(|e| io::Error::new(e.kind(), format!("pipe: {e}")))?;
-    let original = rustix::io::fcntl_dupfd_cloexec(io::stderr(), 0)
-        .map_err(|e| io::Error::other(format!("duplicating stderr: {e}")))?;
+    let original = Arc::new(
+        rustix::io::fcntl_dupfd_cloexec(io::stderr(), 0)
+            .map_err(|e| io::Error::other(format!("duplicating stderr: {e}")))?,
+    );
+    rustix::stdio::dup2_stderr(&writer)
+        .map_err(|e| io::Error::other(format!("pipe onto stderr: {e}")))?;
+    let thread_original = Arc::clone(&original);
     thread::Builder::new()
         .name("abfs-stderr".into())
-        .spawn(move || pump_stderr(reader, original))
-        .map_err(|e| io::Error::new(e.kind(), format!("starting the thread: {e}")))?;
-    // On failure @writer is dropped here: the thread reads the end of the pipe and stops.
-    rustix::stdio::dup2_stderr(&writer)
-        .map_err(|e| io::Error::other(format!("pipe onto stderr: {e}")))
+        .spawn(move || pump_stderr(reader, &thread_original))
+        .map(drop)
+        .map_err(|e| {
+            let restored = match rustix::stdio::dup2_stderr(&*original) {
+                Ok(()) => "stderr restored".to_string(),
+                Err(r) => format!("restoring stderr failed: {r}"),
+            };
+            io::Error::new(e.kind(), format!("starting the thread: {e}; {restored}"))
+        })
 }
 
 /// The pump's thread: @reader's lines to logcat. Should the pipe fail, the @original stderr comes
 /// back on fd 2 before @reader is closed, so no writer is left blocked on a pipe nobody reads.
 #[cfg(target_os = "android")]
-fn pump_stderr(mut reader: io::PipeReader, original: std::os::fd::OwnedFd) {
+fn pump_stderr(mut reader: io::PipeReader, original: &std::os::fd::OwnedFd) {
     let ended = forward_lines(&mut reader, |line| {
         log(Priority::Warn, &format!("stderr: {line}"))
     });
-    let restored = rustix::stdio::dup2_stderr(&original);
+    let restored = rustix::stdio::dup2_stderr(original);
     let why = match &ended {
         Ok(()) => "its end".to_string(),
         Err(e) => format!("an error: {e}"),
