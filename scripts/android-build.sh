@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Build the Android smoke test without a device: the native library (tools/android-smoke/rust)
 # for aarch64-linux-android and the debug APK with it (tools/android-smoke), from the pinned
-# toolchain (docs/android-build.md). Checks that the library exports the JNI function the app
+# toolchain (docs/android-build.md). Checks that the library exports the JNI functions the app
 # calls and needs no shared library outside NEEDED_OK, and checks the usbfs transport's ABI
 # against the NDK's header (a host test of tools/block-source). Output below $ABFS/build/android-smoke;
 # scripts/android-smoke.sh runs this first. Gradle resolves only the locked versions and checks
@@ -21,7 +21,10 @@ case "${1-}" in
   *) echo "usage: scripts/android-build.sh [--write-locks]" >&2; exit 2 ;;
 esac
 
-JNI_EXPORT=Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
+# The native methods of SmokeActivity.java.
+JNI_EXPORTS=(Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
+  Java_org_androidbcachefs_smoke_SmokeActivity_runUsbSmoke
+  Java_org_androidbcachefs_smoke_SmokeActivity_usbNotOpened)
 # What the library may link against: the system libraries every app has.
 NEEDED_OK=(libc.so libdl.so libm.so libz.so liblog.so)
 USBFS_ABI_TEST=usb::usbfs::tests::usb_usbfs_abi_ndk_header
@@ -34,14 +37,16 @@ print_toolchain android-build "$ROOT/tools"
 SO=$CARGO_TARGET_DIR/aarch64-linux-android/release/libabfs_android_smoke.so
 
 exports=$("$NDK_BIN/llvm-nm" -D --defined-only "$SO")
-grep -qw "T $JNI_EXPORT" <<< "$exports" ||
-  { echo "android-build: FAIL: $SO does not export $JNI_EXPORT" >&2; exit 1; }
+for export in "${JNI_EXPORTS[@]}"; do
+  grep -qw "T $export" <<< "$exports" ||
+    { echo "android-build: FAIL: $SO does not export $export" >&2; exit 1; }
+done
 mapfile -t needed < <("$NDK_BIN/llvm-readelf" -d "$SO" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
 for lib in "${needed[@]}"; do
   [[ " ${NEEDED_OK[*]} " == *" $lib "* ]] ||
     { echo "android-build: FAIL: $SO needs $lib, not in: ${NEEDED_OK[*]}" >&2; exit 1; }
 done
-echo "android-build: $SO exports $JNI_EXPORT, needs ${needed[*]}"
+echo "android-build: $SO exports ${JNI_EXPORTS[*]}, needs ${needed[*]}"
 
 # The usbfs transport's ioctl numbers and structures against the NDK's linux/usbdevice_fs.h: a
 # host test that compiles its checks with the NDK's compiler.

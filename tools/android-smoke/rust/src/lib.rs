@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The Android smoke test's native library (roadmap goal 3). One JNI call,
+//! The Android smoke test's native library (roadmap goal 3). The JNI call
 //! `org.androidbcachefs.smoke.SmokeActivity.runSmoke(filesDir)`: open `smoke.img` in the app's
 //! files directory read-only, read it through the engine from a block source (tools/block-source's
 //! `FileSource`; the walk of tools/smoke-walk, as tools/host-smoke), write the tree's manifest (the
 //! format of scripts/tree-manifest.py) to `result.manifest` or the error to `result.error`, log
 //! both to logcat under `abfs-smoke`, and return the text for the screen. scripts/android-smoke.sh
-//! reads those files and lines; nothing is judged here. Every failure becomes text; no exception is
-//! thrown and nothing unwinds into the JVM. The first panic poisons the engine: that call and every
-//! later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*). On Android
+//! reads those files and lines; nothing is judged here. The USB mode (plan-goal5 S5,
+//! scripts/usb-smoke.sh): `runUsbSmoke(filesDir, fd, device, walks)` reads a USB stick the same
+//! way, through `Aligned<UsbDisk<Usbfs>>` on the `UsbDeviceConnection`'s descriptor, walked
+//! @walks times (each walk's time logged), and `usbNotOpened` writes why no stick was opened.
+//! Every failure becomes text; no exception is thrown and nothing unwinds into the JVM. The first
+//! panic poisons the engine: that call and every later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*). On Android
 //! the process's stderr, where the engine and the block source write what failed, goes to logcat
 //! under the same tag (gap G22).
 
@@ -16,16 +19,19 @@ use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 #[cfg(any(test, target_os = "android"))]
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
 use std::panic::{self, AssertUnwindSafe, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use abfs_block_source::FileSource;
-use abfs_smoke_walk::{Manifest, NamedSource, Result};
-use jni_sys::{JNIEnv, jclass, jsize, jstring};
+use abfs_block_source::usb::disk::UsbDisk;
+use abfs_block_source::usb::usbfs::Usbfs;
+use abfs_smoke_walk::{Entry, Manifest, NamedSource, Result, Visit};
+use bcachefs_kernel::os::block_source::Aligned;
+use jni_sys::{JNI_TRUE, JNIEnv, jboolean, jclass, jint, jsize, jstring};
 
 /// The logcat tag scripts/android-smoke.sh filters on.
 const TAG: &CStr = c"abfs-smoke";
@@ -34,6 +40,8 @@ const TAG: &CStr = c"abfs-smoke";
 const IMAGE: &str = "smoke.img";
 const RESULT: &str = "result.manifest";
 const ERROR: &str = "result.error";
+/// The files directory, as [`from_java`] names it in errors.
+const FILES_DIR: &str = "files directory";
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
 /// image takes, so only a hung engine reaches it. Longer than scripts/android-smoke.sh's
@@ -228,7 +236,39 @@ fn pump_stderr(mut reader: io::PipeReader, original: &std::os::fd::OwnedFd) {
 /// The smoke test in @dir: read [`IMAGE`], write the outcome, log it; returns the text for the
 /// screen.
 fn run_smoke(dir: &Path) -> String {
-    let (name, bytes) = match read_image_in(dir) {
+    finish(dir, read_image_in(dir))
+}
+
+/// The USB mode in @dir: the stick open on @fd (the caller's, neither kept nor closed), named by
+/// Android's @device, read @walks times; the outcome written and logged as [`run_smoke`]'s.
+fn run_usb_smoke(dir: &Path, fd: BorrowedFd<'_>, device: &str, walks: jint) -> String {
+    let read = u32::try_from(walks)
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("usb: {walks} walks asked, at least 1 needed"))
+        .and_then(|walks| read_usb(fd, device, walks));
+    finish(dir, read)
+}
+
+/// Why the USB mode opened no stick, from what Java saw: @devices Bulk-Only mass-storage devices
+/// attached, the user's answer @granted to the permission dialog for the one there is; with one
+/// and @granted, `UsbManager.openDevice` failed. Written and logged as [`run_smoke`]'s outcome.
+fn usb_not_opened(dir: &Path, devices: jint, granted: bool) -> String {
+    let why = match (devices, granted) {
+        (1, false) => "the user did not allow access to the USB device".to_string(),
+        (1, true) => "UsbManager.openDevice failed".to_string(),
+        (n, _) => format!(
+            "{n} USB mass-storage devices (class 8, subclass 6, protocol 0x50) attached, \
+             exactly one needed"
+        ),
+    };
+    finish(dir, Err(format!("usb: {why}")))
+}
+
+/// The outcome of a read in @dir: the manifest to [`RESULT`] or the error to [`ERROR`], logged;
+/// returns the text for the screen.
+fn finish(dir: &Path, read: Result<Vec<u8>>) -> String {
+    let (name, bytes) = match read {
         Ok(manifest) => (RESULT, manifest),
         Err(e) => (ERROR, format!("{e}\n").into_bytes()),
     };
@@ -253,8 +293,29 @@ fn run_smoke(dir: &Path) -> String {
 fn read_image_in(dir: &Path) -> Result<Vec<u8>> {
     let image = File::open(dir.join(IMAGE)).map_err(|e| format!("opening {IMAGE}: {e}"))?;
     image_source(image.as_raw_fd())
-        .and_then(|(source, identity)| read_tree(source, identity))
+        .and_then(|(source, identity)| read_tree(source, Some(identity), 1))
         .map_err(|e| format!("engine: {e}"))
+}
+
+/// The manifest of the stick open on @fd, named `usb:`@device, read @walks times; or the error.
+/// The source is made here, on the calling thread, while @fd is open: `Usbfs` holds a duplicate
+/// of it. Its descriptor is open for writing, as usbfs needs, so no descriptor is checked
+/// read-only: the USB source's guard is its command allow-list (block-source.md, *Read-only*).
+fn read_usb(fd: BorrowedFd<'_>, device: &str, walks: u32) -> Result<Vec<u8>> {
+    let name = format!("usb:{device}");
+    let started = Instant::now();
+    let transport = Usbfs::open(fd, &name).map_err(|e| format!("{name}: {e}"))?;
+    let disk = UsbDisk::open(transport, &name).map_err(|e| format!("{name}: {e}"))?;
+    let source = Aligned::new(disk).map_err(|e| format!("{name}: {e}"))?;
+    log(
+        Priority::Info,
+        &format!("{name}: open in {} ms", started.elapsed().as_millis()),
+    );
+    let source = NamedSource {
+        name: CString::new(name).map_err(|_| "the USB device's name has a NUL".to_string())?,
+        source: Arc::new(source),
+    };
+    read_tree(source, None, walks).map_err(|e| format!("engine: {e}"))
 }
 
 /// @bytes into @dir/@name, written whole to `@name.tmp` and then renamed: the script never sees
@@ -270,16 +331,18 @@ fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 struct Job {
     /// The image: a source with a descriptor of its own, so the caller's may close at any time.
     source: NamedSource,
-    /// The image's device and inode ([`FileSource::identity`]).
-    identity: (u64, u64),
+    /// The image file's device and inode ([`FileSource::identity`]); none for a USB device.
+    identity: Option<(u64, u64)>,
+    /// How many times it is walked; at least one.
+    walks: u32,
     /// Where the manifest, or the error, goes.
     reply: mpsc::SyncSender<Result<Vec<u8>>>,
 }
 
-/// The manifest of @source, read on the engine thread: one thread of this library's that never
-/// exits, because the engine's set-up registers its thread with RCU for good and a JVM thread may
-/// exit (docs/pitfalls.md).
-fn read_tree(source: NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
+/// The manifest of @source, read @walks times on the engine thread: one thread of this library's
+/// that never exits, because the engine's set-up registers its thread with RCU for good and a JVM
+/// thread may exit (docs/pitfalls.md).
+fn read_tree(source: NamedSource, identity: Option<(u64, u64)>, walks: u32) -> Result<Vec<u8>> {
     static ENGINE: OnceLock<std::result::Result<mpsc::Sender<Job>, String>> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
@@ -295,6 +358,7 @@ fn read_tree(source: NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
         .send(Job {
             source,
             identity,
+            walks,
             reply,
         })
         .map_err(|_| "the engine thread is gone".to_string())?;
@@ -316,13 +380,14 @@ fn engine_thread(jobs: mpsc::Receiver<Job>) {
     for Job {
         source,
         identity,
+        walks,
         reply,
     } in jobs
     {
         let name = source.name.to_string_lossy().into_owned();
         // A panic poisons the engine, and the source is dropped without another read: it may be
         // left in any state.
-        let result = unpoisoned(AssertUnwindSafe(|| read_image(&source, identity)));
+        let result = unpoisoned(AssertUnwindSafe(|| read_walks(&source, identity, walks)));
         if let Err(mpsc::SendError(late)) = reply.send(result) {
             let outcome = match late {
                 Ok(manifest) => format!("a manifest of {} bytes", manifest.len()),
@@ -355,11 +420,64 @@ fn image_source(fd: RawFd) -> Result<(NamedSource, (u64, u64))> {
     ))
 }
 
-/// The manifest of @source (tools/smoke-walk's [`Manifest`]). Runs on the engine thread only.
-fn read_image(source: &NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
-    let mut manifest = Manifest::default();
-    abfs_smoke_walk::read_source(source, identity, None, &mut manifest)?;
-    Ok(manifest.into_bytes())
+/// The manifest of @source (tools/smoke-walk's [`Manifest`]), walked @walks times, each walk from
+/// opening the engine to closing it, logged with its time; every walk must read the same tree.
+/// The first failure ends it, with the walk's number and time. Runs on the engine thread only.
+fn read_walks(source: &NamedSource, identity: Option<(u64, u64)>, walks: u32) -> Result<Vec<u8>> {
+    let name = source.name.to_string_lossy();
+    let mut first: Option<Vec<u8>> = None;
+    for walk in 1..=walks {
+        let started = Instant::now();
+        let mut counted = Counted::default();
+        let read = abfs_smoke_walk::read_source(source, identity, None, &mut counted);
+        let secs = started.elapsed().as_secs_f64();
+        if let Err(e) = read {
+            return Err(match walks {
+                1 => e,
+                _ => format!("walk {walk} of {walks}, failed after {secs:.3} s: {e}"),
+            });
+        }
+        log(
+            Priority::Info,
+            &format!(
+                "{name}: walk {walk} of {walks}: {} entries, {} bytes of file data in {secs:.3} s",
+                counted.entries, counted.file_bytes
+            ),
+        );
+        let manifest = counted.manifest.into_bytes();
+        match &first {
+            None => first = Some(manifest),
+            Some(f) if *f != manifest => {
+                return Err(format!(
+                    "walk {walk} of {walks} read another tree than walk 1"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    first.ok_or_else(|| "no walk asked".to_string())
+}
+
+/// A walk's [`Manifest`], with its entries and file bytes counted for the log.
+#[derive(Default)]
+struct Counted {
+    manifest: Manifest,
+    entries: u64,
+    file_bytes: u64,
+}
+
+impl Visit for Counted {
+    fn image_fd(&mut self, fd: &str, flags: u32) {
+        self.manifest.image_fd(fd, flags);
+    }
+
+    fn entry(&mut self, rel: &Path, entry: Entry) -> Result<()> {
+        self.entries += 1;
+        if let Entry::File(data) = &entry {
+            self.file_bytes += data.size();
+        }
+        self.manifest.entry(rel, entry)
+    }
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
@@ -370,13 +488,13 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("(no message)")
 }
 
-/// The Java string @s, or an error if it is null or not valid UTF-16.
+/// The Java string @s, @what in errors, or an error if it is null or not valid UTF-16.
 ///
 /// # Safety
 /// @env is the JNIEnv of the calling thread, with no exception pending; @s is null or a string.
-unsafe fn from_java(env: *mut JNIEnv, s: jstring) -> Result<String> {
+unsafe fn from_java(env: *mut JNIEnv, s: jstring, what: &str) -> Result<String> {
     if s.is_null() {
-        return Err("no files directory (null)".to_string());
+        return Err(format!("no {what} (null)"));
     }
     // SAFETY: @env points to the JVM's function table; Android's has every JNI 1.6 function.
     let jni = unsafe { (**env).v1_2 };
@@ -386,7 +504,7 @@ unsafe fn from_java(env: *mut JNIEnv, s: jstring) -> Result<String> {
         vec![0u16; usize::try_from(len).map_err(|_| "a negative string length".to_string())?];
     // SAFETY: @units has room for the string's @len UTF-16 units.
     unsafe { (jni.GetStringRegion)(env, s, 0, len, units.as_mut_ptr()) };
-    String::from_utf16(&units).map_err(|e| format!("the files directory is not valid UTF-16: {e}"))
+    String::from_utf16(&units).map_err(|e| format!("the {what} is not valid UTF-16: {e}"))
 }
 
 /// A new Java string holding @s; null with the JVM's exception pending if it has no memory for it.
@@ -427,7 +545,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runSm
     #[cfg(target_os = "android")]
     stderr_to_logcat();
     // SAFETY: as this function's.
-    let shown = match unsafe { from_java(env, files_dir) } {
+    let shown = match unsafe { from_java(env, files_dir, FILES_DIR) } {
         Ok(dir) => caught(|| Ok(run_smoke(Path::new(&dir)))).unwrap_or_else(|e| {
             log(Priority::Error, &e);
             e
@@ -441,8 +559,86 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runSm
     unsafe { to_java(env, &shown) }
 }
 
+/// `SmokeActivity.runUsbSmoke(filesDir: String, fd: int, device: String, walks: int): String`:
+/// the USB mode in @files_dir (see the crate's documentation) on @fd, the open descriptor of a
+/// `UsbDeviceConnection` that Java keeps and closes after the call, named by @device
+/// (`UsbDevice.getDeviceName`); the returned text is for the screen. Throws nothing of its own.
+///
+/// # Safety
+/// Called by the JVM only: @env is the calling thread's JNIEnv, with no exception pending; @fd is
+/// open for the whole call.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runUsbSmoke(
+    env: *mut JNIEnv,
+    _class: jclass,
+    files_dir: jstring,
+    fd: jint,
+    device: jstring,
+    walks: jint,
+) -> jstring {
+    #[cfg(target_os = "android")]
+    stderr_to_logcat();
+    // SAFETY: as this function's.
+    let args = unsafe { from_java(env, files_dir, FILES_DIR) }
+        // SAFETY: as this function's.
+        .and_then(|dir| Ok((dir, unsafe { from_java(env, device, "USB device name") }?)));
+    let shown = match args {
+        Ok(_) if fd < 0 => log_error(format!("usb: no descriptor ({fd})")),
+        Ok((dir, device)) => {
+            // SAFETY: @fd is open for the whole call (this function's contract); it is only
+            // borrowed, never closed here.
+            let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+            caught(AssertUnwindSafe(|| {
+                Ok(run_usb_smoke(Path::new(&dir), fd, &device, walks))
+            }))
+            .unwrap_or_else(log_error)
+        }
+        Err(e) => log_error(e),
+    };
+    // SAFETY: as this function's.
+    unsafe { to_java(env, &shown) }
+}
+
+/// `SmokeActivity.usbNotOpened(filesDir: String, devices: int, granted: boolean): String`: why the
+/// USB mode opened no stick (see [`usb_not_opened`]), written to `result.error` in @files_dir; the
+/// returned text is for the screen. Throws nothing of its own.
+///
+/// # Safety
+/// Called by the JVM only: @env is the calling thread's JNIEnv, with no exception pending.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_usbNotOpened(
+    env: *mut JNIEnv,
+    _class: jclass,
+    files_dir: jstring,
+    devices: jint,
+    granted: jboolean,
+) -> jstring {
+    // SAFETY: as this function's.
+    let shown = match unsafe { from_java(env, files_dir, FILES_DIR) } {
+        Ok(dir) => caught(|| {
+            Ok(usb_not_opened(
+                Path::new(&dir),
+                devices,
+                granted == JNI_TRUE,
+            ))
+        })
+        .unwrap_or_else(log_error),
+        Err(e) => log_error(e),
+    };
+    // SAFETY: as this function's.
+    unsafe { to_java(env, &shown) }
+}
+
+/// @e logged as an error; returned, for the screen.
+fn log_error(e: String) -> String {
+    log(Priority::Error, &e);
+    e
+}
+
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsFd;
+
     use super::*;
 
     /// A new, empty directory below the system's temporary directory, for one test.
@@ -567,6 +763,57 @@ mod tests {
         assert!(error.ends_with('\n'), "{error:?}");
         assert_eq!(shown, format!("{ERROR}\n\n{error}"));
         assert_eq!(names(&dir), [ERROR], "only the result, no .tmp");
+        fs::remove_dir_all(&dir).expect("cleaning up");
+    }
+
+    #[test]
+    fn usb_not_opened_says_why_in_result_error() {
+        let dir = scratch("usb-not-opened");
+        for (devices, granted, why) in [
+            (0, false, "0 USB mass-storage devices"),
+            (2, true, "2 USB mass-storage devices"),
+            (1, false, "the user did not allow access"),
+            (1, true, "UsbManager.openDevice failed"),
+        ] {
+            let shown = usb_not_opened(&dir, devices, granted);
+            let error = fs::read_to_string(dir.join(ERROR)).expect("result.error written");
+            assert!(error.starts_with(&format!("usb: {why}")), "{error:?}");
+            assert_eq!(shown, format!("{ERROR}\n\n{error}"));
+        }
+        assert_eq!(names(&dir), [ERROR]);
+        fs::remove_dir_all(&dir).expect("cleaning up");
+    }
+
+    #[test]
+    fn usb_smoke_needs_a_walk() {
+        let dir = scratch("usb-no-walk");
+        let file = File::open(std::env::current_exe().expect("this test")).expect("opened");
+        for walks in [0, -1] {
+            run_usb_smoke(&dir, file.as_fd(), "/dev/bus/usb/001/002", walks);
+            let error = fs::read_to_string(dir.join(ERROR)).expect("result.error written");
+            assert_eq!(
+                error,
+                format!("usb: {walks} walks asked, at least 1 needed\n")
+            );
+        }
+        fs::remove_dir_all(&dir).expect("cleaning up");
+    }
+
+    /// A descriptor that is no USB device's (an empty file: no descriptors in it) is an error in
+    /// result.error that names the device, and the caller's descriptor stays open.
+    #[test]
+    fn usb_smoke_on_no_usb_device_is_an_error() {
+        let dir = scratch("usb-not-usb");
+        fs::write(dir.join("empty"), b"").expect("an empty file");
+        let file = File::open(dir.join("empty")).expect("opened");
+        let shown = run_usb_smoke(&dir, file.as_fd(), "/dev/bus/usb/001/002", 1);
+        let error = fs::read_to_string(dir.join(ERROR)).expect("result.error written");
+        assert!(error.starts_with("usb:/dev/bus/usb/001/002: "), "{error:?}");
+        assert_eq!(shown, format!("{ERROR}\n\n{error}"));
+        assert!(
+            file.metadata().is_ok(),
+            "the caller's descriptor is still open"
+        );
         fs::remove_dir_all(&dir).expect("cleaning up");
     }
 
