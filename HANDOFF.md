@@ -22,12 +22,15 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State: session goal4-fix-e
 - **Committed:** 981a411 (gap G22), 7610fde (the stderr pump in
   `tools/android-smoke/rust/src/lib.rs`, Cargo.toml, Cargo.lock: one dependency edge,
-  licences.md), and the wrap-up (review-goal4 18 fixed, G22 closed, ROADMAP goal 4 checked).
+  licences.md), e6f70b9 (review-goal4 18 fixed, G22 closed, ROADMAP goal 4 checked), d76d41d
+  (set-up order: a failed set-up logs one line and restores stderr), and the devlog.
 - **Uncommitted:** nothing (`git status` clean apart from `tools/target/`). bcachefs-tools/,
   patches/ and docs/contracts/ untouched.
 - **Ran (dev container, 2026-12-19):** tools `cargo test --locked` ok (android-smoke 9 tests,
   5 new for the line splitting); `scripts/lint.sh` ok; `scripts/android-build.sh` ok, no warning
-  from our crate; `scripts/ci.sh`: see the devlog entry of this session.
+  from our crate; `scripts/ci.sh` on d76d41d "passed: 7 gates", exit 0 (log
+  `ci-goal4-fix-e.log`; a first run on e6f70b9 was stopped by me after 3 gates, because I
+  changed the tree under it); `scripts/docs-check.sh` ok.
 - The brief named the tag `androidbcachefs`; the library's tag is `abfs-smoke`
   (`scripts/android-smoke.sh` filters on it), so the stderr lines use that.
 
