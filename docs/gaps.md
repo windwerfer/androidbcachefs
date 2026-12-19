@@ -247,3 +247,59 @@ Withdrawn: it concerned tooling outside this repository.
   says what failed is lost.
 - Fix: the JNI library sends its process's stderr to logcat with a pipe pump, `rustix` as a
   direct dependency.
+
+## G23: no USB mass-storage source
+- **Status:** fix planned (roadmap goal 5, [plan-goal5](agents/plan-goal5.md) S1-S4).
+- G10's USB part: nothing reads a USB disk yet. Planned: `UsbDisk<T: Transport>: BlockRead` behind
+  `Aligned` in `tools/block-source` (SCSI over Bulk-Only Transport, a fixed allow-list of read
+  commands, recovery by clear halt and BOT reset), a simulated BOT device over an image file for
+  the host tests (`tools/usb-sim`), and a usbfs transport on the connection's fd for Android.
+
+## G24: the USB path inside an app is not measured
+- **Status:** unverified; measured by plan-goal5 S5 on the tablet with the owner's stick.
+- Not known on the tablet: whether the app's seccomp filter and SELinux allow the usbfs ioctls on
+  the fd of a `UsbDeviceConnection` (the [seccomp probe](probes/seccomp.md) tested no ioctl);
+  whether the kernel's usb-storage driver is bound and is detached by the claim; which errno a
+  transfer gets after the stick is pulled; the read speed.
+
+## G25: the engine is read only by a walk
+- **Status:** fix planned (goal 5, plan-goal5 S6).
+- `tools/smoke-walk` reads a whole tree in order. A DocumentsProvider needs random access: stat,
+  a directory's entries and a file's bytes at an offset, by `(subvol, inum)`, and the label and
+  UUID. Planned: `tools/fs-read`, with smoke-walk's walk rebuilt on it.
+
+## G26: no app and no DocumentsProvider
+- **Status:** fix planned (goal 5, plan-goal5 S7-S9).
+- Only the smoke app exists. The [documents-provider](contracts/documents-provider.md) contract
+  has no code and no check. Related: G21 (one owner of the work; protected entry points).
+
+## G27: partition tables are not read
+- **Status:** open, needs owner (plan-goal5 E6).
+- A source is read from byte 0 as one filesystem. A stick with an MBR or GPT and bcachefs in a
+  partition is not found. Needs read-only MBR and GPT parsing as a source over a byte range.
+
+## G28: only LUN 0 of a USB device
+- **Status:** open (plan-goal5 2.1).
+- A card reader shows several LUNs; the MVP reads LUN 0 and logs the count.
+
+## G29: the roots last only as long as the app's process
+- **Status:** open, needs owner (plan-goal5 E10).
+- Android may kill a background process that no client holds; an open volume and its root go with
+  it. Not measured. A foreground service would keep it, at the cost of more Java and a
+  notification.
+
+## G30: Android may offer to format an unsupported USB disk
+- **Status:** unverified (not measured on the tablet); plan-goal5 S5 records what happens.
+- The system's own handling of a mass-storage device (the kernel driver, vold, a "set up" or
+  format notification) is outside our app. The owner's test stick must never be set up or formatted
+  by the system; the procedure in plan-goal5 3.4 says so.
+
+## G31: USB storage that is not BOT with SCSI transparent
+- **Status:** open (plan-goal5 2.1, 2.2).
+- Refused as unsupported in the MVP: UAS-only devices, CBI and UFI, RBC, a device that needs START
+  STOP UNIT to spin up, a block size that is not a power of two of at least 512.
+
+## G32: a filesystem over several USB devices
+- **Status:** open.
+- The engine opens several members (`open_engine` takes a list), but the app opens one device per
+  volume. A multi-device bcachefs over a hub is not read.
