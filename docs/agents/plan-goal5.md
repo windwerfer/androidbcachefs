@@ -1,6 +1,6 @@
 # Plan goal 5: the USB OTG read-only MVP
 
-> **Status:** plan; S1 and S2 built (E1-E13 answered, decisions 2026-12-19) · **Written:** 2026-12-19 (session goal5-plan) ·
+> **Status:** plan; S1, S2 and S3 built (E1-E13 answered, decisions 2026-12-19) · **Written:** 2026-12-19 (session goal5-plan) ·
 > **Pin:** `66f0d49` · **Gaps:** G10 (USB part), G15, G16, G21, new G23-G32 ([gaps](../gaps.md)) ·
 > **Contracts:** [block-source](../contracts/block-source.md),
 > [jni-boundary](../contracts/jni-boundary.md),
@@ -263,8 +263,9 @@ it re-enumerates the device and invalidates the open.
    sudo ./bcachefs format --label=abfs-usb-test --source=TREE /dev/sdX
    sync                                        # then unplug
    ```
-   `./bcachefs` is the CLI built at the pin (`scripts/make-test-image.sh` builds it in
-   `bcachefs-tools/target/release/`): a newer bcachefs-tools may format an on-disk version the
+   (S3: the procedure as built is [usb-stick](../usb-stick.md): the filesystem label option is
+   `--fs_label`, `--label` labels the device; the CLI is in `/var/tmp/abfs/target/release/`.)
+   `./bcachefs` is the CLI built at the pin (`scripts/make-test-image.sh` builds it): a newer bcachefs-tools may format an on-disk version the
    pinned engine does not read, so a distribution's package is not a substitute. `TREE` and its
    manifest come from the repository (S3 adds the way to get them, the smoke image's tree plus a
    large file); the manifest is the test's expected result. Whole disk, no partition table (E6).

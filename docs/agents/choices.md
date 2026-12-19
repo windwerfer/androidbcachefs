@@ -5,6 +5,29 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-19: taken by session g5-s3-sim-smoke
+
+- The Linux constants of g5-s2-bot below stay **unverified**: no kernel tree is in the container
+  (searched for `scsiglue.c`, `sd.h`, `transport.c`; none under `/usr/src`; the NDK sysroot has
+  uapi headers only) and the brief allowed offline sources only. 240 sectors, 30 s, 5 retries,
+  10 s and 5 s remain recalled values; a session with a kernel tree should read them.
+- The harness's USB mode is options of `tools/host-smoke` (`--usb BS`, `--usb-gone-after N`,
+  `--usb-recover`), not a second binary: one walk, one copy-out, one manifest code path for every
+  source. The recovery schedule is fixed in the harness (`usb::RECOVER`, READ(10)s 3-21, early so
+  every image's walk meets it) and the run fails if a fault never fired.
+- The allow-list check in host-smoke.sh compares the opcodes the simulated device logged with a
+  list written out in the script, not with block-source's enum, so a command added to the enum
+  without the script fails the gate.
+- Gone mid-walk and the recovery walk run on the smoke image at 512 only; every kind runs clean at
+  512 and 4096. The faults are in the transport below `Aligned`, so block size does not change
+  what they test.
+- The stick's tree is a new image kind, `usb-stick`: the smoke tree and `large-128m.bin` (128 MiB
+  and 4097 bytes, SHAKE-256 like the others) in a 256 MiB image, read by host-smoke like the other
+  kinds, so the tree the owner formats onto the stick is proved readable through the sim first.
+  Label `abfs-usb-stick` (`abfs-$KIND`, as every kind).
+- block-source.md *Checks* (plan S3 asks for a factual line) is not edited: the brief forbids
+  touching `docs/contracts/`; the proposed text is in HANDOFF for the manager.
+
 ## 2026-12-19: taken by sessions g5-s2-bot and g5-s2b-bot
 
 - The constants follow Linux, recalled, not re-read from a kernel tree (no tree local, web access
