@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Host smoke test (roadmap goal 2): open a bcachefs image file read-only through the engine,
 //! from a block source (tools/block-source's `FileSource`), walk every directory from the root
-//! (tools/smoke-walk), and copy each entry out to OUTDIR:
+//! (tools/smoke-walk), and copy each entry out to OUTDIR (made new: it must not exist, its parent
+//! must):
 //! directories as directories, regular files with the bytes the engine reads, symlinks with their
 //! target. Prints one line per entry; `--manifest FILE` writes the tree's manifest as the walk
 //! read it (tools/smoke-walk's `Manifest`). scripts/host-smoke.sh compares the copy's manifest
@@ -15,7 +16,7 @@
 
 use std::ffi::{CString, OsString};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -100,14 +101,14 @@ impl Visit for CopyOut<'_> {
 
 fn run(args: &Args) -> Result<()> {
     let out = &args.out;
-    if out.exists() {
-        return Err(format!("{} exists; give a new directory", out.display()));
-    }
     let passphrase = match &args.passphrase_file {
         Some(path) => Some(fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?),
         None => None,
     };
-    fs::create_dir_all(out).map_err(|e| format!("mkdir {}: {e}", out.display()))?;
+    fs::create_dir(out).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => format!("{} exists; give a new directory", out.display()),
+        _ => format!("mkdir {}: {e}", out.display()),
+    })?;
     let passphrase = passphrase.as_deref().map(without_line_ending);
     let mut copy = CopyOut {
         out,
