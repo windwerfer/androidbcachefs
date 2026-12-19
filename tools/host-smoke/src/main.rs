@@ -11,8 +11,7 @@
 //! behind a fault source (`fault`) that counts its reads; `--gone-after N` makes that source gone
 //! from its read N on. Both print `# source reads: N` at the end, and `, gone` if it went.
 //!
-//! usage: abfs-host-smoke [--max-bytes N] [--manifest FILE] [--passphrase-file FILE]
-//!        [--by-path | --count-reads | --gone-after N] IMAGE OUTDIR
+//! The command line: [`USAGE`].
 
 use std::ffi::{CString, OsString};
 use std::fs;
