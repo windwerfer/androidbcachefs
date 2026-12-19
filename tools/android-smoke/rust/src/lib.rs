@@ -12,8 +12,8 @@
 use std::any::Any;
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
-use std::os::fd::AsRawFd;
-use std::panic::{self, UnwindSafe};
+use std::os::fd::{AsRawFd, RawFd};
+use std::panic::{self, AssertUnwindSafe, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use abfs_block_source::FileSource;
 use abfs_smoke_walk::{Manifest, NamedSource, Result};
-use jni_sys::{JNIEnv, jclass, jint, jsize, jstring};
+use jni_sys::{JNIEnv, jclass, jsize, jstring};
 
 /// The logcat tag scripts/android-smoke.sh filters on.
 const TAG: &CStr = c"abfs-smoke";
@@ -32,7 +32,8 @@ const RESULT: &str = "result.manifest";
 const ERROR: &str = "result.error";
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
-/// image takes, so only a hung engine reaches it.
+/// image takes, so only a hung engine reaches it. Longer than scripts/android-smoke.sh's
+/// `TIMEOUT_S` on purpose: this guards the app against a hung engine, that is the test's own budget.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
@@ -101,10 +102,14 @@ fn run_smoke(dir: &Path) -> String {
     format!("{name}\n\n{text}")
 }
 
-/// The manifest of [`IMAGE`] in @dir, or the error's text for [`ERROR`].
+/// The manifest of [`IMAGE`] in @dir, or the error's text for [`ERROR`]. The block source is made
+/// here, on the calling thread, while @image is open; the engine thread gets the source, never the
+/// descriptor's number.
 fn read_image_in(dir: &Path) -> Result<Vec<u8>> {
     let image = File::open(dir.join(IMAGE)).map_err(|e| format!("opening {IMAGE}: {e}"))?;
-    unpoisoned(|| read_tree(image.as_raw_fd())).map_err(|e| format!("engine: {e}"))
+    image_source(image.as_raw_fd())
+        .and_then(|(source, identity)| read_tree(source, identity))
+        .map_err(|e| format!("engine: {e}"))
 }
 
 /// @bytes into @dir/@name, written whole to `@name.tmp` and then renamed: the script never sees
@@ -115,13 +120,20 @@ fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     fs::rename(&tmp, dir.join(name)).map_err(|e| format!("renaming {} to {name}: {e}", tmp.display()))
 }
 
-/// A request to the engine thread: the descriptor, and where the manifest goes.
-type Job = (jint, mpsc::SyncSender<Result<Vec<u8>>>);
+/// A request to the engine thread.
+struct Job {
+    /// The image: a source with a descriptor of its own, so the caller's may close at any time.
+    source: NamedSource,
+    /// The image's device and inode ([`FileSource::identity`]).
+    identity: (u64, u64),
+    /// Where the manifest, or the error, goes.
+    reply: mpsc::SyncSender<Result<Vec<u8>>>,
+}
 
-/// The manifest of the image open on @fd, read on the engine thread: one thread of this library's
-/// that never exits, because the engine's set-up registers its thread with RCU for good and a JVM
-/// thread may exit (docs/pitfalls.md).
-fn read_tree(fd: jint) -> Result<Vec<u8>> {
+/// The manifest of @source, read on the engine thread: one thread of this library's that never
+/// exits, because the engine's set-up registers its thread with RCU for good and a JVM thread may
+/// exit (docs/pitfalls.md).
+fn read_tree(source: NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
     static ENGINE: OnceLock<std::result::Result<mpsc::Sender<Job>, String>> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
@@ -132,8 +144,8 @@ fn read_tree(fd: jint) -> Result<Vec<u8>> {
             .map_err(|e| format!("starting the engine thread: {e}"))
     });
     let engine = engine.as_ref().map_err(Clone::clone)?;
-    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    engine.send((fd, reply_tx))
+    let (reply, reply_rx) = mpsc::sync_channel(1);
+    engine.send(Job { source, identity, reply })
         .map_err(|_| "the engine thread is gone".to_string())?;
     match reply_rx.recv_timeout(REPLY_TIMEOUT) {
         Ok(result) => result,
@@ -149,23 +161,38 @@ fn read_tree(fd: jint) -> Result<Vec<u8>> {
 /// answers every later request with the poisoning.
 fn engine_thread(jobs: mpsc::Receiver<Job>) {
     abfs_smoke_walk::init();
-    for (fd, reply) in jobs {
-        let result = unpoisoned(|| read_image(fd));
-        if reply.send(result).is_err() {
-            // The caller stopped waiting (REPLY_TIMEOUT): there is nobody to tell.
+    for Job { source, identity, reply } in jobs {
+        let name = source.name.to_string_lossy().into_owned();
+        // A panic poisons the engine, and the source is dropped without another read: it may be
+        // left in any state.
+        let result = unpoisoned(AssertUnwindSafe(|| read_image(&source, identity)));
+        if let Err(mpsc::SendError(late)) = reply.send(result) {
+            let outcome = match late {
+                Ok(manifest) => format!("a manifest of {} bytes", manifest.len()),
+                Err(e) => format!("the error: {e}"),
+            };
+            log(Priority::Error, &format!(
+                "{name}: answered after the caller stopped waiting ({} s), nobody took {outcome}",
+                REPLY_TIMEOUT.as_secs()
+            ));
         }
     }
 }
 
-/// The manifest of the image open on @fd (tools/smoke-walk's [`Manifest`]), read through a block
-/// source: the file behind @fd opened again read-only (`FileSource::from_fd`, decision D7), named
-/// `fd:N` in errors. @fd stays the caller's: neither kept nor closed. Runs on the engine thread only.
-fn read_image(fd: jint) -> Result<Vec<u8>> {
+/// The image open on @fd as a block source: the file behind @fd opened again read-only
+/// (`FileSource::from_fd`, decision D7), with a descriptor of its own, named `fd:N` in errors; and
+/// its identity. @fd stays the caller's: neither kept nor closed.
+fn image_source(fd: RawFd) -> Result<(NamedSource, (u64, u64))> {
     let file = FileSource::from_fd(fd).map_err(|e| e.to_string())?;
     let identity = file.identity();
-    let name = CString::new(format!("fd:{fd}")).map_err(|_| "a source name has a NUL".to_string())?;
+    let name = CString::new(format!("fd:{fd}")).expect("a formatted number has no NUL");
+    Ok((NamedSource { name, source: Arc::new(file) }, identity))
+}
+
+/// The manifest of @source (tools/smoke-walk's [`Manifest`]). Runs on the engine thread only.
+fn read_image(source: &NamedSource, identity: (u64, u64)) -> Result<Vec<u8>> {
     let mut manifest = Manifest::default();
-    abfs_smoke_walk::read_source(&NamedSource { name, source: Arc::new(file) }, identity, None, &mut manifest)?;
+    abfs_smoke_walk::read_source(source, identity, None, &mut manifest)?;
     Ok(manifest.into_bytes())
 }
 
@@ -281,8 +308,39 @@ mod tests {
 
     #[test]
     fn unwritable_directory_is_reported_on_screen() {
-        let dir = scratch("gone").join("not-there");
-        let shown = run_smoke(&dir);
+        let base = scratch("gone");
+        let shown = run_smoke(&base.join("not-there"));
         assert!(shown.starts_with("writing ") && shown.contains("result.error.tmp: "), "{shown:?}");
+        fs::remove_dir_all(&base).expect("cleaning up");
+    }
+
+    /// The source a job carries reads the image after the caller's descriptor is closed and its
+    /// number is open on another file (when the lowest free number comes back to it): it never
+    /// goes back to the number.
+    #[test]
+    fn image_source_outlives_the_callers_descriptor() {
+        use std::os::unix::fs::MetadataExt;
+        fn sendable<T: Send + 'static>() {}
+        sendable::<Job>();
+
+        let dir = scratch("owned");
+        let bytes: Vec<u8> = (0..4096u32).map(|i| i as u8).collect();
+        fs::write(dir.join(IMAGE), &bytes).expect("an image");
+        fs::write(dir.join("other"), vec![0xffu8; 4096]).expect("another file");
+
+        let image = File::open(dir.join(IMAGE)).expect("opening the image");
+        let fd = image.as_raw_fd();
+        let (source, identity) = image_source(fd).expect("a source");
+        drop(image);
+        let other = File::open(dir.join("other")).expect("opening the other file");
+
+        assert_eq!(source.name.to_str(), Ok(format!("fd:{fd}").as_str()));
+        let meta = fs::metadata(dir.join(IMAGE)).expect("the image's metadata");
+        assert_eq!(identity, (meta.dev(), meta.ino()));
+        let mut buf = vec![0u8; bytes.len()];
+        source.source.read_at(0, &mut buf).expect("reading the image");
+        assert_eq!(buf, bytes);
+        drop(other);
+        fs::remove_dir_all(&dir).expect("cleaning up");
     }
 }
