@@ -9,6 +9,8 @@
 #   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
 #               OUTDIR/passphrase, a fixed test passphrase that protects nothing
 #   many        the smoke tree and 10 000 small files in one directory
+#   usb-stick   the smoke tree and a large file: OUTDIR/tree and usb-stick.manifest are what the
+#               owner puts on the test stick (docs/usb-stick.md); this script writes only files
 # usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]
 #        (KIND defaults to smoke, OUTDIR to $ABFS/images/KIND; ABFS defaults to /var/tmp/abfs)
 set -euo pipefail
@@ -35,6 +37,7 @@ case "$KIND" in
   # unwrapped, the tree copied, then the passphrase set.
   encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
   many) FORMAT_OPTS=() ;;
+  usb-stick) FORMAT_OPTS=(); IMAGE_MIB=256 ;;
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
 esac
 
@@ -82,6 +85,9 @@ if kind == "many":
     # One directory over many btree nodes of dirents; each file holds its own name.
     for i in range(10000):
         put("many/file-%05d" % i, b"file %d\n" % i)
+if kind == "usb-stick":
+    # Many full-size USB reads in a row, over many of the engine's extents; an odd length.
+    put("large-128m.bin", noise("large-128m", (128 << 20) + 4097))
 EOF
 
 IMG=$OUT/$KIND.img

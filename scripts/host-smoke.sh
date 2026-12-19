@@ -6,7 +6,10 @@
 # that the engine opening it by its path reads the same; make the source gone mid-walk, which
 # must give an error, not a crash; then feed hostile copies of it to the engine, which must
 # give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
-# directory cycle), which must give an error. Exits non-zero on any failure.
+# directory cycle), which must give an error. Every image is also read as a USB stick of 512- and
+# 4096-byte blocks (plan-goal5 S3: tools/usb-sim's simulated device, SCSI over Bulk-Only Transport,
+# the commands on the read-only allow-list); the stick gone mid-walk, a clean error; a walk through
+# faults it recovers from, the same tree. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
@@ -105,6 +108,39 @@ check_read() {
   fi
 }
 
+# The opcodes the read-only allow-list holds (plan-goal5 2.2): TEST UNIT READY, REQUEST SENSE,
+# INQUIRY, READ CAPACITY(10), READ(10), READ(16), SERVICE ACTION IN(16) (READ CAPACITY(16)).
+USB_ALLOWED="0x00 0x03 0x12 0x25 0x28 0x88 0x9e"
+# check_usb NAME DIR: the summary of what the simulated stick saw (the harness's `# usb:` line in
+# DIR/listing) names only allow-listed opcodes and no refused command; sets usb_line to it.
+check_usb() {
+  local name=$1 op ops bad=
+  usb_line=$(grep -m 1 '^# usb: ' "$2/listing" || true)
+  if [ -z "$usb_line" ]; then
+    problem "$name: no '# usb:' summary in $2/listing"
+    return
+  fi
+  read -ra ops <<< "$(sed -n 's/.* opcodes \([0-9a-fx ]*\), .*/\1/p' <<< "$usb_line")"
+  for op in "${ops[@]}"; do
+    grep -qw -- "$op" <<< "$USB_ALLOWED" || bad="$bad $op"
+  done
+  if [ -n "$bad" ] || ! grep -q ', refused 0,' <<< "$usb_line"; then
+    problem "$name: a command off the allow-list ($bad) or refused: $usb_line"
+  else
+    echo "host-smoke: $name: ok: commands within the allow-list: ${usb_line#\# usb: }"
+  fi
+}
+# check_read_usb NAME IMAGE EXPECT DIR [HARNESS_OPTION...]: check_read through a USB stick of
+# 512- and of 4096-byte blocks, into DIR-512 and DIR-4096, and check_usb on each.
+check_read_usb() {
+  local name=$1 img=$2 expect=$3 dir=$4 bs
+  shift 4
+  for bs in 512 4096; do
+    check_read "$name-usb-$bs" "$img" "$expect" "$dir-$bs" --usb "$bs" "$@"
+    check_usb "$name-usb-$bs" "$dir-$bs"
+  done
+}
+
 # The image, read through the engine from a FileSource.
 check_read smoke "$IMG" "$EXPECT" "$OUT/read"
 sed 's/^/  engine: /' "$OUT/read/listing"
@@ -144,13 +180,51 @@ else
   fi
 fi
 
-# The other kinds of image (scripts/make-test-image.sh), each read the same way.
-# kind KIND [HARNESS_OPTION...]: make the image of KIND and check its read.
+# The image as a USB stick (tools/usb-sim): the same tree at 512 and 4096, the manifest byte for
+# byte the one read from the FileSource.
+check_read_usb smoke "$IMG" "$EXPECT" "$OUT/read-usb"
+for bs in 512 4096; do
+  cmp -s "$OUT/read/manifest.rust" "$OUT/read-usb-$bs/manifest.rust" \
+    || problem "smoke-usb-$bs: the manifest through USB differs from the manifest by source"
+done
+# The stick through faults a read recovers from (tools/host-smoke's usb::RECOVER: CSW stalls,
+# invalid CSWs, a phase error, a timeout, a unit attention): the same tree, with resets and
+# cleared halts in the device's log.
+check_read smoke-usb-recover "$IMG" "$EXPECT" "$OUT/read-usb-recover" --usb 512 --usb-recover
+check_usb smoke-usb-recover "$OUT/read-usb-recover"
+if grep -q ' resets [1-9][0-9]*, clear halts [1-9]' <<< "$usb_line"; then
+  echo "host-smoke: smoke-usb-recover: ok: reset recovery and cleared halts in the walk"
+else
+  problem "smoke-usb-recover: no reset or no cleared halt in the walk: $usb_line"
+fi
+# The stick unplugged at half the walk's READ commands: a clean error (1), the device gone.
+reads=$(sed -n 's/^# usb: [0-9]* commands, \([0-9]*\) reads,.*/\1/p' "$OUT/read-usb-512/listing")
+if [ -z "$reads" ] || [ "$reads" -lt 2 ]; then
+  problem "usb-gone: the walk's READ commands: '${reads:-none}'"
+else
+  rm -rf "$FAULT/usb-gone"
+  mkdir -p "$FAULT/usb-gone"
+  status=$(run_engine "$IMG" "$FAULT/usb-gone" --usb 512 --usb-gone-after $((reads / 2)))
+  said=$(grep -v '^\s*$' "$FAULT/usb-gone/stderr" | tail -n 1 || true)
+  if [ "$status" -eq 1 ] && grep -q '^# usb: .*, gone$' "$FAULT/usb-gone/listing"; then
+    echo "host-smoke: usb-gone: ok: unplugged at READ $((reads / 2)) of $reads: clean error: $said"
+  else
+    problem "usb-gone: unplugged at READ $((reads / 2)) of $reads: exit $status (expected 1, gone): $said"
+  fi
+  if grep -q "read-only source:" "$FAULT/usb-gone/stderr"; then
+    problem "usb-gone: the engine sent the source a bio that is not a read: $(grep -m 1 "read-only source:" "$FAULT/usb-gone/stderr")"
+  fi
+fi
+
+# The other kinds of image (scripts/make-test-image.sh), each read the same way, from a
+# FileSource and as a USB stick.
+# kind KIND [HARNESS_OPTION...]: make the image of KIND and check its reads.
 kind() {
   local kind=$1 dir=$ABFS/images/$1
   shift
   "$ROOT/scripts/make-test-image.sh" --kind "$kind" "$dir" | tail -n 1
   check_read "$kind" "$dir/$kind.img" "$dir/$kind.manifest" "$dir/read" "$@"
+  check_read_usb "$kind" "$dir/$kind.img" "$dir/$kind.manifest" "$dir/read-usb" "$@"
 }
 # count_listed NAME PATTERN LIST_ARGUMENT...: sets listed to the number of lines of `bcachefs list
 # LIST_ARGUMENT...` that match PATTERN. A failing list is the failure, with its stderr; returns 1.
@@ -197,6 +271,8 @@ mkdir -p "$ENC/read-wrong" "$ENC/read-none"
 expect_refusal wrong-passphrase incorrect_encryption_key "$ENC/encrypted.img" "$ENC/read-wrong" \
   --passphrase-file "$ENC/wrong.passphrase"
 expect_refusal no-passphrase no_encryption_key "$ENC/encrypted.img" "$ENC/read-none"
+# The tree the owner puts on the test stick (docs/usb-stick.md): its image read the same way.
+kind usb-stick
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic
 # (101) or the timeout (124) is a failure.
