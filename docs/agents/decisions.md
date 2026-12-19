@@ -6,6 +6,44 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-19: goal 5, plan-goal5 E1-E13
+
+Owner answers to E1-E13 of [plan-goal5.md](plan-goal5.md) (section 6): all thirteen follow the
+plan's recommendation. E2 and E7 are contract changes the owner accepted; the text of
+[jni-boundary.md](../contracts/jni-boundary.md) and
+[documents-provider.md](../contracts/documents-provider.md) is changed in S7 and S8 (plan section
+5), not before. Reason: the plan's reasons for each.
+
+- **E1 (S1):** Rust talks to the USB device through the `UsbDeviceConnection`'s fd with usbfs
+  ioctls (plan 1.4, A); the jni-boundary USB row stays as it is.
+- **E2 (contract change, S7):** jni-boundary.md: (a) the boundary for goal 5 is hand-written over
+  jni-sys, not uniffi; (b) Java passes the fd only, Rust reads the descriptors and finds the
+  interface and endpoints; (c) the new calls: open a USB device, close, roots, document, children,
+  size, read at offset, status text; (d) Rust throws what Android expects at each entry
+  (`FileNotFoundException` in queries, `ErrnoException(EIO)` in proxy reads,
+  `UnsupportedOperationException`), the contract's error kind in the message.
+- **E3 (S4):** rustix's ioctl API in `usbfs.rs`, rustix a dependency of `tools/block-source` on
+  Android and Linux; no new crate in the lock (checked by `scripts/licences.sh`).
+- **E4 (S2):** the new crates (`usb-sim`, `fs-read`, `android-glue`, `app/rust`) in the `tools/`
+  workspace, the app at `tools/app/`, package `org.androidbcachefs`.
+- **E5 (S8):** `openDocument` gives a descriptor by `StorageManager.openProxyFileDescriptor`.
+- **E6 (S5):** the MVP reads a whole-disk filesystem only; MBR and GPT parsing after goal 5 (G27).
+- **E7 (contract change, S7):** documents-provider.md: a symlink is shown as its target when it is
+  relative and resolves below the root, at most 40 links deep; absolute targets are left out. MIME
+  from the extension in Rust (a small table, `application/octet-stream` otherwise).
+- **E8 (S5, S8):** the Java growth of plan 1.2 is accepted: the smoke activity's USB mode, and in
+  the app `MainActivity`, `UsbVolumes`, `Provider` and the proxy callback; every method one call
+  into Rust; no Java library in the APK; reported by `scripts/licences.sh`.
+- **E9 (S8):** the MVP's UI is a status text written by Rust; no egui in goal 5.
+- **E10 (S8):** no foreground service in the MVP; S9 measures whether the roots survive (G29).
+- **E11 (S8):** a debug-build-only root from an image in the app's files directory, started over
+  adb.
+- **E12 (S5, S9):** the test device: a **Generic USB flash drive, 60 GB, 122,880,000 blocks of 512
+  bytes**, verified empty by the owner. The owner formats it as in plan-goal5 section 3.4; the app
+  only reads it, in S5 and S9. No session writes to it or opens it otherwise (AGENTS 1.2).
+- **E13 (S9, S10):** the sessions in the order of plan section 5; the review S10 runs before goal
+  5 is called met.
+
 ## 2026-12-19: review goal 4, findings 44, 41 and 18
 
 Owner answers to the questions of session goal4-fix-j ([review-goal4](review-goal4.md)).
