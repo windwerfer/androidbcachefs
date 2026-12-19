@@ -247,8 +247,8 @@ impl Usbfs {
             data,
         };
         // SAFETY: BULK takes a usbdevfs_bulktransfer; its data is as this function's contract.
-        let n =
-            unsafe { call::<USBDEVFS_BULK, _>(self.fd.as_fd(), &mut t) }.map_err(transfer_error)?;
+        let n = unsafe { call::<USBDEVFS_BULK, _>(self.fd.as_fd(), &mut t) }
+            .map_err(|e| self.failed("bulk transfer", e))?;
         Ok(n as usize)
     }
 
@@ -277,8 +277,22 @@ impl Usbfs {
         // SAFETY: CONTROL takes a usbdevfs_ctrltransfer; its data points to @data, `length`
         // bytes, for the call.
         let n = unsafe { call::<USBDEVFS_CONTROL, _>(self.fd.as_fd(), &mut t) }
-            .map_err(transfer_error)?;
+            .map_err(|e| self.failed("control transfer", e))?;
         Ok(n as usize)
+    }
+
+    /// @e of a failed @what as the BOT layer takes it; a gone device's errno is printed, as the
+    /// kind does not say which one usbfs gave (G24).
+    fn failed(&self, what: &str, e: Errno) -> TransferError {
+        let err = transfer_error(e);
+        if err == TransferError::Gone {
+            eprintln!(
+                "{}: {what}: {} (device gone)",
+                self.name,
+                std::io::Error::from(e)
+            );
+        }
+        err
     }
 }
 
@@ -337,7 +351,7 @@ impl Transport for Usbfs {
         });
         // SAFETY: CLEAR_HALT takes a pointer to the endpoint address, an unsigned int.
         unsafe { call::<USBDEVFS_CLEAR_HALT, _>(self.fd.as_fd(), &mut ep) }
-            .map_err(transfer_error)?;
+            .map_err(|e| self.failed("clear halt", e))?;
         Ok(())
     }
 
