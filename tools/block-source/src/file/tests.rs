@@ -36,7 +36,7 @@ fn reads_any_range() {
     let file = Scratch::new("any-range", &bytes);
     let src = FileSource::open(&file.0).expect("a regular file");
     assert_eq!(src.size(), 8192);
-    assert_eq!(src.logical_block_size(), 512);
+    assert_eq!(src.logical_block_size(), FILE_BLOCK_BYTES);
     let mut buf = vec![0; 1001];
     src.read_at(4093, &mut buf).expect("a read inside");
     assert_eq!(buf, bytes[4093..5094]);
@@ -142,7 +142,7 @@ fn identity_and_from_fd() {
 fn frees_as_the_engine_needs() {
     fn frees_anytime<T: ?Sized + FreeAnytime + DropAnytime + DropAtomic + NothingToDetach>() {}
     frees_anytime::<FileSource>();
-    let file = Scratch::new("as-dyn", &pattern(512));
+    let file = Scratch::new("as-dyn", &pattern(FILE_BLOCK_BYTES as usize));
     let src: Arc<dyn BlockSource> = Arc::new(FileSource::open(&file.0).expect("a regular file"));
-    assert_eq!(src.size(), 512);
+    assert_eq!(src.size(), u64::from(FILE_BLOCK_BYTES));
 }

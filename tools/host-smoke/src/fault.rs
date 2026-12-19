@@ -67,6 +67,8 @@ mod tests {
     use bcachefs_kernel::util::errno::Errno;
 
     const SIZE: u64 = 1 << 20;
+    /// The logical block `Zeroes` reports, and the length of each read in `gone_is_sticky`.
+    const BLOCK: u32 = 512;
 
     /// SIZE bytes of zeroes, its reads counted.
     struct Zeroes(AtomicU64);
@@ -77,7 +79,7 @@ mod tests {
         }
 
         fn logical_block_size(&self) -> u32 {
-            512
+            BLOCK
         }
 
         fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError> {
@@ -91,10 +93,11 @@ mod tests {
     #[test]
     fn gone_is_sticky() {
         let src = Fault::new(Zeroes(AtomicU64::new(0)), Some(2));
-        let mut buf = [1; 512];
+        let block = u64::from(BLOCK);
+        let mut buf = [1; BLOCK as usize];
         assert_eq!(src.read_at(0, &mut buf), Ok(()));
-        assert_eq!(src.read_at(512, &mut buf), Ok(()));
-        assert_eq!(src.read_at(1024, &mut buf), Err(SourceError::Gone));
+        assert_eq!(src.read_at(block, &mut buf), Ok(()));
+        assert_eq!(src.read_at(2 * block, &mut buf), Err(SourceError::Gone));
         assert_eq!(src.read_at(0, &mut buf), Err(SourceError::Gone));
         assert_eq!((src.reads(), src.inner.0.load(Ordering::Relaxed)), (4, 2));
         assert!(src.gone());
