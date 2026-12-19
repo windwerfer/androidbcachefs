@@ -44,10 +44,11 @@ UTC, at commit d04a178: `scripts/android-smoke.sh` exited 0 twice in a row (logs
 | A normal app (`org.androidbcachefs.smoke`, debug, no root) runs the engine with patches 0004 and 0005 and is not killed by the seccomp filter: no SIGSYS, nothing in the crash buffer, still alive 10 s after its result (gap G1) | android-smoke.sh |
 | The engine opens the image file from the app's files directory (Kotlin opens it read-only, the engine reopens `/proc/self/fd/N`) and reads all 14 entries with the right type, size and sha256, the same manifest as on the host | the manifest comparison in android-smoke.sh |
 | The image's sha256 on the tablet is the same before and after the read | android-smoke.sh |
+| The app without Kotlin (one Java activity of 35 lines, 0 `.kt` files; `app-debug.apk` 10 346 507 bytes; `libabfs_android_smoke.so` exports `Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke`, needs `liblog.so libz.so libdl.so libc.so`) reads the image through the block-source trait (`FileSource::from_fd`, G10 S4): all 14 entries match `smoke.manifest`, the image's sha256 (`695af1ba98d773fd14b36161ee9b835f8e6d4b24b7164f7fc9f04ad451b83157`) is unchanged, the app is uninstalled with its image and results | android-smoke.sh exit 0, tablet `HA2A7MWP` (Lenovo TB336FU, Android 16, API 36, arm64-v8a), 2026-12-19 06:25:22Z, at ccaa4a1 (log `/var/tmp/abfs/logs/android-smoke-s4-nokotlin.log`) |
 | A wrong hash in the expected manifest makes it fail (exit 1, the line shown in the diff) | `scripts/android-smoke.sh --expect` with one changed hash, once (log `/var/tmp/abfs/logs/android-smoke-negative.log`) |
 
 Not proved on Android: hostile images, encrypted images (the keyring path of 0005 is not reached
-by an unencrypted image), the block-source trait (G10), API 29 to 35.
+by an unencrypted image), USB block devices (goal 5), API 29 to 35.
 
 ## Host smoke test
 
@@ -75,7 +76,7 @@ Again exit 0 at b93e34a (linux-keyutils 0.2.6) and at 561fa29 (the walk moved to
 | A wrong hash in the expected manifest makes it fail (exit 1, the line shown in the diff) | `scripts/host-smoke.sh --expect` with one changed hash, once (log `/var/tmp/abfs/logs/host-smoke-negative.log`) |
 
 The image's own bytes differ from run to run (format is not byte-reproducible); its contents and
-manifest do not. Not proved: the syscalls the read path issues (G13); the trait on Android (G10 S4, built, not run on the tablet). Android: see [Android smoke test](#android-smoke-test).
+manifest do not. Not proved: the syscalls the read path issues (G13). Android: see [Android smoke test](#android-smoke-test).
 
 ## Lint
 

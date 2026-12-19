@@ -69,8 +69,9 @@ Withdrawn: it concerned tooling outside this repository.
   `tools/Cargo.toml` still needs the num-traits entry ([works](works.md#upstream-canary)).
 
 ## G10: how the engine reads from a block source
-- **Status:** open: S1-S4 built, the host reads through the trait (roadmap goal 2 met); Android
-  (S4) built, not run on the tablet.
+- **Status:** open for USB only: S1-S4 built; the host reads through the trait (roadmap goal 2
+  met); Android (S4) proved on the tablet 2026-12-19 at ccaa4a1 ([works](works.md)). A USB
+  source (goal 5) is still to come.
 - **Measured** (`scripts/host-smoke.sh`, [works](works.md)): the engine opens an image file by
   path itself and reads it correctly. `OpenFs::open` reaches `open_by_path` in
   `os/linux_user/blkdev.rs` from `read_super_and_backups` in `fs/sb/io.rs`, which asks for
@@ -101,7 +102,7 @@ Withdrawn: it concerned tooling outside this repository.
   `tools/block-source` (`FileSource`), smoke-walk's one constructor; host-smoke reads every image
   through `FileSource` ([works](works.md#host-smoke-test)). S4 built: the app's `read_image(fd)`
   opens `FileSource::from_fd(fd)` (D7, `/proc/self/fd/N` reopened read-only; the caller's
-  descriptor untouched) and walks it with `read_source`; not run on the tablet. The engine's flush
+  descriptor untouched) and walks it with `read_source`; proved on the tablet 2026-12-19 (android-smoke.sh, 14 entries). The engine's flush
   is an empty write with `REQ_PREFLUSH`; patch 0009 completes it on a source as a flush (D6), a
   write with data stays refused.
 - File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
