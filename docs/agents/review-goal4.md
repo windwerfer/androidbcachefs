@@ -18,6 +18,9 @@ Counts: **1 must, 11 should, 34 nit** (46). Per area: android-smoke Rust 1/1/5, 
 block-source 0/2/2, host-smoke 0/0/4, Java and Gradle 0/1/5, scripts 0/2/9, Rust formatting 0/1/0,
 patches 0/2/2.
 
+Open after the fix sessions (2026-12-19): **0 must, 1 should, 1 nit** (2): 18 (session E), 45
+(session K). Deferred or recorded, not fixed: 14 (G11), 27 and 29 (G21).
+
 ## Findings
 
 ### tools/android-smoke/rust (the JNI library)
@@ -185,7 +188,8 @@ patches 0/2/2.
 41. **nit** · `lib.sh:1-5`, `android-env.sh:1-4`, `android-toolchain.sh:1-8` · rule 7 wording.
     Sourced files rightly have no `#!/bin/bash` or `set -euo pipefail` (they take the caller's)
     and two have no usage line; rule 7 does not say sourced files differ. Contract wording, not
-    code: see *For the owner*.
+    code: see *For the owner*. **Fixed** in bf0fdfc (owner decision 2026-12-19: rule 7 says what
+    a sourced file carries; `lib.sh` and `android-env.sh` name what they set).
 
 ### Rust formatting (all of tools/)
 
@@ -207,18 +211,20 @@ patches 0/2/2.
     (`/// Its block in bytes.` on `block_size`, `/// How many blocks it has.` on `blocks`,
     `/// The device it reads.` on `inner`, `/// Its block source, if it was opened from one.` on
     `source`). Fix: a comment pass on 0006-0009 against upstream's list, re-exported. (J)
+    **Fixed** in 3a3467b.
 44. **should** · `patches/0006-...patch:510-512, 75-82` · rule 5. Bad geometry is reported as
     `OutOfRange { offset: 0, len: block_size, size }`, whose text is "read of 512 bytes at 0 is
     outside the source's 0 bytes": an empty image file gives "x: not a block source: read of 512
     bytes at 0 is outside the source's 0 bytes". choices.md (2026-12-17) chose "no new error
     kind"; the message's cost was not weighed. Fix: a `Geometry { size, block_size }` variant
-    (errno `EINVAL`) in 0006. (J)
+    (errno `EINVAL`) in 0006. (J) **Fixed** in 3a3467b ("bad geometry: 0 bytes in blocks of
+    512"); the contract's error table in bf0fdfc (owner decision 2026-12-19).
 45. **nit** · `0007` (supertraits on 0006's traits), `0009` (0006's flush rule) · upstream *Code
     style* ("clean and orthogonal"). Two later patches change what 0006 adds; kept apart on
     purpose for review (choices.md). Fix: fold them into 0006 when the series is offered
     upstream, not before. (K)
 46. **nit** · `0009-...patch:68` · upstream *Code style* ("if something only has one caller,
-    inline it"). `empty_preflush()` has one caller. (J)
+    inline it"). `empty_preflush()` has one caller. (J) **Fixed** in 3a3467b.
 
 ## Not findings
 
