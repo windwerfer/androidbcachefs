@@ -1,6 +1,6 @@
 # Block-source contract
 
-> **Status:** draft · **Last updated:** 2026-12-18
+> **Status:** draft · **Last updated:** 2026-12-19
 
 A block source is where the engine's bytes come from. There are two:
 
@@ -77,6 +77,7 @@ A source's constructor and its *read at* return a `Result`. The error says which
 | `Gone` | the file or the USB device is no longer there (unplugged) | `ENODEV` |
 | `Timeout` | the device did not answer in time | `EIO` |
 | `Refused` | the device or the system refused access (USB permission, SELinux) | `EACCES` |
+| `Geometry` | the size, block size or transfer limit is not a source's | `EINVAL` |
 
 - The errno mapping is in one function. The engine above sees only the errno; the app sees the kind
   and the message.
@@ -96,6 +97,7 @@ A source's constructor and its *read at* return a `Result`. The error says which
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 44) | Error model: the `Geometry` kind |
 | 2026-12-18 | 2026-12-17, D1, D2, D8 | Size and block size plain values, close is drop; Read-only in layers (factual correction); intro and Checks factual |
 | 2026-12-17 | none: the brief (review R22), see HANDOFF "For the owner" | Read-only: it rests on one constructor |
 | 2026-12-15 | "the contracts, first version" | First version |

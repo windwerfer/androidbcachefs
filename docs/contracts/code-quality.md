@@ -55,7 +55,8 @@ This is the bar for every change, and for judging what is already there.
    source, no SCSI command that changes the medium, no journal replay that writes back.
 7. **Shell scripts:** `#!/bin/bash`, `set -euo pipefail`, an SPDX line and a usage line at the
    top; downloads are checked against a pinned sha256; nothing outside the repo and
-   `/var/tmp/abfs` is written.
+   `/var/tmp/abfs` is written. A sourced file differs: it carries `# shellcheck shell=bash`, an
+   SPDX line and what it sets, and no shebang or `set` (it runs in its caller's shell).
 
 ## Rules for the Java glue
 
@@ -95,6 +96,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 41) | Rule 7: sourced files |
 | 2026-12-19 | factual correction | *Gates*: rustfmt on `tools/` (review-goal4 finding 42) |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Rules for Kotlin become rules for the Java glue |
 | 2026-12-17 | factual correction | *Gates*: the lint gate (clippy, shellcheck) |

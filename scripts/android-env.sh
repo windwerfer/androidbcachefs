@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Environment to build for aarch64-linux-android; source it. The variables are
-# per target, so host builds in the same shell are unaffected.
+# per target, so host builds in the same shell are unaffected. Sets what lib.sh and
+# $ABFS/env.sh set, SYSROOT, and exports the target's pkg-config and bindgen variables.
 
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

@@ -6,6 +6,20 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-19: review goal 4, findings 44, 41 and 18
+
+Owner answers to the questions of session goal4-fix-j ([review-goal4](review-goal4.md)).
+
+- **Finding 44:** the block-source contract's error table gains a sixth kind, `Geometry` (the
+  size, block size or transfer limit is not a source's; `EINVAL`), matching patch 0006. Reason:
+  the contract says the error names its kind, and a bad geometry is not an out-of-range read.
+- **Finding 41:** code-quality rule 7 says how sourced shell files differ: `# shellcheck
+  shell=bash`, an SPDX line and what they set; no shebang or `set`. Reason: they run in the
+  caller's shell, which already has both.
+- **Finding 18:** engine stderr goes to logcat inside the JNI library, with `libc` or `rustix` as
+  a direct dependency of our crate (both already in the engine's tree, MIT/Apache-2.0). Reason:
+  the engine's messages are otherwise lost on Android. Implemented by its own session (E).
+
 ## 2026-12-17: drop Kotlin; the app side is Rust, egui for real UI, minimal Java glue
 
 Kotlin is dropped completely. The app side is Rust, with egui for real UI later, plus minimal Java
