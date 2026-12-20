@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # The lint gate: rustfmt (`cargo fmt --check`, tools/rustfmt.toml) and clippy on the tools/
-# workspace (every target, warnings are errors), and shellcheck on scripts/*.sh. shellcheck
-# (GPL-3.0, a development tool, never shipped) is downloaded once at a pinned sha256 into
-# $ABFS/toolchain, for Linux x86_64 only.
+# workspace (every target, warnings are errors; abfs-app once more with its feature debug-image),
+# and shellcheck on scripts/*.sh. shellcheck (GPL-3.0, a development tool, never shipped) is
+# downloaded once at a pinned sha256 into $ABFS/toolchain, for Linux x86_64 only.
 # usage: scripts/lint.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,7 +26,9 @@ echo "lint: ok: rustfmt on tools/"
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
 (cd "$ROOT/tools" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo clippy --locked --workspace --all-targets --quiet -- -D warnings)
-echo "lint: ok: clippy on tools/"
+# The debug build's JNI call (decision E11) is behind a feature the workspace run leaves off.
+(cd "$ROOT/tools" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo clippy --locked -p abfs-app --features debug-image --all-targets --quiet -- -D warnings)
+echo "lint: ok: clippy on tools/ (and abfs-app with debug-image)"
 
 cd "$ROOT"
 scripts=(scripts/*.sh)

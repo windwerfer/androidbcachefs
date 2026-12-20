@@ -6,6 +6,15 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-20: a debug-only JNI call for E11's image root
+
+Owner decision (Thomas, given in the brief of session g5-s8-provider): the contract change to
+[jni-boundary.md](../contracts/jni-boundary.md) for E11's debug-build-only image root is approved.
+A JNI call opens an image file as a root; it exists in debug builds only and is absent from release
+builds; jni-boundary.md marks and documents it as debug-only, with a revision-history row. Reason:
+E11 (2026-12-19) asks for a root from an image so the provider is tested on the tablet without a
+stick, and the boundary had no call to open an image file.
+
 ## 2026-12-19: goal 5, plan-goal5 E1-E13
 
 Owner answers to E1-E13 of [plan-goal5.md](plan-goal5.md) (section 6): all thirteen follow the

@@ -16,6 +16,7 @@ From Java to Rust:
 | What | How |
 |---|---|
 | The smoke test (goal 3) | the app's files directory, a path; Rust opens `smoke.img` in it read-only |
+| An image file to open, **debug builds only** (decision E11) | the app's files directory and a plain file name in it; Rust opens that file read-only |
 | A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the device's name, nothing else: Rust reads the descriptors and finds the interface and endpoints |
 | A key for an encrypted filesystem | the key bytes; the engine never asks the keyring ([decisions](../agents/decisions.md), 2026-12-15) |
 | A request on an open filesystem | a root id or a document id, the projection (column names), and for reads an offset, a length and the buffer |
@@ -44,7 +45,13 @@ mutable state. Adding a kind of call is a change to this contract.
 | `Provider.document(id, projection)`, `Provider.children(id, projection)` | a document's row; a directory's shown entries | `FileNotFoundException` |
 | `Provider.open(id, mode)` | a regular file's size, for a proxy descriptor | `UnsupportedOperationException` for any mode but `"r"`, else `FileNotFoundException` |
 | `Provider.read(id, offset, size, data)` | up to `size` bytes into `data`; the count | `ErrnoException(EIO)` |
+| `DebugImageActivity.openImage(filesDir, name)`, **debug builds only** | open the image file, register its filesystem; text: its root id or the error | nothing: errors are text |
 | `SmokeActivity.runSmoke`, `runUsbSmoke`, `usbNotOpened` (the smoke app) | the smoke test, its USB mode, why no stick opened; text | nothing: errors are text |
+
+**Debug-only** (owner decision 2026-12-20, for E11's image root): `openImage` exists only in the
+debug APK. Its Java class is in the debug source set and its Rust export behind the cargo feature
+`debug-image`, which only the debug APK's library is built with; the release APK has neither. No
+release build may open an image file through the boundary.
 
 ## Ownership
 
@@ -105,6 +112,7 @@ run (plan-goal5 S8).
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | "a debug-only JNI call for E11's image root" (owner, 2026-12-20) | *What crosses* and *The calls*: `DebugImageActivity.openImage`, debug builds only; *Debug-only* (new): how it is kept out of release builds |
 | 2026-12-20 | E2 (owner, 2026-12-19) | Hand-written JNI over jni-sys, not uniffi; Java passes the USB fd only, Rust finds the interface and endpoints; *The calls* (new); Rust throws the exception Android expects at each entry, the kind in its message; roots and documents by id instead of handles; *Checks*: the host tests |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Java glue instead of Kotlin; the smoke test's call passes the files directory and returns text |
 | 2026-12-16 | factual correction | *Checks*: the Android smoke test exists and is the check |

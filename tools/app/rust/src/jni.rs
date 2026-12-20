@@ -11,6 +11,7 @@
 //! | `UsbVolumes` | `String open(int fd, String device)`, `void close(String rootId)` |
 //! | `MainActivity` | `String status()` |
 //! | `Provider` | `Cursor roots(String[] projection)`, `Cursor document(String id, String[] projection)`, `Cursor children(String id, String[] projection)`, `long open(String id, String mode)`, `int read(String id, long offset, int size, byte[] data)` |
+//! | `DebugImageActivity` (debug builds only: the feature `debug-image`) | `String openImage(String filesDir, String name)` |
 
 use std::ffi::CStr;
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -313,6 +314,37 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
     if let Err(e) = closed {
         env.throw(Throw::Io, &e);
     }
+}
+
+/// `DebugImageActivity.openImage(String filesDir, String name): String`, debug builds only
+/// (decision E11, owner decision 2026-12-20; built with the feature `debug-image`, which the
+/// release library lacks): the image file @name in @filesDir opened read-only and registered; the
+/// text for the screen, its root id or the error. Throws nothing: errors are text.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @files_dir and @name are null or strings.
+#[cfg(feature = "debug-image")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_DebugImageActivity_openImage(
+    env: *mut JNIEnv,
+    _class: jclass,
+    files_dir: jstring,
+    name: jstring,
+) -> jstring {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let opened = env
+        .rust_string(files_dir, "files directory")
+        .and_then(|dir| {
+            let name = env.rust_string(name, "image name")?;
+            caught(|| api::open_image(std::path::Path::new(&dir), &name))
+                .map(|root| format!("Opened image:{name}: root {root}"))
+        });
+    let text = opened.unwrap_or_else(|e| {
+        log(Priority::Error, &e.to_string());
+        e.to_string()
+    });
+    env.string(&text).unwrap_or(ptr::null_mut())
 }
 
 /// `MainActivity.status(): String`: the text for the screen. Throws nothing of its own.

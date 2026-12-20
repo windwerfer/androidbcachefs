@@ -6,8 +6,10 @@ use std::cell::RefCell;
 use std::ffi::CString;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::NamedSource;
 
 use crate::error::{AppError, Kind, Result};
@@ -85,6 +87,40 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
     open_source(dev, name)
 }
 
+/// The image file @name in the directory @dir (the app's files directory) opened read-only and its
+/// filesystem registered, named `image:NAME`; its root id. @name is a plain file name: no `/`,
+/// not `.` or `..`, not empty. For the debug build's image root only (decision E11; its JNI call
+/// is built with the feature `debug-image`).
+pub fn open_image(dir: &Path, name: &str) -> Result<String> {
+    check_image_name(name)?;
+    let device = format!("image:{name}");
+    let source = FileSource::open(&dir.join(name)).map_err(|e| {
+        let kind = match &e {
+            FileOpenError::Io(..) => Kind::NotFound,
+            FileOpenError::NotRegularFile(_) => Kind::Unsupported,
+            FileOpenError::Geometry(..) => Kind::Geometry,
+        };
+        AppError::new(kind, format!("{device}: {e}"))
+    });
+    let dev = NamedSource {
+        name: CString::new(device.clone())
+            .map_err(|_| AppError::new(Kind::Unsupported, "the image's name has a NUL"))?,
+        source: Arc::new(remembered(source)?),
+    };
+    open_source(dev, device)
+}
+
+/// Ok if @name names a file in the files directory itself.
+fn check_image_name(name: &str) -> Result<()> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        return Err(AppError::new(
+            Kind::Unsupported,
+            format!("image {name:?}: a plain file name in the app's files directory only"),
+        ));
+    }
+    Ok(())
+}
+
 /// The volume @root_id closed and its root removed.
 pub fn close(root_id: String) -> Result<()> {
     on_engine(move |r| r.close(&root_id))
@@ -141,4 +177,30 @@ pub fn status() -> String {
         lines.push(format!("Last failure: {e}"));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_names_stay_in_the_files_directory() {
+        for bad in ["", ".", "..", "../smoke.img", "a/b", "/smoke.img", "a\0b"] {
+            assert_eq!(
+                check_image_name(bad).unwrap_err().kind,
+                Kind::Unsupported,
+                "{bad:?}"
+            );
+        }
+        for good in ["smoke.img", "..img", "a b.img"] {
+            check_image_name(good).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_missing_image_is_not_found() {
+        let e = open_image(Path::new("/nonexistent-abfs-dir"), "smoke.img").unwrap_err();
+        assert_eq!(e.kind, Kind::NotFound);
+        assert!(e.msg.starts_with("image:smoke.img: "), "{e}");
+    }
 }

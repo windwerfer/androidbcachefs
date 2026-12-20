@@ -3,10 +3,10 @@
 //! `FileSource` and through `UsbDisk<UsbSim>` at 512- and 4096-byte blocks: the root's row, every
 //! entry of the tree the smoke image was made from by its rows and its bytes, the symlink shown as
 //! its target, a write mode refused, ids that are not ours not found, a USB device unplugged mid-
-//! read (the volume gone, its root removed), the encrypted image as a locked root, and a closed
-//! volume's documents not found. One test: the registry is the process's. Ignored unless run with
-//! `--ignored`, as it needs the images: scripts/host-smoke.sh makes them and runs this with
-//! `ABFS_APP_IMAGES` set to their directory.
+//! read (the volume gone, its root removed), the encrypted image as a locked root, a closed
+//! volume's documents not found, and the debug build's image root (E11) opened by name. One test:
+//! the registry is the process's. Ignored unless run with `--ignored`, as it needs the images:
+//! scripts/host-smoke.sh makes them and runs this with `ABFS_APP_IMAGES` set to their directory.
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -279,5 +279,9 @@ fn image() {
     }
     check_unplugged(&smoke);
     check_locked(&encrypted);
+    // The debug build's image root (decision E11): the smoke image by its name in its directory.
+    let root = api::open_image(smoke.parent().unwrap(), "smoke.img").unwrap();
+    assert_eq!(root, SMOKE_ROOT);
+    api::close(root).unwrap();
     println!("image: passed");
 }
