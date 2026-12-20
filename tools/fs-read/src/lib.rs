@@ -12,7 +12,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::sync::Once;
 
-use bcachefs_kernel::errcode::BchError;
+use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::Key;
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
@@ -79,32 +79,44 @@ pub fn init() {
     INIT.call_once(bcachefs_kernel::os::shrinker::linux_shrinkers_init);
 }
 
-/// The key that unlocks the encrypted filesystem @label (@dev): derived from @passphrase with the
-/// scrypt parameters in its superblock, as `bcachefs unlock` derives it.
-fn passphrase_key(
+/// The key that unlocks the filesystem @label (@dev), from its superblock: derived from
+/// @passphrase with the scrypt parameters there, as `bcachefs unlock` derives it; none when it is
+/// not encrypted, or its key is stored in the clear. Encrypted under a passphrase and none given
+/// is `no_encryption_key` here, before the open: the engine's open would ask the keyring and then
+/// a prompt (systemd-ask-password with no timeout when stdin is /dev/null), which hangs.
+fn user_key(
     label: &Path,
     dev: DevSpec<'_>,
     opts: &mut OptsGiven,
-    passphrase: &[u8],
-) -> Result<Key> {
+    passphrase: Option<&[u8]>,
+) -> Result<Option<Key>> {
     let sb = read_super_dev(dev, opts, None)
         .map_err(|e| Error::engine(format!("reading the superblock of {}", label.display()), e))?;
-    let crypt = sb.sb().crypt().ok_or_else(|| {
-        Error::new(format!(
+    match (sb.sb().crypt(), passphrase) {
+        (Some(crypt), Some(p)) => crypt
+            .derive_passphrase(p)
+            .map(Some)
+            .map_err(|e| Error::engine(format!("deriving the key of {}", label.display()), e)),
+        (None, Some(_)) => Err(Error::new(format!(
             "{}: a passphrase was given, but the image is not encrypted",
             label.display()
-        ))
-    })?;
-    crypt
-        .derive_passphrase(passphrase)
-        .map_err(|e| Error::engine(format!("deriving the key of {}", label.display()), e))
+        ))),
+        (Some(crypt), None) if crypt.key().is_encrypted() => Err(Error::engine(
+            format!(
+                "opening {}: encrypted, and no passphrase was given",
+                label.display()
+            ),
+            Errcode::no_encryption_key.into(),
+        )),
+        (_, None) => Ok(None),
+    }
 }
 
 /// The engine opened read-only on @devs, the one place its options are made (block-source.md,
 /// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
 /// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
-/// from @passphrase, handed to the engine's open: no keyring is asked (docs/gaps.md G1). @label
-/// names the filesystem in errors.
+/// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
+/// G1); without one it is refused ([`user_key`]). @label names the filesystem in errors.
 fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<OpenFs> {
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
@@ -113,9 +125,7 @@ fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> R
     let first = *devs
         .first()
         .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
-    let key = passphrase
-        .map(|p| passphrase_key(label, first, &mut opts, p))
-        .transpose()?;
+    let key = user_key(label, first, &mut opts, passphrase)?;
     OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
         .map_err(|e| Error::engine(format!("opening {}", label.display()), e))
 }

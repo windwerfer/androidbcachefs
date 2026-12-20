@@ -167,7 +167,8 @@ Withdrawn: it concerned tooling outside this repository.
   superblock is read from the backup (`successful read from backup`) and gives the right tree, and
   the copy stays unchanged.
 - It also has two hostile trees in images of their own, both refused by the walk
-  (`tools/smoke-walk`, `tools/host-smoke`) with a named error: a 1 PiB sparse file (the walk
+  (`tools/smoke-walk`, `tools/host-smoke`) with a named error: a 1 PiB sparse file (8 or 1 TiB
+  where the filesystem caps a file's size, as the hosted runner's ext4 does; the walk
   streams a file through one 1 MiB buffer, so its size is no memory problem; reading it would take
   far too long, so the harness refuses it up front as over its byte budget, `--max-bytes`, default
   64 GiB), and a directory cycle made by editing a dirent in an image without metadata checksums

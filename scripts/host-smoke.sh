@@ -284,7 +284,9 @@ echo "not the passphrase" > "$ENC/wrong.passphrase"
 mkdir -p "$ENC/read-wrong" "$ENC/read-none"
 expect_refusal wrong-passphrase incorrect_encryption_key "$ENC/encrypted.img" "$ENC/read-wrong" \
   --passphrase-file "$ENC/wrong.passphrase"
-expect_refusal no-passphrase no_encryption_key "$ENC/encrypted.img" "$ENC/read-none"
+# Refused by tools/fs-read before the engine's open, which would ask the keyring, then a prompt.
+expect_refusal no-passphrase "no passphrase was given: no_encryption_key" "$ENC/encrypted.img" \
+  "$ENC/read-none"
 # The tree the owner puts on the test stick (docs/usb-stick.md): its image read the same way.
 kind usb-stick
 
@@ -357,12 +359,26 @@ HOSTILE_IMAGE_MIB=64
 
 # A sparse file of 1 PiB: the walk streams it, so memory is no limit, but reading it would take
 # far too long. The harness refuses it up front as over its byte budget (tools/host-smoke,
-# DEFAULT_MAX_BYTES, 64 GiB): proof of no abort and no hang, with a named error.
+# DEFAULT_MAX_BYTES, 64 GiB): proof of no abort and no hang, with a named error. A filesystem
+# that caps a file's size (ext4: 16 TiB, the hosted runner's) gets the largest of the sizes
+# below it takes, all over the budget; none taken skips the case, saying why.
 mkdir -p "$OUT/hostile/huge-file/source"
 echo small > "$OUT/hostile/huge-file/source/small.txt"
-truncate -s 1P "$OUT/hostile/huge-file/source/huge-sparse"
-make_image huge-file
-expect_error huge-file "huge-sparse: size [0-9]+ is over the harness's byte budget"
+huge_size=
+for size in 1P 8T 1T; do
+  if truncate -s "$size" "$OUT/hostile/huge-file/source/huge-sparse" 2> "$OUT/hostile/huge-file/truncate.err"; then
+    huge_size=$size
+    break
+  fi
+  echo "host-smoke: huge-file: a sparse file of $size refused: $(cat "$OUT/hostile/huge-file/truncate.err")"
+done
+if [ -n "$huge_size" ]; then
+  echo "host-smoke: huge-file: a sparse file of $huge_size"
+  make_image huge-file
+  expect_error huge-file "huge-sparse: size [0-9]+ is over the harness's byte budget"
+else
+  echo "host-smoke: SKIP: huge-file: this filesystem takes no sparse file of 1P, 8T or 1T"
+fi
 
 # A directory cycle: the dirent of cycle-top/cycle-mid/cycle-back points back at cycle-top. The
 # image has no metadata checksums, so the dirent's value can be edited in place: d_inum (le64),
