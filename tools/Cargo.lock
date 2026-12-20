@@ -3,14 +3,23 @@
 version = 4
 
 [[package]]
+name = "abfs-android-glue"
+version = "0.1.0"
+dependencies = [
+ "abfs-fs-read",
+ "jni-sys",
+ "rustix",
+]
+
+[[package]]
 name = "abfs-android-smoke"
 version = "0.1.0"
 dependencies = [
+ "abfs-android-glue",
  "abfs-block-source",
  "abfs-smoke-walk",
  "bcachefs-kernel",
  "jni-sys",
- "rustix",
 ]
 
 [[package]]

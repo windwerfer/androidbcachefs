@@ -9,29 +9,26 @@
 //! scripts/usb-smoke.sh): `runUsbSmoke(filesDir, fd, device, walks)` reads a USB stick the same
 //! way, through `Aligned<UsbDisk<Usbfs>>` on the `UsbDeviceConnection`'s descriptor, walked
 //! @walks times (each walk's time logged), and `usbNotOpened` writes why no stick was opened.
-//! Every failure becomes text; no exception is thrown and nothing unwinds into the JVM. The first
-//! panic poisons the engine: that call and every later one fail without running it again (docs/contracts/jni-boundary.md, *Errors*). On Android
-//! the process's stderr, where the engine and the block source write what failed, goes to logcat
-//! under the same tag (gap G22).
+//! Every failure becomes text; no exception is thrown and nothing unwinds into the JVM. The engine
+//! thread, the poison after a panic and logcat (with the process's stderr, gap G22) are
+//! tools/android-glue's.
 
-use std::any::Any;
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
-#[cfg(any(test, target_os = "android"))]
-use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
-use std::panic::{self, AssertUnwindSafe, UnwindSafe};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
+use abfs_android_glue::jni::{from_java, to_java};
+use abfs_android_glue::{Priority, caught, log, log_error};
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
 use abfs_block_source::usb::usbfs::Usbfs;
 use abfs_smoke_walk::{Entry, Manifest, NamedSource, Result, Visit};
 use bcachefs_kernel::os::block_source::Aligned;
-use jni_sys::{JNI_TRUE, JNIEnv, jboolean, jclass, jint, jsize, jstring};
+use jni_sys::{JNI_TRUE, JNIEnv, jboolean, jclass, jint, jstring};
 
 /// The logcat tag scripts/android-smoke.sh filters on.
 const TAG: &CStr = c"abfs-smoke";
@@ -42,196 +39,6 @@ const RESULT: &str = "result.manifest";
 const ERROR: &str = "result.error";
 /// The files directory, as [`from_java`] names it in errors.
 const FILES_DIR: &str = "files directory";
-
-/// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
-/// image takes, so only a hung engine reaches it. Longer than scripts/android-smoke.sh's
-/// `TIMEOUT_S` on purpose: this guards the app against a hung engine, that is the test's own budget.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
-static POISONED: OnceLock<String> = OnceLock::new();
-
-/// @f, with a panic in it caught: it poisons the engine and becomes the call's error.
-fn caught<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
-    panic::catch_unwind(f).unwrap_or_else(|p| {
-        let msg = format!("panic: {}", panic_message(&*p));
-        POISONED.get_or_init(|| msg.clone());
-        Err(format!(
-            "internal error: {msg}; the engine is poisoned, every later call fails"
-        ))
-    })
-}
-
-/// @f, unless the engine is poisoned; see [`caught`].
-fn unpoisoned<T>(f: impl FnOnce() -> Result<T> + UnwindSafe) -> Result<T> {
-    if let Some(first) = POISONED.get() {
-        return Err(format!(
-            "the engine is poisoned by an earlier panic ({first}); restart the app"
-        ));
-    }
-    caught(f)
-}
-
-/// Android's log priorities (`android/log.h`).
-#[derive(Clone, Copy)]
-enum Priority {
-    Info = 4,
-    #[cfg(target_os = "android")]
-    Warn = 5,
-    Error = 6,
-}
-
-#[cfg(target_os = "android")]
-#[link(name = "log")]
-unsafe extern "C" {
-    fn __android_log_write(
-        prio: std::ffi::c_int,
-        tag: *const std::ffi::c_char,
-        text: *const std::ffi::c_char,
-    ) -> std::ffi::c_int;
-}
-
-/// @line to logcat under [`TAG`] (a NUL in it becomes `?`); to stderr off Android.
-fn log(prio: Priority, line: &str) {
-    #[cfg(target_os = "android")]
-    {
-        let text = CString::new(line.replace('\0', "?")).expect("NULs were replaced");
-        // SAFETY: two NUL-terminated strings that outlive the call. The return value says only
-        // whether logd took the line; there is nowhere else to report that.
-        unsafe { __android_log_write(prio as std::ffi::c_int, TAG.as_ptr(), text.as_ptr()) };
-    }
-    #[cfg(not(target_os = "android"))]
-    eprintln!("{} {}: {line}", TAG.to_string_lossy(), prio as i32);
-}
-
-#[cfg(any(test, target_os = "android"))]
-/// The longest text sent to logcat as one entry, in bytes: logd keeps a little over 4000 bytes of
-/// an entry (`LOGGER_ENTRY_MAX_PAYLOAD`, 4068, holds the tag and the text).
-const LOG_TEXT_MAX: usize = 4000;
-#[cfg(any(test, target_os = "android"))]
-/// The longest UTF-8 encoding of one character, in bytes.
-const UTF8_CHAR_MAX: usize = 4;
-
-#[cfg(any(test, target_os = "android"))]
-/// Every line of @input to @sink, until @input ends: without its `\n`, invalid UTF-8 replaced,
-/// empty lines dropped, a line longer than [`LOG_TEXT_MAX`] in pieces (cut before a character
-/// where one starts near the limit), and a last line without `\n` at the end. An error from
-/// @input other than `Interrupted` ends it, after what was read is sent.
-fn forward_lines(mut input: impl Read, mut sink: impl FnMut(&str)) -> io::Result<()> {
-    let mut pending: Vec<u8> = Vec::with_capacity(2 * LOG_TEXT_MAX);
-    let mut buf = [0u8; LOG_TEXT_MAX];
-    loop {
-        let n = match input.read(&mut buf) {
-            Ok(0) => {
-                send_line(&pending, &mut sink);
-                return Ok(());
-            }
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                send_line(&pending, &mut sink);
-                return Err(e);
-            }
-        };
-        pending.extend_from_slice(&buf[..n]);
-        loop {
-            let newline = pending
-                .iter()
-                .take(LOG_TEXT_MAX + 1)
-                .position(|&b| b == b'\n');
-            let (end, next) = match newline {
-                Some(i) => (i, i + 1),
-                None if pending.len() > LOG_TEXT_MAX => {
-                    let cut = piece_end(&pending);
-                    (cut, cut)
-                }
-                None => break,
-            };
-            send_line(&pending[..end], &mut sink);
-            pending.drain(..next);
-        }
-    }
-}
-
-#[cfg(any(test, target_os = "android"))]
-/// Where the first piece of @line, longer than [`LOG_TEXT_MAX`], ends: before the character that
-/// starts last within the limit, or at the limit if none starts near it.
-fn piece_end(line: &[u8]) -> usize {
-    let is_continuation = |b: u8| b & 0b1100_0000 == 0b1000_0000;
-    (LOG_TEXT_MAX + 1 - UTF8_CHAR_MAX..=LOG_TEXT_MAX)
-        .rev()
-        .find(|&cut| !is_continuation(line[cut]))
-        .unwrap_or(LOG_TEXT_MAX)
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn send_line(line: &[u8], sink: &mut impl FnMut(&str)) {
-    if !line.is_empty() {
-        sink(&String::from_utf8_lossy(line));
-    }
-}
-
-/// This process's stderr to logcat from now on, once: a pipe on fd 2, read by a thread of its own
-/// that logs each line (gap G22). The thread writes to logcat only, never to fd 2. If the set-up
-/// fails, stderr stays as it was and one line says why.
-#[cfg(target_os = "android")]
-fn stderr_to_logcat() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if let Err(e) = start_stderr_pump() {
-            log(
-                Priority::Error,
-                &format!("stderr is not sent to logcat: {e}"),
-            );
-        }
-    });
-}
-
-#[cfg(target_os = "android")]
-fn start_stderr_pump() -> io::Result<()> {
-    let (reader, writer) =
-        io::pipe().map_err(|e| io::Error::new(e.kind(), format!("pipe: {e}")))?;
-    let original = Arc::new(
-        rustix::io::fcntl_dupfd_cloexec(io::stderr(), 0)
-            .map_err(|e| io::Error::other(format!("duplicating stderr: {e}")))?,
-    );
-    rustix::stdio::dup2_stderr(&writer)
-        .map_err(|e| io::Error::other(format!("pipe onto stderr: {e}")))?;
-    let thread_original = Arc::clone(&original);
-    thread::Builder::new()
-        .name("abfs-stderr".into())
-        .spawn(move || pump_stderr(reader, &thread_original))
-        .map(drop)
-        .map_err(|e| {
-            let restored = match rustix::stdio::dup2_stderr(&*original) {
-                Ok(()) => "stderr restored".to_string(),
-                Err(r) => format!("restoring stderr failed: {r}"),
-            };
-            io::Error::new(e.kind(), format!("starting the thread: {e}; {restored}"))
-        })
-}
-
-/// The pump's thread: @reader's lines to logcat. Should the pipe fail, the @original stderr comes
-/// back on fd 2 before @reader is closed, so no writer is left blocked on a pipe nobody reads.
-#[cfg(target_os = "android")]
-fn pump_stderr(mut reader: io::PipeReader, original: &std::os::fd::OwnedFd) {
-    let ended = forward_lines(&mut reader, |line| {
-        log(Priority::Warn, &format!("stderr: {line}"))
-    });
-    let restored = rustix::stdio::dup2_stderr(original);
-    let why = match &ended {
-        Ok(()) => "its end".to_string(),
-        Err(e) => format!("an error: {e}"),
-    };
-    let restored = match restored {
-        Ok(()) => "stderr is back where it was".to_string(),
-        Err(e) => format!("restoring stderr failed: {e}"),
-    };
-    log(
-        Priority::Error,
-        &format!("stderr is no longer sent to logcat (the pipe gave {why}); {restored}"),
-    );
-}
 
 /// The smoke test in @dir: read [`IMAGE`], write the outcome, log it; returns the text for the
 /// screen.
@@ -327,81 +134,12 @@ fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
         .map_err(|e| format!("renaming {} to {name}: {e}", tmp.display()))
 }
 
-/// A request to the engine thread.
-struct Job {
-    /// The image: a source with a descriptor of its own, so the caller's may close at any time.
-    source: NamedSource,
-    /// The image file's device and inode ([`FileSource::identity`]); none for a USB device.
-    identity: Option<(u64, u64)>,
-    /// How many times it is walked; at least one.
-    walks: u32,
-    /// Where the manifest, or the error, goes.
-    reply: mpsc::SyncSender<Result<Vec<u8>>>,
-}
-
-/// The manifest of @source, read @walks times on the engine thread: one thread of this library's
-/// that never exits, because the engine's set-up registers its thread with RCU for good and a JVM
-/// thread may exit (docs/pitfalls.md).
+/// The manifest of @source, read @walks times on the engine thread (tools/android-glue's
+/// [`run`](abfs_android_glue::run)): a panic there poisons the engine and becomes the error.
 fn read_tree(source: NamedSource, identity: Option<(u64, u64)>, walks: u32) -> Result<Vec<u8>> {
-    static ENGINE: OnceLock<std::result::Result<mpsc::Sender<Job>, String>> = OnceLock::new();
-    let engine = ENGINE.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        thread::Builder::new()
-            .name("abfs-engine".into())
-            .spawn(move || engine_thread(rx))
-            .map(|_| tx)
-            .map_err(|e| format!("starting the engine thread: {e}"))
-    });
-    let engine = engine.as_ref().map_err(Clone::clone)?;
-    let (reply, reply_rx) = mpsc::sync_channel(1);
-    engine
-        .send(Job {
-            source,
-            identity,
-            walks,
-            reply,
-        })
-        .map_err(|_| "the engine thread is gone".to_string())?;
-    match reply_rx.recv_timeout(REPLY_TIMEOUT) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
-            "no answer from the engine thread within {} s",
-            REPLY_TIMEOUT.as_secs()
-        )),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err("the engine thread is gone".to_string()),
-    }
-}
-
-/// The engine thread: set the engine up once, then serve requests until the process ends. A panic
-/// in one request becomes that request's error and poisons the engine; the thread goes on, and
-/// answers every later request with the poisoning.
-fn engine_thread(jobs: mpsc::Receiver<Job>) {
-    abfs_smoke_walk::init();
-    for Job {
-        source,
-        identity,
-        walks,
-        reply,
-    } in jobs
-    {
-        let name = source.name.to_string_lossy().into_owned();
-        // A panic poisons the engine, and the source is dropped without another read: it may be
-        // left in any state.
-        let result = unpoisoned(AssertUnwindSafe(|| read_walks(&source, identity, walks)));
-        if let Err(mpsc::SendError(late)) = reply.send(result) {
-            let outcome = match late {
-                Ok(manifest) => format!("a manifest of {} bytes", manifest.len()),
-                Err(e) => format!("the error: {e}"),
-            };
-            log(
-                Priority::Error,
-                &format!(
-                    "{name}: answered after the caller stopped waiting ({} s), nobody took {outcome}",
-                    REPLY_TIMEOUT.as_secs()
-                ),
-            );
-        }
-    }
+    abfs_android_glue::run(move || read_walks(&source, identity, walks))
+        .map_err(|e| e.to_string())
+        .and_then(|read| read)
 }
 
 /// The image open on @fd as a block source: the file behind @fd opened again read-only
@@ -480,57 +218,6 @@ impl Visit for Counted {
     }
 }
 
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("(no message)")
-}
-
-/// The Java string @s, @what in errors, or an error if it is null or not valid UTF-16.
-///
-/// # Safety
-/// @env is the JNIEnv of the calling thread, with no exception pending; @s is null or a string.
-unsafe fn from_java(env: *mut JNIEnv, s: jstring, what: &str) -> Result<String> {
-    if s.is_null() {
-        return Err(format!("no {what} (null)"));
-    }
-    // SAFETY: @env points to the JVM's function table; Android's has every JNI 1.6 function.
-    let jni = unsafe { (**env).v1_2 };
-    // SAFETY: a valid env and string.
-    let len = unsafe { (jni.GetStringLength)(env, s) };
-    let mut units =
-        vec![0u16; usize::try_from(len).map_err(|_| "a negative string length".to_string())?];
-    // SAFETY: @units has room for the string's @len UTF-16 units.
-    unsafe { (jni.GetStringRegion)(env, s, 0, len, units.as_mut_ptr()) };
-    String::from_utf16(&units).map_err(|e| format!("the {what} is not valid UTF-16: {e}"))
-}
-
-/// A new Java string holding @s; null with the JVM's exception pending if it has no memory for it.
-///
-/// # Safety
-/// As [`from_java`].
-unsafe fn to_java(env: *mut JNIEnv, s: &str) -> jstring {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    let Ok(len) = jsize::try_from(units.len()) else {
-        // SAFETY: as this function's.
-        return unsafe {
-            to_java(
-                env,
-                &format!(
-                    "a result of {} UTF-16 units is too large for a Java string",
-                    units.len()
-                ),
-            )
-        };
-    };
-    // SAFETY: @env points to the JVM's function table, which has every JNI 1.1 function.
-    let jni = unsafe { (**env).v1_1 };
-    // SAFETY: a valid env, and @units holds @len UTF-16 units.
-    unsafe { (jni.NewString)(env, units.as_ptr(), len) }
-}
-
 /// `SmokeActivity.runSmoke(filesDir: String): String`: the smoke test in @files_dir (see the
 /// crate's documentation); the returned text is for the screen. Throws nothing of its own.
 ///
@@ -542,18 +229,13 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runSm
     _class: jclass,
     files_dir: jstring,
 ) -> jstring {
-    #[cfg(target_os = "android")]
-    stderr_to_logcat();
+    abfs_android_glue::start(TAG);
     // SAFETY: as this function's.
     let shown = match unsafe { from_java(env, files_dir, FILES_DIR) } {
-        Ok(dir) => caught(|| Ok(run_smoke(Path::new(&dir)))).unwrap_or_else(|e| {
-            log(Priority::Error, &e);
-            e
-        }),
-        Err(e) => {
-            log(Priority::Error, &e);
-            e
+        Ok(dir) => {
+            caught(|| run_smoke(Path::new(&dir))).unwrap_or_else(|e| log_error(e.to_string()))
         }
+        Err(e) => log_error(e),
     };
     // SAFETY: as this function's.
     unsafe { to_java(env, &shown) }
@@ -576,8 +258,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runUs
     device: jstring,
     walks: jint,
 ) -> jstring {
-    #[cfg(target_os = "android")]
-    stderr_to_logcat();
+    abfs_android_glue::start(TAG);
     // SAFETY: as this function's.
     let args = unsafe { from_java(env, files_dir, FILES_DIR) }
         // SAFETY: as this function's.
@@ -589,9 +270,9 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_runUs
             // borrowed, never closed here.
             let fd = unsafe { BorrowedFd::borrow_raw(fd) };
             caught(AssertUnwindSafe(|| {
-                Ok(run_usb_smoke(Path::new(&dir), fd, &device, walks))
+                run_usb_smoke(Path::new(&dir), fd, &device, walks)
             }))
-            .unwrap_or_else(log_error)
+            .unwrap_or_else(|e| log_error(e.to_string()))
         }
         Err(e) => log_error(e),
     };
@@ -613,26 +294,15 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_smoke_SmokeActivity_usbNo
     devices: jint,
     granted: jboolean,
 ) -> jstring {
+    abfs_android_glue::start(TAG);
     // SAFETY: as this function's.
     let shown = match unsafe { from_java(env, files_dir, FILES_DIR) } {
-        Ok(dir) => caught(|| {
-            Ok(usb_not_opened(
-                Path::new(&dir),
-                devices,
-                granted == JNI_TRUE,
-            ))
-        })
-        .unwrap_or_else(log_error),
+        Ok(dir) => caught(|| usb_not_opened(Path::new(&dir), devices, granted == JNI_TRUE))
+            .unwrap_or_else(|e| log_error(e.to_string())),
         Err(e) => log_error(e),
     };
     // SAFETY: as this function's.
     unsafe { to_java(env, &shown) }
-}
-
-/// @e logged as an error; returned, for the screen.
-fn log_error(e: String) -> String {
-    log(Priority::Error, &e);
-    e
 }
 
 #[cfg(test)]
@@ -664,94 +334,6 @@ mod tests {
             .collect();
         names.sort();
         names
-    }
-
-    /// A reader that returns @0's items one per call, in order, then the end.
-    struct Reads(std::collections::VecDeque<io::Result<Vec<u8>>>);
-
-    impl Read for Reads {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            match self.0.pop_front() {
-                None => Ok(0),
-                Some(Err(e)) => Err(e),
-                Some(Ok(bytes)) => {
-                    assert!(bytes.len() <= buf.len(), "a test read fits the buffer");
-                    buf[..bytes.len()].copy_from_slice(&bytes);
-                    Ok(bytes.len())
-                }
-            }
-        }
-    }
-
-    fn forwarded(reads: Vec<io::Result<Vec<u8>>>) -> (Vec<String>, io::Result<()>) {
-        let mut lines = Vec::new();
-        let ended = forward_lines(Reads(reads.into()), |l| lines.push(l.to_string()));
-        (lines, ended)
-    }
-
-    #[test]
-    fn forward_lines_joins_reads_drops_empty_lines_and_sends_the_last() {
-        let (lines, ended) = forwarded(vec![
-            Ok(b"read-only sou".to_vec()),
-            Err(io::ErrorKind::Interrupted.into()),
-            Ok(b"rce: fd:3\n\n\nsecond\nthi".to_vec()),
-            Ok(b"rd, no newline".to_vec()),
-        ]);
-        assert!(ended.is_ok(), "{ended:?}");
-        assert_eq!(
-            lines,
-            ["read-only source: fd:3", "second", "third, no newline"]
-        );
-    }
-
-    #[test]
-    fn forward_lines_replaces_invalid_utf8() {
-        let (lines, ended) = forwarded(vec![Ok(b"bad \xff\xfe here\n\xc3".to_vec())]);
-        assert!(ended.is_ok(), "{ended:?}");
-        assert_eq!(lines, ["bad \u{fffd}\u{fffd} here", "\u{fffd}"]);
-    }
-
-    #[test]
-    fn forward_lines_sends_what_it_has_and_the_error() {
-        let (lines, ended) = forwarded(vec![
-            Ok(b"one\npart".to_vec()),
-            Err(io::Error::other("broken")),
-            Ok(b"never read\n".to_vec()),
-        ]);
-        assert_eq!(lines, ["one", "part"]);
-        assert_eq!(ended.expect_err("the error").to_string(), "broken");
-    }
-
-    #[test]
-    fn forward_lines_cuts_long_lines_between_characters() {
-        let line = format!("a{}", "\u{e9}".repeat(LOG_TEXT_MAX));
-        let mut input = line.clone().into_bytes();
-        input.extend_from_slice(b"\nshort\n");
-        let reads = input.chunks(LOG_TEXT_MAX).map(|c| Ok(c.to_vec())).collect();
-        let (lines, ended) = forwarded(reads);
-        assert!(ended.is_ok(), "{ended:?}");
-        assert_eq!(lines.last().map(String::as_str), Some("short"));
-        let pieces = &lines[..lines.len() - 1];
-        assert_eq!(
-            pieces.len(),
-            3,
-            "{} bytes in pieces of at most {LOG_TEXT_MAX}",
-            line.len()
-        );
-        assert!(
-            pieces
-                .iter()
-                .all(|p| p.len() <= LOG_TEXT_MAX && !p.contains('\u{fffd}'))
-        );
-        assert_eq!(pieces.concat(), line);
-    }
-
-    #[test]
-    fn forward_lines_keeps_a_line_of_exactly_the_limit_whole() {
-        let line = "x".repeat(LOG_TEXT_MAX);
-        let (lines, ended) = forwarded(vec![Ok(line.clone().into_bytes()), Ok(b"\n".to_vec())]);
-        assert!(ended.is_ok(), "{ended:?}");
-        assert_eq!(lines, [line]);
     }
 
     #[test]
@@ -845,7 +427,7 @@ mod tests {
     fn image_source_outlives_the_callers_descriptor() {
         use std::os::unix::fs::MetadataExt;
         fn sendable<T: Send + 'static>() {}
-        sendable::<Job>();
+        sendable::<NamedSource>();
 
         let dir = scratch("owned");
         let bytes: Vec<u8> = (0..4096u32).map(|i| i as u8).collect();

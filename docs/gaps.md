@@ -121,14 +121,15 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G11: panic = "abort" and the JNI boundary
 - **Status:** answered 2026-12-16 by the owner (decision "panic policy: catch, then poison"); built
-  into the smoke-test library, not tried: no panic was forced, not run on the tablet.
+  into `tools/android-glue` (plan-goal5 S7), which the smoke library and the app use; a forced
+  panic is tested on the host (`tools/android-glue/tests/poison.rs`), not on the tablet.
 - The app's library is built in our own workspace (`tools/`) with the default `panic = "unwind"`;
   upstream's `panic = "abort"` release profile does not reach it. A panic, on the calling thread or
   the engine thread, is caught, becomes the call's error text (written to `result.error`), and
   poisons the engine: every later call fails with a message naming the poisoning
   ([jni-boundary](contracts/jni-boundary.md)).
 - A panic on one of the engine's own threads (RCU, shrinkers) is not caught by either and ends
-  the process. A test that forces a panic is still missing.
+  the process.
 
 ## G12: the CLI is not checked for Android
 - **Status:** unverified.
