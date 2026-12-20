@@ -144,11 +144,12 @@ not run on GitHub yet: nothing here is proved by it ([gaps](gaps.md) G9).
 
 From [probes/seccomp.md](probes/seccomp.md): Lenovo TB336FU, Android 16 (API 36), kernel 5.15 GKI,
 2026-12-14, one device. Command: `scripts/seccomp-probe-app.sh` (the tablet over adb, see
-[decisions](agents/decisions.md) for the adb set-up).
+[decisions](agents/decisions.md) for the adb set-up); the probe and its scripts were removed after
+goal 5 (2026-12-20), and are in git history before that removal.
 
 | Works in an app | Killed by SIGSYS in an app |
 |---|---|
 | membarrier (QUERY, REGISTER_PRIVATE_EXPEDITED, PRIVATE_EXPEDITED), futex, preadv2, pwritev2 (also RWF_SYNC), fallocate (also PUNCH_HOLE), sched_setaffinity, clone3, `openat(O_DIRECT)` and a write to that file on `/data` | io_uring_setup, io_uring_enter, io_uring_register, keyctl, add_key, request_key |
 
-`scripts/seccomp-probe.sh` runs the same tests as the adb shell user, which has no seccomp filter:
-there everything returns a result or an errno.
+`scripts/seccomp-probe.sh` (removed likewise) ran the same tests as the adb shell user, which has no seccomp filter:
+there everything returned a result or an errno.

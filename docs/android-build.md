@@ -4,7 +4,7 @@ How the Android side is built today: the smoke-test app of roadmap goal 3 and th
 (`tools/app`, plan-goal5 S8). No Android Studio, no
 SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downloads everything
 into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256 (lib.sh `fetch`, the one
-download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK and SDK.
+download path of the scripts).
 `scripts/android-ndk.sh` does the same for the NDK and writes `/var/tmp/abfs/env.sh`, the
 environment `scripts/android-env.sh` sources (and fails without, naming the script); the NDK's
 host tools and sysroot are `NDK_BIN` and `NDK_SYSROOT` there, the one place their path is spelled. The pinned
@@ -28,8 +28,7 @@ host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 
 The SDK pins are set only in those two scripts. `scripts/android-build.sh` gives them to Gradle
 (`-PabfsCompileSdk`, `-PabfsBuildTools`, `-PabfsMinSdk`; `app/build.gradle.kts` fails, naming the
-property, when one is missing) and `scripts/seccomp-probe-app.sh` to aapt2 (`--min-sdk-version`,
-`--target-sdk-version`; the probe's manifest has no `uses-sdk`). A move of the platform or the
+property, when one is missing). A move of the platform or the
 build-tools changes the version and the zip's URL and sha256 together.
 
 The app has no Kotlin (owner decision 2026-12-17): `gradle.properties` turns the plugin's built-in

@@ -10,6 +10,8 @@ it killed? **An app is killed (SIGSYS), for every io_uring and every keyring sys
 - Engine: upstream 11c35f7 + `patches/`
 
 ## Commands
+The probe code (`tools/seccomp-probe/`) and both scripts were removed after goal 5 (2026-12-20):
+this page is the record of the 2026-12-14 run. They are in git history before that removal.
 ```
 scripts/seccomp-probe.sh        # as the shell user, from /data/local/tmp
 scripts/seccomp-probe-app.sh    # in an app: APK without Java code, targetSdk 36, minSdk 29

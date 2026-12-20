@@ -16,8 +16,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 need_linux_x86_64
 
 NDK_RELEASE=r27c
-# The apps' minSdk (android-build.sh passes it to Gradle, seccomp-probe-app.sh to aapt2) and the
-# API level of the compiler: the one place it is set.
+# The apps' minSdk (android-build.sh passes it to Gradle) and the API level of the compiler: the
+# one place it is set.
 ANDROID_MIN_SDK=29
 NDK_DIR=$ABFS/toolchain/ndk-$NDK_RELEASE
 # sha256 of Google's zip, whose size and sha1 are the ones in Google's SDK repository manifest
