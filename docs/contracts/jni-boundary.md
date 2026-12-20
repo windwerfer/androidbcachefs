@@ -1,12 +1,13 @@
 # JNI-boundary contract
 
-> **Status:** draft · **Last updated:** 2026-12-19
+> **Status:** draft · **Last updated:** 2026-12-20
 
 Rust holds the engine, the block sources and mass storage, and the app's logic (with egui for the
 real UI, later); minimal Java glue holds only what Android requires (the Activity, USB permission,
 the DocumentsProvider's entry points). There is no Kotlin (owner decision 2026-12-17). They meet
-at one boundary, generated with uniffi where it can express the call; hand-written JNI only where
-it cannot, with the reason recorded.
+at one boundary of hand-written JNI calls over jni-sys (decision E2, 2026-12-19: uniffi's Android
+bindings are Kotlin with JNA). Each call is one Java `static native` method, one call into Rust
+and back.
 
 ## What crosses
 
@@ -15,28 +16,41 @@ From Java to Rust:
 | What | How |
 |---|---|
 | The smoke test (goal 3) | the app's files directory, a path; Rust opens `smoke.img` in it read-only |
-| A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the interface and endpoint numbers Java found |
+| A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the device's name, nothing else: Rust reads the descriptors and finds the interface and endpoints |
 | A key for an encrypted filesystem | the key bytes; the engine never asks the keyring ([decisions](../agents/decisions.md), 2026-12-15) |
-| A request on an open filesystem | a path or a document id, and for reads an offset and a length |
+| A request on an open filesystem | a root id or a document id, the projection (column names), and for reads an offset, a length and the buffer |
 
 From Rust to Java:
 
 | What | How |
 |---|---|
 | The smoke test's outcome | the text for the screen; the result itself is in a file Rust wrote |
-| An open filesystem | an opaque handle object; Java never sees a pointer |
-| A directory listing, a stat | plain records: name, kind, size, times, a stable id |
+| An open filesystem | its root id (the filesystem's UUID); Java never sees a pointer |
+| Roots, a document, a directory listing | a `MatrixCursor` Rust builds in the projection Java passed: name, MIME type, size, time, flags, a stable id |
 | File data | bytes copied into a buffer Java owns |
 | An error | see *Errors* |
 
 Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared
 mutable state. Adding a kind of call is a change to this contract.
 
+## The calls
+
+| Java (`org.androidbcachefs.`) | What | Throws |
+|---|---|---|
+| `UsbVolumes.open(fd, device)` | open the USB disk, register its filesystem; its root id | `IOException` |
+| `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
+| `MainActivity.status()` | the text for the screen | nothing |
+| `Provider.roots(projection)` | a row per open filesystem | `FileNotFoundException` |
+| `Provider.document(id, projection)`, `Provider.children(id, projection)` | a document's row; a directory's shown entries | `FileNotFoundException` |
+| `Provider.open(id, mode)` | a regular file's size, for a proxy descriptor | `UnsupportedOperationException` for any mode but `"r"`, else `FileNotFoundException` |
+| `Provider.read(id, offset, size, data)` | up to `size` bytes into `data`; the count | `ErrnoException(EIO)` |
+| `SmokeActivity.runSmoke`, `runUsbSmoke`, `usbNotOpened` (the smoke app) | the smoke test, its USB mode, why no stick opened; text | nothing: errors are text |
+
 ## Ownership
 
 - **File descriptors:** Java owns what it opened. Rust `dup()`s an fd it keeps after the call
   returns and closes only its duplicate. A function that takes ownership says so in its name.
-- **Handles:** closing a handle (or dropping it) releases the source; any later call on it fails
+- **Roots:** closing a root releases the source; any later call on it or its documents fails
   with an error, never with undefined behaviour.
 - **Keys:** Rust wipes its copy after use. Java keeps a key only as long as the user asked.
 
@@ -49,19 +63,21 @@ mutable state. Adding a kind of call is a change to this contract.
   its thread with RCU for the life of the process, and a registered thread that exits crashes
   the process later ([gaps](../gaps.md) G18). A call from Java hands its work to that thread and
   waits for the answer; no engine call runs on a Java thread.
-- A handle may be used from several Java threads; Rust serializes what needs it.
+- A root may be used from several Java threads; Rust serializes what needs it.
 
 ## Errors
 
-- Every call that can fail returns an error, not a sentinel value. In Java it is an exception of
-  one type carrying a kind and a message (the smoke test's one call returns its error as text); the kinds are those of
+- Every call that can fail returns an error, not a sentinel value. In Java it is the exception
+  Android expects at that entry (*The calls*), thrown by Rust, its message starting with the
+  error's kind (the smoke app's calls return their error as text); the kinds are those of
   [block-source](block-source.md#error-model) plus `NotFound`, `NotADirectory`, `KeyNeeded`,
-  `Unsupported` (an on-disk feature the engine does not read) and `Internal`.
+  `Unsupported` (an on-disk feature, a device or a request this version does not read) and
+  `Internal`.
 - **No panics across the boundary.** Rust code reachable from the boundary does not panic on any
   input; a panic is a bug. The app's library is built with `panic = "unwind"` (upstream's release
   profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 66f0d49; it does not apply to our
-  own workspace). The boundary catches a panic (uniffi does this; hand-written JNI uses
-  `catch_unwind`), on the calling thread and on the engine thread, and turns it into `Internal`.
+  own workspace). The boundary catches a panic (`catch_unwind`, `tools/android-glue`), on the
+  calling thread and on the engine thread, and turns it into `Internal`.
 - **The first caught panic poisons the engine.** That call and every later call return an error
   whose message names the poisoning, without running the engine again; only a new process clears
   it.
@@ -77,12 +93,19 @@ The Android smoke test (roadmap goal 3), `scripts/android-smoke.sh`: the app pas
 directory through the boundary (`tools/android-smoke`, one hand-written JNI call), Rust opens the
 image read-only and hands the engine its descriptor, and the manifest of every directory and file
 read must match the host's. It checks the threading rule
-(the app must still be alive after its result), not the error kinds or the poisoning (G11, G15).
+(the app must still be alive after its result), not the error kinds or the poisoning (G11).
+
+On the host: `tools/android-glue/tests/poison.rs` forces a panic on the engine thread and on the
+calling thread (the poisoning); `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`)
+checks the app's calls below JNI, their rows and error kinds; `scripts/android-build.sh` checks
+that the app's library exports every call. The JNI layer itself runs only on Android: not yet
+run (plan-goal5 S8).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | E2 (owner, 2026-12-19) | Hand-written JNI over jni-sys, not uniffi; Java passes the USB fd only, Rust finds the interface and endpoints; *The calls* (new); Rust throws the exception Android expects at each entry, the kind in its message; roots and documents by id instead of handles; *Checks*: the host tests |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Java glue instead of Kotlin; the smoke test's call passes the files directory and returns text |
 | 2026-12-16 | factual correction | *Checks*: the Android smoke test exists and is the check |
 | 2026-12-16 | "panic policy: catch, then poison" | Errors: a caught panic poisons the engine; Threading: one engine thread that never exits (G18) |
