@@ -3,7 +3,8 @@
 # Host smoke test (roadmap goal 2): make the test image (scripts/make-test-image.sh), read it
 # through the engine read-only from a block source (tools/host-smoke, tools/block-source's
 # FileSource) and compare what was read with the manifest; check that the image is unchanged and
-# that the engine opening it by its path reads the same; run tools/fs-read's tests on the image; make the source gone mid-walk, which
+# that the engine opening it by its path reads the same; run tools/fs-read's tests on the image,
+# and the app's (tools/app/rust) on it and the encrypted one; make the source gone mid-walk, which
 # must give an error, not a crash; then feed hostile copies of it to the engine, which must
 # give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
 # directory cycle), which must give an error. Every image is also read as a USB stick of 512- and
@@ -286,6 +287,20 @@ expect_refusal wrong-passphrase incorrect_encryption_key "$ENC/encrypted.img" "$
 expect_refusal no-passphrase no_encryption_key "$ENC/encrypted.img" "$ENC/read-none"
 # The tree the owner puts on the test stick (docs/usb-stick.md): its image read the same way.
 kind usb-stick
+
+# The app's calls (tools/app/rust, plan-goal5 S7) on the smoke image through a FileSource and a
+# USB stick of 512- and 4096-byte blocks: roots, documents and children in their projection,
+# every file read through open and read, the symlink shown as its target, a write mode refused,
+# an unplugged stick gone, and the encrypted image as a locked root (tools/app/rust/tests/image.rs).
+APP_LOG=$ABFS/images/app.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test image -- --ignored --nocapture) \
+    > "$APP_LOG" 2>&1 && grep -q '^image: passed$' "$APP_LOG"; then
+  grep '^image: .*: ok' "$APP_LOG" | sed 's/^image: /host-smoke: app: /'
+else
+  tail -n 20 "$APP_LOG" | sed 's/^/  app: /'
+  problem "app: the provider's calls on the images failed (log $APP_LOG)"
+fi
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic
 # (101) or the timeout (124) is a failure.

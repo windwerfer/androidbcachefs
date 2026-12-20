@@ -23,6 +23,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "abfs-app"
+version = "0.1.0"
+dependencies = [
+ "abfs-android-glue",
+ "abfs-block-source",
+ "abfs-fs-read",
+ "abfs-usb-sim",
+ "bcachefs-kernel",
+ "jni-sys",
+]
+
+[[package]]
 name = "abfs-block-source"
 version = "0.1.0"
 dependencies = [

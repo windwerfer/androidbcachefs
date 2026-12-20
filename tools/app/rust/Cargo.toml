@@ -1,0 +1,20 @@
+[package]
+name = "abfs-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "The app's native library: open volumes, document ids, the DocumentsProvider's rows and reads, error kinds and the exceptions Android expects, behind hand-written JNI calls"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+abfs-android-glue = { path = "../../android-glue" }
+abfs-block-source = { path = "../../block-source" }
+abfs-fs-read = { path = "../../fs-read" }
+bcachefs-kernel = { path = "../../../bcachefs-tools/fs" }
+jni-sys = "0.4.1"
+
+[dev-dependencies]
+abfs-usb-sim = { path = "../../usb-sim" }
