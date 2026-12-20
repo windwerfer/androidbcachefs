@@ -5,6 +5,24 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by session g9-ci-sonarcloud
+
+- **Engine jobs on `ubuntu-26.04`**, the others on 24.04 (as winbcachefs): host-smoke's test images
+  need upstream's `format`, which refuses 24.04's libblkid 2.39.3. `.github/actionlint.yaml` names
+  the label, which actionlint 1.7.12 does not know.
+- **No build cache for the target trees:** the scripts build into `$ABFS/target`, outside every
+  workspace, and the engine's release trees for host and Android would outgrow GitHub's cache;
+  rust-cache keeps only the registry and git checkouts. The pinned downloads are not cached either.
+- **android-check runs in `build.yml`**, before android-build, not in `ci.yml`: both need the NDK.
+- **SonarCloud runs whenever `SONAR_TOKEN` is set:** winbcachefs also waits for a repository
+  variable `SONAR_CI_ANALYSIS`; the owner already turned Automatic Analysis off here.
+- **`scripts/sonar-reports.sh` makes the reports**, so the exact commands run locally and pass
+  shellcheck; it prefixes `tools/` to clippy's paths, which cargo gives relative to the workspace.
+  `third_party/**` is excluded from SonarCloud as well (a vendored crate, held to the published one
+  by keyutils-check.sh).
+- **Advisories ignored by id** (G34) rather than a lock patch: `patches/` was out of this brief.
+- **No Dependabot:** a cargo update of `tools/Cargo.lock` alone fails tools-sync.sh.
+
 ## 2026-12-20: taken by session g5-s8-provider
 
 - **The debug-only call is kept out of release builds twice:** its Rust export behind the cargo

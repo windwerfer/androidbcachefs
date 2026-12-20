@@ -6,6 +6,20 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-20: hosted CI on GitHub, SonarCloud, README badges (G9)
+
+Owner decision (Thomas, given in the brief of session g9-ci-sonarcloud): the repository
+(`https://github.com/windwerfer/androidbcachefs`) gets the same GitHub CI checks, CI-based
+SonarCloud scan and top-of-README badges as winbcachefs: `ci.yml` (the gates of `scripts/ci.sh`
+that run on a GitHub runner), `build.yml` (the Android build and its checks), `sonarcloud.yml`
+(project `windwerfer_androidbcachefs`, organization `windwerfer`; Automatic Analysis already
+switched off and the `SONAR_TOKEN` secret already set by the owner), `codeql.yml`, `audit.yml`
+(cargo audit, cargo deny) and `dependency-review.yml`, with `sonar-project.properties` keeping
+`bcachefs-tools/` and build output out of the analysis. The owner pushes. This carries out the
+"later" of 2026-12-16 "CI runner: a local script first"; `scripts/ci.sh` stays the local runner.
+Reason: the repository is going public on GitHub, and the owner wants the same visible checks as
+winbcachefs.
+
 ## 2026-12-20: `FLAG_SUPPORTS_IS_CHILD` and `isChildDocument` (contract change)
 
 Owner decision (Thomas, given in the brief of session g5-s9c-finish): the roots carry

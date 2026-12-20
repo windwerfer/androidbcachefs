@@ -137,8 +137,8 @@ newer upstream. Not proved: a scheduled canary; it runs when a session runs it.
 |---|---|---|
 | The local CI runner runs the 7 gates of [AGENTS.md](../AGENTS.md#3-gates) that need no device and stops at the first failure: "passed: 7 gates" | `scripts/ci.sh` (exit 0, log `/var/tmp/abfs/logs/ci-goal4-fix-e.log`) | dev container, 2026-12-19, at d76d41d |
 
-Hosted CI (GitHub Actions) comes once the repository is pushed (owner decision 2026-12-16, "CI
-runner: a local script first"); not built.
+Hosted CI (GitHub Actions, `.github/workflows/`, owner decision 2026-12-20) is written but has
+not run on GitHub yet: nothing here is proved by it ([gaps](gaps.md) G9).
 
 ## Syscalls inside an Android app
 
