@@ -5,6 +5,40 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by session g5-s7-app-core
+
+- **android-glue's `run` takes any closure** and answers on the one engine thread, jobs in order,
+  with the smoke library's 600 s reply timeout for both libraries; `start(tag)` names the
+  library in logcat (the first tag stays) and starts the stderr pump. A late answer is logged
+  without the job's name (the generic job has none).
+- **The app's registry is a `thread_local` of the engine thread**: `Volume` never leaves it; each
+  call of `abfs_app::api` is one job. A failed open is kept for the status text.
+- **Names come from listings:** `document(id)` knows an inode's name and directory only from a
+  `children` (or symlink lookup) since the open; an id not listed since then is `NotFound`. A URI
+  kept by another app across a re-plug works again once its directory is listed. The engine's
+  inode backpointers (`bi_dir`) are not used: a hard link has more than one name.
+- **A symlink's document id is the link's own inode;** its row has the target's kind, size and
+  mtime under the link's name (MIME from that name); reads go to the target. Each link is resolved
+  once per open and cached. `..` follows the directory a name was listed in; unknown, or above the
+  root, is left out. Non-UTF-8 names are shown with U+FFFD.
+- **Gone after a failure:** the engine's reads report text, not the source's errno, so after an
+  `Io` or `Timeout` the registry reads 512 bytes at 0 from the source: `Gone` (sticky in every
+  source) marks the volume gone, its root unlisted, its documents `Gone`.
+- **An encrypted filesystem** is registered locked from its superblock (`fs_read::read_super`),
+  never opened: its root row says "locked", it has no children, any other document is
+  `KeyNeeded`. A second open of an open UUID is refused (`Unsupported`).
+- **Rust builds the `MatrixCursor`** through JNI (constructor and `addRow`, `Long.valueOf`), so a
+  provider method is one call (code-quality rule 8). The natives sit on the classes E8 accepted
+  (`UsbVolumes`, `MainActivity`, `Provider`), `static native`; no new Java class. `UsbVolumes`'
+  calls throw `IOException` (E2 lists the provider's entries only). Root rows have no icon
+  (a resource id only Java knows; S8). Column names, flags, `MIME_TYPE_DIR` and the signatures of
+  `MatrixCursor(String[])`, `addRow(Object[])` and `ErrnoException(String, int)` were checked with
+  `javap` against the SDK's android-36 `android.jar`; `EIO` is Linux's 5 (`OsConstants.EIO` is
+  not a compile-time constant).
+- **`libabfs_app.so` is built and checked by android-build.sh** (exports, needed libraries) but
+  not packed: the app's APK comes with S8. `scripts/licences.sh` still reports the smoke
+  library's crates; the app library's dependencies are the same crates (no new crate in the lock).
+
 ## 2026-12-20: taken by session g5-s6-fs-read
 
 - **fs-read's image tests run on `main`, and only with `--ignored`:** `tools/fs-read/tests/image.rs`

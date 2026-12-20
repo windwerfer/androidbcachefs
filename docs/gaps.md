@@ -288,7 +288,8 @@ Withdrawn: it concerned tooling outside this repository.
   only the root subvolume's tree is tested (G19).
 
 ## G26: no app and no DocumentsProvider
-- **Status:** fix planned (goal 5, plan-goal5 S7-S9).
+- **Status:** fix in progress (goal 5): the Rust side is built (plan-goal5 S7, `tools/app/rust`,
+  tested on the host below JNI); the Java side and the APK are S8, the run on the tablet S8-S9.
 - Only the smoke app exists. The [documents-provider](contracts/documents-provider.md) contract
   has no code and no check. Related: G21 (one owner of the work; protected entry points).
 
