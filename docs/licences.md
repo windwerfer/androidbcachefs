@@ -1,11 +1,11 @@
 # Licences
 
-What the Android smoke test's native library (`libabfs_android_smoke.so`) and its APK contain,
-with the licence of each part. An inventory, not a decision: nothing is distributed, and the
+What the app's native library (`libabfs_app.so`) and its two APKs, and the Android smoke test's
+library (`libabfs_android_smoke.so`) and APK contain, with the licence of each part. An inventory, not a decision: nothing is distributed, and the
 owner decides the open questions before any publication ([gaps](gaps.md) G15, G17). The Rust
 and Java lists come from `scripts/licences.sh` (cargo metadata and the Gradle lockfile); run it
 after a dependency change and update this file. Taken 2026-12-19, at upstream 66f0d49 with
-`patches/`.
+`patches/`; the counts and the APKs updated 2026-12-20 (session g5-s8-provider).
 
 ## Our code and the engine
 
@@ -18,8 +18,10 @@ after a dependency change and update this file. Taken 2026-12-19, at upstream 66
 
 ## Rust crates linked into the .so
 
-68 crates reach the library as normal dependencies for `aarch64-linux-android` (the linker may
-drop unused code; this counts what can be linked). Apart from the parts above, every one is
+69 crates reach `libabfs_app.so` as normal dependencies for `aarch64-linux-android` (the linker
+may drop unused code; this counts what can be linked); the smoke library has the same plus
+`abfs-smoke-walk`, 70. Our own among them (`GPL-2.0-only`): `abfs-app`, `abfs-android-glue`,
+`abfs-block-source`, `abfs-fs-read` (and the smoke library's two). Apart from the parts above, every one is
 under a permissive licence, each expression offering MIT:
 
 | Licence (as the crate states it) | Crates |
@@ -59,12 +61,15 @@ Built by `scripts/android-deps.sh` from the pinned sources; licences from their 
 
 | Part | Licence (SPDX) | Note |
 |---|---|---|
-| The app's Java glue (1 file) and resources | `GPL-2.0-only` | |
+| The app's Java glue (`tools/app`: 4 files, and 1 more in the debug APK) and resources | `GPL-2.0-only` | |
+| `libabfs_app.so` (the debug APK's built with the feature `debug-image`) | as above | |
+| The smoke app's Java glue (1 file) and resources | `GPL-2.0-only` | |
 | `libabfs_android_smoke.so` | as above | |
 
-No Java library is in the APK: its `debugRuntimeClasspath` is empty, so no kotlin-stdlib, no
+No Java library is in any APK: the `debugRuntimeClasspath` and `releaseRuntimeClasspath` of both
+projects are empty, so no kotlin-stdlib, no
 `org.jetbrains:annotations` and no AndroidX (Kotlin dropped, owner decision 2026-12-17; G17 closed).
-The debug build's `classes*.dex` also hold the D8 compiler's own synthetic helper classes
+The smoke app's debug build's `classes*.dex` also hold the D8 compiler's own synthetic helper classes
 (`com.android.tools.r8.*`) and stubs of `android.*` API classes. The Java glue's size and the APK's runtime
 libraries are printed by `scripts/licences.sh`, which fails on a Kotlin file in the repository;
 their growth goes to the owner (AGENTS.md section 2).
