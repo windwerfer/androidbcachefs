@@ -227,8 +227,8 @@ it re-enumerates the device and invalidates the open.
 
 - The android-smoke run as today (no regression).
 - S8: the provider over an image file in the debug build (E11): `adb shell content query` on the
-  roots and documents URIs. Whether the shell user may query a provider guarded by
-  `MANAGE_DOCUMENTS` is not measured; if not, the check is the system file picker by hand.
+  roots and documents URIs. Measured 2026-12-20 ([probes/provider.md](../probes/provider.md)):
+  the shell may not (it lacks `MANAGE_DOCUMENTS`); the image root opens (the app's log).
 
 ### 3.3 On the tablet with a stick (only with the owner, by a decision naming the stick: E12)
 

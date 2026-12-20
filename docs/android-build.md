@@ -137,8 +137,9 @@ handler thread. No foreground service (decision E10).
 
 **The debug image root** (decision E11; jni-boundary.md *Debug-only*): in the debug APK only,
 `DebugImageActivity` opens an image file in the app's files directory as a root. Exported, but only
-holders of `android.permission.DUMP` may start it: adb's shell has it (not measured on the tablet).
-How a session would use it on the tablet (not run yet; the brief must say so):
+holders of `android.permission.DUMP` may start it: adb's shell has it (measured on the tablet,
+[probes/provider.md](probes/provider.md)). `scripts/usb-provider-smoke.sh --phase image` does what
+follows (only when the brief says so):
 
 ```sh
 adb install -r /var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk
@@ -149,8 +150,9 @@ adb shell content query --uri content://org.androidbcachefs.documents/root
 adb uninstall org.androidbcachefs
 ```
 
-Whether the shell may query a provider guarded by `MANAGE_DOCUMENTS` is not measured (plan-goal5
-3.2); if not, the check is the system file picker by hand.
+The `content query` is refused: the shell does not hold `MANAGE_DOCUMENTS` (Android 16, measured
+2026-12-20, [probes/provider.md](probes/provider.md)); the open shows only in the app's log
+(`adb logcat -s abfs`), and the provider is checked by hand in the system file picker.
 
 ## Local set-up: where things go, and adb
 

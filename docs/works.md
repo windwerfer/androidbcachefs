@@ -69,6 +69,16 @@ tree was at c1a9271, with the 16 KiB usbfs fix 07ac701. The smoke app was instal
 | Pulled during walk 4 (walks 1-3 complete in 8.021, 7.816 and 7.697 s): the in-flight READ(10) gets `EPROTO`, the reset recovery fails with `EPROTO`, the source stays failed; the engine ends the walk with `result.error` `data_read_io_err` after 6.289 s; the interface release gets `ENODEV`; the app keeps its pid 10 s after, no crash; `UsbHostManager` removes the device and `sm list-disks` no longer shows `disk:8,48` (G24) | `scripts/usb-smoke.sh --no-install --phase unplug` printed `passed`, 2026-12-20 09:38:04Z (log `/var/tmp/abfs/logs/usb-smoke-unplug.log`) |
 | Vold lists the plugged bcachefs stick as `disk:8,48` but makes no volume for it (`sm list-volumes all`: only private, `public:179,1` and emulated) (G30) | the walk phase's `sm` output, same log; the owner saw no setup or format notification (observation, 2026-12-20) |
 
+## Provider smoke test
+
+From [probes/provider.md](probes/provider.md): Lenovo TB336FU, Android 16 (API 36), adb over Wi-Fi,
+the debug APK at 9a032eb installed over Wi-Fi. No owner, no stick (decision E11).
+
+| Fact | Proved by |
+|---|---|
+| The debug APK's `DebugImageActivity` (guarded by `DUMP`) is started by adb's shell; the app opens the pushed smoke image through JNI and the engine (`nochanges,read_only`), logs `image:smoke.img: opened, root ...`, keeps its pid 10 s after, no crash; the script stops the app and removes the image | `scripts/usb-provider-smoke.sh --phase image --no-install` exit 3 (INCOMPLETE, the next row), 2026-12-20 10:06:40Z (log `/var/tmp/abfs/logs/usb-provider-smoke-image.log`) |
+| adb's shell cannot query or read the provider: `content query` and `content read` give `Error while accessing provider` (an NPE in `checkContentProviderPermission`), exactly as for the system's `com.android.externalstorage.documents`; `MANAGE_DOCUMENTS` is `signature|role`; through `run-as`, `ACCESS_CONTENT_PROVIDERS_EXTERNALLY` is missing | the same run, and the commands in probes/provider.md by hand, 2026-12-20 |
+
 ## Host smoke test
 
 Dev container (x86_64), 2026-12-15, at commit 1cde836: `scripts/host-smoke.sh` exited 0 twice in a
