@@ -3,36 +3,29 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: session g9-ci-fix (done, ready for the owner's `git push`)
-Brief: make hosted CI and Build green after the first GitHub Actions run (2026-12-20).
+## State: session g9-ci-fix2 (done, ready for the owner's `git push`)
+Brief: green hosted Build and a green SonarCloud quality gate after the run on 10cde70.
 
-- **Committed:** e77e674 (host-smoke on the runner), 742913c (Gradle verification metadata), and
-  this bookkeeping commit (works.md, devlog, HANDOFF).
-- **no-passphrase hang (CI / Host smoke test):** cause read in the engine
-  (`fs/util/prompt/userspace.rs`): given no key, the open asks the keyring, then a prompt; stdin
-  on /dev/null means "started by init", so it runs `systemd-ask-password --timeout=0`. The runner
-  runs systemd, so the question waits for an agent until the 300 s timeout; this container has no
-  systemd, so the tool fails at once (why it passed here). The hang itself was not reproduced here.
-  Fix in `tools/fs-read` (`user_key`): it reads the superblock and refuses an encrypted one with
-  no passphrase (`no_encryption_key`) before the open, so the engine never prompts (also true for
-  the app; its doc comment already claimed "no keyring is asked"). host-smoke now expects
-  "no passphrase was given: no_encryption_key". Now exits 1 in 0.015 s with stdin /dev/null under
-  `setsid`.
-- **huge-file (`truncate ... File too large`):** the script tries 1P, then 8T, then 1T (ext4
-  caps a file at 16 TiB), all over the 64 GiB budget; none taken is a logged `SKIP`. Locally 1P
-  is still used (btrfs); 8T checked by hand: refused over budget, exit 1.
-- **Build / Android:** six entries missing from both projects' `verification-metadata.xml` on a
-  cold cache: the four of the CI log plus `groovy-bom-4.0.29.pom` (tools/app, `:androidLintTool`)
-  and `junit-bom-5.13.3.pom`. Gradle wrote them on an empty `GRADLE_USER_HOME` per project
-  (additions only); each sha256 matched the file downloaded from repo1.maven.org, whose `.sha1`
-  matched too. A verify-only build of both on empty homes passed (works.md).
-- **Gates (here, 2026-12-20):** lint.sh ok; `scripts/ci.sh` at 742913c (20:38Z): "passed: 7
-  gates" (log `/var/tmp/abfs/logs/ci-g9-ci-fix.log`); docs-check ok. Nothing on the tablet.
+- **Committed:** 007c765 (`android-toolchain.sh` unsets `ANDROID_SDK_ROOT` beside our
+  `ANDROID_HOME`; pitfall), 634abdf (Java: S2259 early return when there is no `UsbManager` in
+  SmokeActivity; S1845 `ProviderCheck.result` renamed `report`), 4e8684d (fs-read: `key_for` split
+  from `user_key`, 6 unit tests on a crypt field built in memory and a zero-filled source;
+  `sonar.coverage.exclusions` for the two `jni.rs`), and this bookkeeping commit.
+- **Build:** `ANDROID_SDK_ROOT=/usr/local/lib/android/sdk scripts/android-build.sh` exit 0 here
+  (both projects, APK checks, Android lint "No issues found"; log `android-build-sdkroot.log`).
+- **Coverage (local `scripts/sonar-reports.sh`, not SonarCloud's figure):** 25 of 26 coverable
+  lines of `tools/fs-read/src` changed since e77e674^ hit; the one miss is `user_key`'s hand-off
+  after a real superblock read (host-smoke covers it). lcov over `tools/`: 60.0%, 65.4% without
+  the two `jni.rs`. Sonar's new-code period is set on SonarCloud; its number is seen after the push.
+- **CodeQL** failed on 10cde70 only on a SARIF upload timeout; nothing changed for it.
+- **Gates (here, 2026-12-20):** lint.sh ok; docs-check ok; fs-read 13 unit tests (5 runs);
+  `scripts/ci.sh` at 4e8684d (21:45Z): "passed: 7 gates" (log
+  `/var/tmp/abfs/logs/ci-g9-ci-fix2.log`). Nothing on the tablet.
 
 ## Exact next step
-1. The owner: `git push` (main); watch CI (Host smoke test: `no-passphrase` and the huge-file size
-   it took are in its log) and Build / Android (cold Gradle cache). SonarCloud: Automatic
-   Analysis is off now, so its job should run.
+1. The owner: `git push` (main); check Actions (Build with the runner's SDK variable, CI, CodeQL
+   rerun if its upload times out again) and SonarCloud (Reliability A, no blocker, quality gate
+   `new_coverage` >= 80%).
 2. Next session: the S10 review of goal 5 (plan-goal5 S10), then the ROADMAP goal 5 checkmark and
    G26's closure.
 
@@ -46,5 +39,6 @@ Brief: make hosted CI and Build green after the first GitHub Actions run (2026-1
   the workflows ignore exactly these ids. Recommended: a lock patch in `patches/` (ctutils 0.4.4,
   rustix 1.1.6, serde_json 1.0.157).
 - Engine jobs need `ubuntu-26.04` (upstream's `format` refuses 24.04's libblkid).
-- Java (E8): no Java file or library changed this session.
+- Java (E8): two existing Java files edited for SonarCloud (no new file, no library; SmokeActivity
+  +2 lines).
 - Still open: G33 (a symlink to a directory does not open).
