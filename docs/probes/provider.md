@@ -56,7 +56,7 @@ provider; recalled, not tested here), so a debug build cannot relax the guard.
 ## Limits
 - One tablet and one Android version. Earlier Android versions were not tried.
 - `uiautomator` could not read the activity's status text: the owner's apps were in front.
-- The USB stick through the provider was not tried: that needs the owner (E12).
+- The USB stick through the provider was not tried in this run: see the 12:27:46Z run below.
 
 ## 2026-12-20, 12:03:25Z: the in-app self-check (option A) and tree URIs
 
@@ -80,5 +80,32 @@ Command: `scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.
 - The pulled manifest equals `smoke.manifest` as the provider shows it (14 lines).
 - Teardown: the check's files removed, the app stopped, `smoke.img` removed, the app left installed.
 
-Not tried: the system picker's `ACTION_OPEN_DOCUMENT_TREE` itself (needs a person), and the USB
-stick through the provider (the owner, E12).
+Not tried in this run: the system picker's `ACTION_OPEN_DOCUMENT_TREE` itself (needs a person), and
+the USB stick through the provider (the next run).
+
+## 2026-12-20, 12:27:46Z: the owner's USB stick through the provider (`--phase both`)
+
+The owner present, with the stick of decision E12. Command:
+`scripts/usb-provider-smoke.sh --phase both --no-install --serial 192.168.201.174:5555`, **exit 0**
+(`passed`). The script printed fb49daa; the run had the one-line `wait_log ... errors-too` fix,
+committed after it unchanged as a478187. The installed debug APK was the one of 12:03Z (72f35f5).
+Log: `/var/tmp/abfs/logs/usb-provider-smoke.log`.
+
+- **Walk:** `MainActivity` cold start 692 ms; the owner tapped "Allow". The app claimed interface 0
+  (bulk IN 0x82, OUT 0x01) of `Generic Flash Disk 8.07`, 122880000 blocks of 512 bytes, LUN 0 of 1;
+  the engine opened it `nochanges,read_only` (clean shutdown, journal seq 106) and the app logged
+  `usb:/dev/bus/usb/001/002: opened, root c5a61100-5a29-47fa-8a2a-922d9f9ed156`.
+- **Self-check** (warm start 186 ms): `done: ok, 15 entries`; title `abfs-usb-stick`; root flags 18;
+  document flags 0; modes `w`, `wt`, `wa`, `rw`, `rwt` refused with `UnsupportedOperationException`;
+  `tree documents 15` of 15; `empty` through the tree of `lost+found` refused with
+  `SecurityException` ("is not a descendant of"). The pulled manifest equals `usb-stick.manifest`
+  as the provider shows it (15 entries).
+- **Unplug:** 30 s from the prompt to `root c5a61100-…: closed`; the interface release got `ENODEV`
+  (expected). A second self-check: `root … not listed; roots:` (empty), so the root is gone.
+- Teardown: the check's files removed, the app left installed.
+
+**By hand, the owner (2026-12-20, observation, not scripted):** in Total Commander, through the
+system's document picker, the stick's root was browsed and files read; after an unplug and a
+replug the root came back and could be browsed again.
+
+Not tried: other file managers, other sticks, other Android versions.

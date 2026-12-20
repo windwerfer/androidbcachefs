@@ -307,8 +307,10 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G26: no app and no DocumentsProvider
 - **Status:** fix in progress (goal 5): the Rust side is built (plan-goal5 S7, `tools/app/rust`,
-  tested on the host below JNI); the Java side and both APKs are built (S8, `tools/app`), not yet
-  run on the tablet (S9; the debug image root by a brief that says so).
+  tested on the host below JNI); the Java side and both APKs are built (S8, `tools/app`); on the
+  tablet (S9) the provider passed on the debug image root and on the owner's stick
+  (`usb-provider-smoke.sh --phase both` exit 0, 2026-12-20, [works](works.md#provider-smoke-test)).
+  Closing it is for the S10 review.
 - Only the smoke app exists. The [documents-provider](contracts/documents-provider.md) contract
   has no code and no check. Related: G21 (one owner of the work; protected entry points).
 

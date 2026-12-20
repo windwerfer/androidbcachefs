@@ -72,14 +72,16 @@ tree was at c1a9271, with the 16 KiB usbfs fix 07ac701. The smoke app was instal
 ## Provider smoke test
 
 From [probes/provider.md](probes/provider.md): Lenovo TB336FU, Android 16 (API 36), adb over Wi-Fi,
-the debug APK installed over Wi-Fi (at 9a032eb, then at 72f35f5). No owner, no stick (decision E11).
-The USB stick through the provider is not proved yet (the owner's `--phase both`).
+the debug APK installed over Wi-Fi (at 9a032eb, then at 72f35f5). The image rows: no owner, no stick
+(decision E11). The stick rows: the owner present, the stick of decision E12.
 
 | Fact | Proved by |
 |---|---|
 | The debug APK's `DebugImageActivity` (guarded by `DUMP`) is started by adb's shell; the app opens the pushed smoke image through JNI and the engine (`nochanges,read_only`), logs `image:smoke.img: opened, root ...`, keeps its pid 10 s after, no crash; the script stops the app and removes the image | `scripts/usb-provider-smoke.sh --phase image --no-install` exit 3 (INCOMPLETE, the next row), 2026-12-20 10:06:40Z (log `/var/tmp/abfs/logs/usb-provider-smoke-image.log`) |
 | adb's shell cannot query or read the provider: `content query` and `content read` give `Error while accessing provider` (an NPE in `checkContentProviderPermission`), exactly as for the system's `com.android.externalstorage.documents`; `MANAGE_DOCUMENTS` is `signature|role`; through `run-as`, `ACCESS_CONTENT_PROVIDERS_EXTERNALLY` is missing | the same run, and the commands in probes/provider.md by hand, 2026-12-20 |
 | The provider, checked from inside the app (option A) on the image root: listed with flags 18 (`FLAG_LOCAL_ONLY \| FLAG_SUPPORTS_IS_CHILD`); 14 entries walked and every file read through its proxy descriptor, the manifest equal to the host's `smoke.manifest` (symlink as its target); document flags 0; modes `w`, `wt`, `wa`, `rw`, `rwt` refused with `UnsupportedOperationException`; all 14 documents allowed through the root's tree URI; a document outside `lost+found`'s tree refused by Android with `SecurityException` ("is not a descendant of"); the app alive, the image and the check's files removed | `scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.168.201.174:5555` exit 0, 2026-12-20 12:03:25Z, code as committed in 72f35f5 (the script printed its parent 472b6dc: the code was committed after the run, unchanged); the APK sha256 `e98e4082…5a5c23`; log `/var/tmp/abfs/logs/usb-provider-smoke.log`) |
+| The owner's USB stick through the provider (option A self-check): the app claims interface 0 of the stick (`Generic Flash Disk 8.07`, 122880000 blocks of 512 bytes), the engine opens it `nochanges,read_only`; the root `abfs-usb-stick` listed with flags 18; 15 entries walked and read through the provider, the manifest equal to `usb-stick.manifest`; document flags 0; modes `w`, `wt`, `wa`, `rw`, `rwt` refused with `UnsupportedOperationException`; all 15 documents allowed through the root's tree URI, one outside `lost+found`'s tree refused (`SecurityException`); after the unplug the root closes within 30 s of the prompt and the provider no longer lists it (G24, G26) | `scripts/usb-provider-smoke.sh --phase both --no-install --serial 192.168.201.174:5555` exit 0, 2026-12-20 12:27:46Z, the APK of 72f35f5, the script as committed in a478187 (it printed fb49daa: the fix was committed after the run, unchanged); log `/var/tmp/abfs/logs/usb-provider-smoke.log` (which now holds this run, not the 12:03Z one) |
+| In Total Commander, through the system's document picker: the stick's root browsed, files read, and after an unplug and a replug browsed again | the owner, by hand, 2026-12-20 (observation, not scripted) |
 
 ## Host smoke test
 
