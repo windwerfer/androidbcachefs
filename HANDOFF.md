@@ -4,46 +4,57 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
 ## For the manager (NEED_MANAGER)
-- **block-source.md *Read-only* layer 5** says neither source holds a write handle. The usbfs fd
-  is open for writing, as usbfs needs (recalled, not checked), so smoke-walk skips the fdinfo check
-  for a USB source (8f3afe4). Layer 5 needs a USB sentence (a contract change, not made).
-- **AGENTS.md section 3** has no row for `scripts/usb-smoke.sh` (a device gate like android-smoke);
-  not added. Its sentence "There are no Java gates yet (Android lint, formatter: gap G16)" and
-  code-quality.md *Gates* ("no Android lint") are stale since ced1606: android-build.sh runs
-  Android lint on `tools/app` (factual corrections, not made: outside this brief's files).
+- **S9 cannot check the provider from adb's shell** (Android 16, measured 2026-12-20,
+  [probes/provider.md](docs/probes/provider.md)): `content query` and `content read` give
+  `Error while accessing provider` (an NPE in `checkContentProviderPermission`, exactly as for the
+  system's `externalstorage.documents`). The shell lacks `MANAGE_DOCUMENTS` (`signature|role`), and
+  `run-as` lacks `ACCESS_CONTENT_PROVIDERS_EXTERNALLY`. So the walk, each file hashed against the
+  manifest and the refusal of mode `"w"` cannot run as plan S9 says. Options:
+  - **A (recommended):** a debug-only check inside the app's own uid: `DebugImageActivity` (DUMP)
+    with an extra walks the provider through its own `ContentResolver` (roots, children,
+    `openFileDescriptor` `"r"` through the proxy descriptor, `"w"` tried), writes a manifest in
+    tree-manifest format to `files/`, and the script compares it. This works for the image and for
+    the stick, because the process that holds the root runs the check. Cost: debug-only Java beyond
+    E8's "every method one call into Rust" (hashing in Java, or a debug-only JNI call: jni-boundary
+    *Debug-only*). This is an owner decision.
+  - B: an `Instrumentation` in the debug APK (`am instrument -w`, output straight to adb). It
+    restarts the process, so the stick's root is lost and has to be reopened inside; more Java.
+  - C: the system file picker by hand only (plan 3.2's fallback; what the script does now with a
+    terminal). S9's per-file sha256 gate becomes the owner's observation: a plan change.
+- Still open from before: block-source.md layer 5 needs a USB sentence (usbfs fd open for writing);
+  AGENTS.md section 3 has no rows for `usb-smoke.sh` and `usb-provider-smoke.sh`, and its "no Java
+  gates yet" and code-quality *Gates* are stale (Android lint runs since ced1606).
 
 ## For the owner
-- **Java growth (E8), as reported by `scripts/licences.sh`:** `tools/app/src/main` 4 files, 434
-  lines; `tools/app/src/debug` 1 file, 35 lines (debug APK only); the smoke app 150 lines; no Java
-  library in any APK.
-- **Hardware for S5 and S9:** the E12 stick made as `docs/usb-stick.md` says; an OTG adapter that
-  carries data; adb over Wi-Fi. If Android offers to set up or format the stick, decline (G30;
-  it did not on 2026-12-20).
-- **Linux constants still unverified** (choices 2026-12-19): usb-storage `max_sectors` 240,
-  `SD_TIMEOUT` 30 s, `SD_MAX_RETRIES` 5, GET MAX LUN 10 s, reset 5 s.
-- Still open from before: CI local only (G9); finding 45; `Aligned` upstream (D3); minSdk in
-  `android-ndk.sh`; AGP's Kotlin Gradle plugin; the app crashes if the library does not load; B11;
-  upstream `format --source` passphrase bug; G15; G2.
+- **Your USB stick run, now** (the debug APK at 9a032eb, sha256 `8baacb5b…1d35a`, is installed
+  over Wi-Fi and is also at `/workspaces/winbcachefs/abfs-app-debug.apk`; `--no-install` works as
+  it is). From a terminal, so the script can ask you:
+  `unset ADB_SERVER_SOCKET; ADB=$HOME/.local/android/platform-tools/adb scripts/usb-provider-smoke.sh --no-install --serial 192.168.201.174:5555 --phase both`
+  Plug the stick in and tap "Allow". The script waits for `usb:...: opened, root ...` in the app's
+  log. Then it asks you to check in the Files app that "abfs-usb-test" is listed, that its folders
+  open and that `hello.txt` shows its text. After that, pull the stick: the script waits for
+  `root ...: closed` and asks whether the root is gone. Exit 0: passed; 1: failed; 3: nobody
+  checked by hand. The walk and unplug phases have never run. Log
+  `/var/tmp/abfs/logs/usb-provider-smoke.log`.
+- Java (E8) unchanged: main 4 files, 434 lines; debug 1, 35. Open: Linux constants (choices
+  2026-12-19); G9; 45; D3; minSdk; AGP Kotlin plugin; crash without the library; B11; passphrase bug; G15; G2.
 
-## State: session g5-s5c-usb-probe-doc (done, docs only)
-- **S5 closed:** the owner's two tablet runs of 2026-12-20 (`usb-smoke.sh --no-install`, phases
-  walk and unplug, both `passed`; logs `/var/tmp/abfs/logs/usb-smoke-{walk,unplug}.log`) written
-  up in `docs/probes/usb.md`: the 15-entry walk matched the manifest (8.108 s); a pull gave
-  `EPROTO`, a clean `data_read_io_err` and the app alive; vold made no volume, no format
-  notification (owner). works.md *USB smoke test*, G24 and G30 answered, plan S5 done, pitfalls,
-  usb-stick.md.
-- **Not done:** `docs/probes/usb.md` is not in docs-check.sh's `REQUIRED` list (a script change,
-  outside this docs-only brief).
-- **Earlier, still true (g5-s8-provider):** the app (`tools/app`) has never run on the tablet:
-  its JNI layer, `content query` on the image root under `MANAGE_DOCUMENTS`, the DUMP-guarded
-  activity and the detach receiver are untested there.
-- **Uncommitted:** nothing (only `tools/target/`, not ours).
-- **Ran (dev container, 2026-12-20):** `scripts/docs-check.sh` ok. Nothing on the tablet.
+## State: session g5-s9-e2e (stopped at NEED_MANAGER, tree green)
+- **Done:** the app logs each root's open and close (9a032eb); `scripts/usb-provider-smoke.sh`
+  with phases image, walk, unplug, both, and `probes/provider.md`, works.md, android-build.md,
+  plan 3.2 (af98d64).
+- **Ran on the tablet (TB336FU, Android 16), 2026-12-20 10:06:40Z:** `install -r` of the debug APK
+  over Wi-Fi: `Success`. `usb-provider-smoke.sh --phase image --no-install`: exit 3
+  (INCOMPLETE). The image was pushed with a matching sha256. `DebugImageActivity` started from the
+  shell (DUMP ok, cold start 721 ms), the engine opened the image `nochanges,read_only`, the app
+  logged root `8a3c1e52-…`, kept its pid 10 s, no crash. The provider query was refused, as above.
+  At the end the app was stopped and the image removed; the app is left installed. Gates:
+  ci.sh on af98d64 "passed: 7 gates" (`/var/tmp/abfs/logs/ci-g5-s9-e2e.log`), docs-check ok.
+- **Not done:** ROADMAP goal 5 (waits for S9); documents-provider.md *Checks* unchanged (still
+  true). **Uncommitted:** nothing (only `tools/target/`, not ours).
 
 ## Exact next step
-1. Next coding session: `g5-s9-e2e` (plan-goal5 S9): `scripts/usb-provider-smoke.sh` with the
-   owner's stick (owner present): root listed, all documents walked through the provider, each
-   file read with `content read` and hashed against the manifest, mode `"w"` refused, the root
-   gone after unplug (expect `EPROTO`/`ENODEV`, probes/usb.md); ROADMAP goal 5, works.md. Its
-   first step can be the debug image root on the tablet (docs/android-build.md *The app*), if its
-   brief allows the tablet.
+1. Owner: the USB stick run above (by hand in the picker).
+2. Manager/owner: choose A, B or C. With A, the next session adds the in-app check to
+   `DebugImageActivity`, gives `usb-provider-smoke.sh` its manifest comparison and the `"w"` check,
+   and reruns `--phase image`.
