@@ -20,7 +20,11 @@ Read a bcachefs disk on Android, from a normal app, over USB OTG. Read-only.
   file contents (`scripts/host-smoke.sh`).
 - **In an app on one Android tablet** (Android 16) it reads the same image file read-only, with
   the same result (`scripts/android-smoke.sh`, [build](docs/android-build.md)). The image is
-  pushed over adb into the app's own storage: there is no USB support and no DocumentsProvider.
+  pushed over adb into the app's own storage.
+- **The owner's USB stick, read through the app's DocumentsProvider** on that tablet: the app
+  talks SCSI over USB bulk itself, the stick's root shows in the system's document picker, every
+  file reads back as on the host, writes are refused and the root goes away on unplug
+  (`scripts/usb-provider-smoke.sh`, [probe](docs/probes/provider.md)). One tablet, one stick.
 - A probe on that tablet showed that an app is killed by Android's seccomp filter when it uses
   io_uring or the kernel keyring ([probe](docs/probes/seccomp.md)); patches 0004 and 0005 keep the
   engine off both, and the app runs.
