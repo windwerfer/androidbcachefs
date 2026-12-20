@@ -2,6 +2,28 @@
 
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
+## The encrypted image without a passphrase hangs on the hosted runner
+- **Seen:** 2026-12-20, the first GitHub Actions run: host-smoke's `no-passphrase` case ended at
+  the 300 s timeout (exit 124); in the dev container it failed at once with `no_encryption_key`.
+- **Cause:** with no key, the engine's open asks the keyring, then a prompt
+  (`fs/util/prompt/userspace.rs`): stdin on `/dev/null` reads as "started by init", so it runs
+  `systemd-ask-password --timeout=0` (wait without end). The runner runs systemd, so the question
+  waits for an agent; the container has no systemd, so the tool fails at once.
+- **Fix:** `tools/fs-read` reads the superblock first and refuses an encrypted one with no
+  passphrase (`no_encryption_key`) before the open (session g9-ci-fix); the engine is never left to
+  prompt. host-smoke expects that refusal's words.
+
+## Gradle's verification metadata, written on a warm cache, misses files
+- **Seen:** 2026-12-20, the first hosted Build: a cold cache failed verification on four `.module`
+  and `.pom` files of `classpath` (tools/android-smoke); a cold check found two more, one in
+  tools/app's `:androidLintTool`.
+- **Cause:** `--write-verification-metadata` records only what that run fetches or resolves;
+  metadata files already in `GRADLE_USER_HOME` that the resolution did not touch again are left
+  out, and a second project on the same home records nothing new.
+- **Fix:** the six entries added to both projects, each checked against Maven Central
+  (session g9-ci-fix). Write the metadata on an empty `GRADLE_USER_HOME`, one per project
+  ([android-build](android-build.md)).
+
 ## A large usbfs bulk transfer fails with `ENOMEM`
 - **Seen:** 2026-12-20, the owner's first `scripts/usb-smoke.sh` run on the TB336FU: the stick
   opened and the engine started, then `READ(10): data: ENOMEM`, a reset recovery that timed out,
