@@ -2,14 +2,18 @@
 package org.androidbcachefs;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.os.Bundle;
 import android.widget.TextView;
+import java.io.File;
 
 /**
  * Debug builds only (decision E11, owner decision 2026-12-20): an image file in the app's files
  * directory, named by the extra {@code image}, opened as a root, so the provider is tested on the
- * tablet without a USB stick. Started over adb ({@code am start}); the release APK has neither this
- * class nor its native call (docs/android-build.md).
+ * tablet without a USB stick; or, with the extra {@code check} naming an open root (the image's or
+ * a USB stick's), that root checked through the provider ({@link ProviderCheck}, owner decision
+ * 2026-12-20, option A). Started over adb ({@code am start}); the release APK has neither these
+ * classes nor the native call (docs/android-build.md).
  */
 public final class DebugImageActivity extends Activity {
     /** The image name in filesDir opened and registered; the text for the screen. */
@@ -22,6 +26,16 @@ public final class DebugImageActivity extends Activity {
         text.setText(R.string.starting);
         setContentView(text);
         if (savedInstanceState != null) {
+            return;
+        }
+        String check = getIntent().getStringExtra("check");
+        if (check != null) {
+            ContentResolver resolver = getContentResolver();
+            File dir = getFilesDir();
+            new Thread(() -> {
+                String shown = ProviderCheck.run(resolver, dir, check);
+                runOnUiThread(() -> text.setText(shown));
+            }, "abfs-check").start();
             return;
         }
         String filesDir = getFilesDir().getPath();

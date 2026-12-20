@@ -38,6 +38,8 @@ APP_EXPORTS=(Java_org_androidbcachefs_UsbVolumes_open Java_org_androidbcachefs_U
 # The debug APK's one more (jni-boundary.md, *Debug-only*): never in the release library.
 DEBUG_EXPORT=Java_org_androidbcachefs_DebugImageActivity_openImage
 DEBUG_CLASS=org.androidbcachefs.DebugImageActivity
+# The debug APK's provider self-check (owner decision 2026-12-20, option A): never in the release.
+CHECK_CLASS=org.androidbcachefs.ProviderCheck
 # What a library may link against: the system libraries every app has.
 NEEDED_OK=(libc.so libdl.so libm.so libz.so liblog.so)
 USBFS_ABI_TEST=usb::usbfs::tests::usb_usbfs_abi_ndk_header
@@ -124,10 +126,10 @@ echo "android-build: Android lint on tools/app, offline: $(head -n 1 "$APP_OUT/l
 
 AAPT2=$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt2
 # check_apk APK SO DEBUG: APK carries SO; its manifest protects the provider (MANAGE_DOCUMENTS);
-# the debug-only activity is in its manifest and code exactly when DEBUG is yes, and the APK is
-# debuggable exactly then.
+# the debug-only activity is in its manifest and code, and the self-check in its code, exactly when
+# DEBUG is yes, and the APK is debuggable exactly then.
 check_apk() {
-  local apk=$1 so=$2 debug=$3 manifest dex what has
+  local apk=$1 so=$2 debug=$3 manifest dex check what has
   [ -f "$apk" ] || { echo "android-build: FAIL: no APK at $apk" >&2; exit 1; }
   unzip -p "$apk" lib/arm64-v8a/libabfs_app.so | cmp -s - "$so" ||
     { echo "android-build: FAIL: $apk does not carry $so" >&2; exit 1; }
@@ -135,7 +137,9 @@ check_apk() {
   grep -q 'permission(0x01010006)="android.permission.MANAGE_DOCUMENTS"' <<< "$manifest" ||
     { echo "android-build: FAIL: $apk: the provider is not guarded by MANAGE_DOCUMENTS" >&2; exit 1; }
   dex=$(unzip -p "$apk" 'classes*.dex' | grep -ac "L${DEBUG_CLASS//.//};" || true)
+  check=$(unzip -p "$apk" 'classes*.dex' | grep -ac "L${CHECK_CLASS//.//};" || true)
   for what in "manifest:$(grep -c "\"$DEBUG_CLASS\"" <<< "$manifest" || true)" "code:$dex" \
+    "self-check code:$check" \
     "debuggable:$(grep -c 'debuggable(0x0101000f)=true' <<< "$manifest" || true)"; do
     has=no; [ "${what#*:}" -eq 0 ] || has=yes
     [ "$has" = "$debug" ] ||

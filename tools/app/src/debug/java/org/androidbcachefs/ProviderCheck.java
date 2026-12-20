@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-2.0-only
+package org.androidbcachefs;
+
+import android.content.ContentResolver;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.provider.DocumentsContract.Root;
+import android.util.Log;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Debug builds only (owner decision 2026-12-20, option A; docs/probes/provider.md): the provider
+ * checked from inside the app's own uid, as adb's shell may not query it. Through the app's own
+ * {@link ContentResolver}: the root listed, every document walked, every regular file read whole
+ * through its proxy descriptor and hashed, and each write mode tried on one file. Writes
+ * {@code selfcheck.manifest} (scripts/tree-manifest.py's format, as the provider shows the tree:
+ * a symlink as its target) and {@code selfcheck.result} to the files directory, and logs one line
+ * at the end. Runs on its own thread; the provider's calls run on it, its reads on the provider's
+ * handler thread.
+ */
+final class ProviderCheck {
+    static final String MANIFEST = "selfcheck.manifest";
+    static final String RESULT = "selfcheck.result";
+
+    private static final String TAG = "abfs";
+    private static final String[] WRITE_MODES = {"w", "wt", "wa", "rw", "rwt"};
+    /** Deeper than any test tree; a loop of directories ends here. */
+    private static final int MAX_DEPTH = 64;
+
+    private static final String[] ROOT_COLUMNS = {
+        Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_FLAGS
+    };
+    private static final String[] DOCUMENT_COLUMNS = {
+        Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+        Document.COLUMN_SIZE, Document.COLUMN_FLAGS
+    };
+
+    /** A manifest line and the path it sorts by. */
+    private static final class Entry {
+        final byte[] path;
+        final String line;
+
+        Entry(String path, String line) {
+            this.path = path.getBytes(StandardCharsets.UTF_8);
+            this.line = line;
+        }
+    }
+
+    private final ContentResolver resolver;
+    private final File dir;
+    private final String rootId;
+    private final List<Entry> entries = new ArrayList<>();
+    private final StringBuilder result = new StringBuilder();
+    private final byte[] buffer = new byte[128 * 1024];
+    private String writeTried;
+    private long documentFlags;
+
+    private ProviderCheck(ContentResolver resolver, File dir, String rootId) {
+        this.resolver = resolver;
+        this.dir = dir;
+        this.rootId = rootId;
+    }
+
+    /** The root rootId checked into files in dir; the line logged at the end. Blocks. */
+    static String run(ContentResolver resolver, File dir, String rootId) {
+        return new ProviderCheck(resolver, dir, rootId).run();
+    }
+
+    private String run() {
+        String done;
+        new File(dir, MANIFEST).delete();
+        new File(dir, RESULT).delete();
+        try {
+            check();
+            done = "selfcheck " + rootId + ": done: ok, " + entries.size() + " entries";
+            add("status", "ok");
+        } catch (Exception e) {
+            done = "selfcheck " + rootId + ": failed: " + e;
+            add("status", "failed\t" + e);
+            Log.e(TAG, done, e);
+        }
+        try {
+            writeManifest();
+            write(RESULT, result.toString());
+        } catch (IOException e) {
+            done = "selfcheck " + rootId + ": failed: writing the result: " + e;
+            Log.e(TAG, done, e);
+            return done;
+        }
+        if (done.contains(": done: ")) {
+            Log.i(TAG, done);
+        }
+        return done;
+    }
+
+    private void check() throws IOException, NoSuchAlgorithmException {
+        String rootDoc = null;
+        StringBuilder listed = new StringBuilder();
+        Uri roots = DocumentsContract.buildRootsUri(Provider.AUTHORITY);
+        try (Cursor c = query(roots, ROOT_COLUMNS)) {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                listed.append(' ').append(id);
+                if (rootId.equals(id)) {
+                    rootDoc = c.getString(1);
+                    add("title", c.getString(2));
+                    add("root flags", Long.toString(c.getLong(3)));
+                }
+            }
+        }
+        add("roots", listed.toString().trim());
+        if (rootDoc == null) {
+            throw new IOException("root " + rootId + " not listed; roots:" + listed);
+        }
+        add("root", rootId);
+        walk(rootDoc, "", 0);
+        add("entries", Integer.toString(entries.size()));
+        add("document flags", Long.toString(documentFlags));
+        if (writeTried == null) {
+            throw new IOException("no regular file to try the write modes on");
+        }
+    }
+
+    /** The directory documentId at path (empty: the root), its entries recorded, recursively. */
+    private void walk(String documentId, String path, int depth)
+            throws IOException, NoSuchAlgorithmException {
+        if (depth > MAX_DEPTH) {
+            throw new IOException(path + ": deeper than " + MAX_DEPTH);
+        }
+        Uri children = DocumentsContract.buildChildDocumentsUri(Provider.AUTHORITY, documentId);
+        List<String[]> rows = new ArrayList<>();
+        try (Cursor c = query(children, DOCUMENT_COLUMNS)) {
+            while (c.moveToNext()) {
+                documentFlags |= c.getLong(4);
+                rows.add(new String[] {
+                    c.getString(0), c.getString(1), c.getString(2), c.isNull(3) ? null : c.getString(3)
+                });
+            }
+        }
+        for (String[] row : rows) {
+            String name = row[1];
+            String child = path.isEmpty() ? name : path + "/" + name;
+            if (Document.MIME_TYPE_DIR.equals(row[2])) {
+                entries.add(new Entry(child, "d\t-\t-\t" + child + "\t-"));
+                walk(row[0], child, depth + 1);
+            } else {
+                file(row[0], child, row[3]);
+            }
+        }
+    }
+
+    /** The regular file documentId at path read whole and hashed; sized its _size column. */
+    private void file(String documentId, String path, String sized)
+            throws IOException, NoSuchAlgorithmException {
+        Uri uri = DocumentsContract.buildDocumentUri(Provider.AUTHORITY, documentId);
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        long size = 0;
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(open(uri, "r"))) {
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                sha.update(buffer, 0, n);
+                size += n;
+            }
+        }
+        if (!Long.toString(size).equals(sized)) {
+            throw new IOException(path + ": read " + size + " bytes, its size column says " + sized);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : sha.digest()) {
+            hex.append(Character.forDigit((b >> 4) & 0xf, 16))
+                    .append(Character.forDigit(b & 0xf, 16));
+        }
+        entries.add(new Entry(path, "f\t" + size + "\t" + hex + "\t" + path + "\t-"));
+        if (writeTried == null) {
+            writeTried = path;
+            tryWrites(uri, path);
+        }
+    }
+
+    /** Each write mode on uri: refused (the exception recorded) or, wrongly, opened. */
+    private void tryWrites(Uri uri, String path) throws IOException {
+        add("write modes on", path);
+        String opened = null;
+        for (String mode : WRITE_MODES) {
+            try (ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, mode)) {
+                add("mode " + mode, fd == null ? "no descriptor" : "opened");
+                if (fd != null) {
+                    opened = mode;
+                }
+            } catch (UnsupportedOperationException | SecurityException | IOException e) {
+                add("mode " + mode, "refused\t" + e.getClass().getName() + ": " + e.getMessage());
+            }
+        }
+        if (opened != null) {
+            throw new IOException(path + ": mode " + opened + " opened");
+        }
+    }
+
+    private Cursor query(Uri uri, String[] columns) throws IOException {
+        Cursor c = resolver.query(uri, columns, null, null, null);
+        if (c == null) {
+            throw new IOException(uri + ": no cursor");
+        }
+        return c;
+    }
+
+    private ParcelFileDescriptor open(Uri uri, String mode) throws IOException {
+        ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, mode);
+        if (fd == null) {
+            throw new IOException(uri + ": no descriptor");
+        }
+        return fd;
+    }
+
+    private void add(String key, String value) {
+        result.append(key).append('\t').append(value).append('\n');
+    }
+
+    /** The entries sorted by path as bytes, as scripts/tree-manifest.py sorts them. */
+    private void writeManifest() throws IOException {
+        entries.sort((a, b) -> compare(a.path, b.path));
+        StringBuilder text = new StringBuilder();
+        for (Entry e : entries) {
+            text.append(e.line).append('\n');
+        }
+        write(MANIFEST, text.toString());
+    }
+
+    private static int compare(byte[] a, byte[] b) {
+        for (int i = 0; i < Math.min(a.length, b.length); i++) {
+            int d = (a[i] & 0xff) - (b[i] & 0xff);
+            if (d != 0) {
+                return d;
+            }
+        }
+        return a.length - b.length;
+    }
+
+    /** text written whole to name in dir: a temporary file, then renamed. */
+    private void write(String name, String text) throws IOException {
+        File tmp = new File(dir, name + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!tmp.renameTo(new File(dir, name))) {
+            throw new IOException(tmp + ": rename failed");
+        }
+    }
+}
