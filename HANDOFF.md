@@ -14,6 +14,10 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   not added.
 
 ## For the owner
+- **Pending S5 tablet re-run** (the 16 KiB usbfs fix, 07ac701): install the APK over USB
+  (`adb install -r /var/tmp/abfs/build/android-smoke/gradle/app/outputs/apk/debug/app-debug.apk`),
+  then over Wi-Fi (port 5555) `scripts/usb-smoke.sh --no-install` (background, log
+  `/var/tmp/abfs/logs/usb-smoke.log`); then G24/G30 into a new `docs/probes/usb.md`, works.md.
 - **Hardware for S5 and S9:** the E12 stick made as `docs/usb-stick.md` says; an OTG adapter that
   carries data; adb over Wi-Fi. If Android offers to set up or format the stick, decline (G30).
 - **Linux constants still unverified** (choices 2026-12-19): usb-storage `max_sectors` 240,
@@ -22,25 +26,22 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `android-ndk.sh`; AGP's Kotlin Gradle plugin; the app crashes if the library does not load; B11;
   upstream `format --source` passphrase bug; G15; G2.
 
-## State: session g5-s5b-usbfs-fix (done)
-- **Committed:**
-  - 07ac701 `Usbfs` bulk transfers in pieces of at most 16 KiB (usbfs's `MAX_USBFS_BUFFER_SIZE`;
-    the first tablet run's `READ(10): data: ENOMEM`), one timeout for all pieces, a short piece
-    ends the transfer; 5 tests
-  - e878801 `usb-smoke.sh --no-install`: no build, no install, the owner's installed app kept, only its
-    results removed (APK install over Wi-Fi adb drops on the tablet)
-  - bee3db8 the two owner-approved contract edits (block-source *Checks*, test-images pointer)
-  - c657acc choices (S5 items, 16 KiB pieces), G23/G24/G30, works, plan status, pitfalls
+## State: session g5-s6-fs-read (done)
+- **Committed:** e762686 `tools/fs-read` (plan-goal5 S6, G25 closed): `open_engine`,
+  `open_engine_path`, `init` and `read.rs` moved from smoke-walk; `Volume` with label, UUID, `stat`
+  (kind, mode, size, mtime by `Fs::time_to_timespec`), `read_dir`, `read_at` (any offset and
+  length), `read_link`, `sectors_written`, `close`; `fs_read::Error` keeps the engine's
+  `BchError`. smoke-walk's walk rebuilt on it, manifests unchanged. Image tests
+  (`tools/fs-read/tests/image.rs`, on `main`, only with `--ignored`) through `FileSource` and
+  `UsbSim` at 512 and 4096 against the source tree; host-smoke.sh runs them. Choices recorded.
 - **Uncommitted:** nothing (only `tools/target/`, not ours).
-- **Ran (dev container, 2026-12-20):** tools tests 110 passed, 1 ignored
-  (`tools-test-g5-s5b.log`); `scripts/android-build.sh` exit 0 (`android-build-g5-s5b.log`, APK
-  20493067 bytes); `scripts/lint.sh` ok; `scripts/ci.sh` on c657acc "passed: 7 gates"
-  (`ci-g5-s5b-usbfs-fix.log`); `scripts/docs-check.sh` ok. Nothing on the tablet.
+- **Ran (dev container, 2026-12-20):** tools tests 116 passed, 1 ignored
+  (`tools-test-g5-s6.log`); fs-read image tests ok on file, usb-512, usb-4096; `scripts/lint.sh`
+  ok; `scripts/host-smoke.sh` passed (`host-smoke-g5-s6.log`, 17 Rust manifests equal to the
+  Python ones); `scripts/ci.sh` on e762686 "passed: 7 gates" (`ci-g5-s6-fs-read.log`);
+  `scripts/docs-check.sh` ok. Nothing on the tablet.
 
 ## Exact next step
-1. With the owner: install the new APK over USB
-   (`adb install -r /var/tmp/abfs/build/android-smoke/gradle/app/outputs/apk/debug/app-debug.apk`),
-   then over Wi-Fi (port 5555) run `scripts/usb-smoke.sh --no-install` (background, log
-   `/var/tmp/abfs/logs/usb-smoke.log`).
-2. Record G24 (ioctls, claim, read speed, errno and time on unplug) and G30 (what Android does on
-   plug-in) in a new `docs/probes/usb.md`; update works.md and G23/G24/G30 from that run.
+1. Next coding session: `g5-s7-app-core` (plan-goal5 S7): `tools/android-glue` out of the smoke
+   library, `tools/app/rust` (`abfs-app`) on `fs_read::Volume`, jni-boundary.md as E2 decided.
+2. With the owner, any time (see "For the owner"): the S5 tablet re-run below.
