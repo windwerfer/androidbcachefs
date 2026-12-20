@@ -1,0 +1,75 @@
+# CI-based SonarCloud analysis of windwerfer_androidbcachefs (clippy JSON + lcov of tools/, by
+# scripts/sonar-reports.sh). Called from CI on every push and pull request, and runnable by hand.
+# SonarCloud's Automatic Analysis is off for this project (owner, 2026-12-20), so the scan runs
+# whenever the SONAR_TOKEN secret is there; fork pull requests never get it and skip with a notice.
+name: SonarCloud
+
+on:
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check for SONAR_TOKEN
+        id: token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SONAR_TOKEN is not available (secret not set, or a fork pull request); skipping SonarCloud scan."
+          fi
+
+      - uses: ./.github/actions/setup-engine
+        if: steps.token.outputs.available == 'true'
+        with:
+          components: clippy, llvm-tools-preview
+          cache-key: sonar
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: steps.token.outputs.available == 'true'
+        with:
+          tool: cargo-llvm-cov
+
+      # The CI workflow already gates on `clippy -D warnings` (lint.sh); these reports are for
+      # the scanner. They stay at the repo root and the scan step passes absolute paths.
+      - name: Clippy and coverage reports
+        if: steps.token.outputs.available == 'true'
+        run: scripts/sonar-reports.sh "$GITHUB_WORKSPACE"
+
+      - name: Check reports
+        if: steps.token.outputs.available == 'true'
+        run: ls -la clippy-report.json lcov.info
+
+      # The Java glue is analysed from source: sonar.java.binaries names an empty directory, as
+      # its classes are built only by Gradle in build.yml (docs/gaps.md G9).
+      - name: Empty Java classes directory
+        if: steps.token.outputs.available == 'true'
+        run: mkdir -p "$RUNNER_TEMP/no-java-classes"
+
+      - name: SonarCloud Scan
+        if: steps.token.outputs.available == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.rust.clippyReport.reportPaths=${{ github.workspace }}/clippy-report.json
+            -Dsonar.rust.lcov.reportPaths=${{ github.workspace }}/lcov.info
+            -Dsonar.java.binaries=${{ runner.temp }}/no-java-classes

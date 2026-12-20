@@ -1,0 +1,48 @@
+name: Set up the engine's build
+description: >-
+  bcachefs-tools/ from UPSTREAM and patches/ (scripts/apply-patches.sh), the host packages
+  upstream's INSTALL.md names, and Rust. Check the repository out first.
+
+inputs:
+  targets:
+    description: As setup-rust's
+    default: ''
+  components:
+    description: As setup-rust's
+    default: ''
+  cache-key:
+    description: As setup-rust's
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # apply-patches.sh commits the series in its throwaway clone with this repository's git
+    # identity (lib.sh, export_identity), and a runner has none.
+    - name: Git identity for the patch series
+      shell: bash
+      run: |
+        git config --global user.name "github-actions[bot]"
+        git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    # First, so that rust-cache sees bcachefs-tools/Cargo.lock.
+    - name: Apply the patch series on the pinned upstream (UPSTREAM, patches/)
+      shell: bash
+      run: scripts/apply-patches.sh
+    - name: Install packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential pkg-config libclang-dev \
+          libblkid-dev liblz4-dev liburcu-dev libzstd-dev zlib1g-dev libxxhash-dev unzip
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}
+        cache-key: ${{ inputs.cache-key }}
+    # tools-sync.sh (inside android-check.sh and host-smoke.sh) runs `cargo tree --offline` in
+    # both workspaces: on a fresh runner their crates must be in the registry first.
+    - name: Fetch the crates of both workspaces
+      shell: bash
+      run: |
+        (cd bcachefs-tools && cargo fetch --locked)
+        (cd tools && cargo fetch --locked)

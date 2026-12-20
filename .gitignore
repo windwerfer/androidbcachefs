@@ -7,3 +7,5 @@
 /tools/app/.gradle/
 /tools/app/build/
 /tools/app/local.properties
+/clippy-report.json
+/lcov.info
