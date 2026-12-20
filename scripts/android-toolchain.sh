@@ -31,6 +31,8 @@ GRADLE=$TOOLCHAIN/gradle-9.9.4/gradle-9.9.4/bin/gradle
 
 # The SDK as the plugin looks for it: the zips' single top directories, under their SDK names.
 export ANDROID_HOME=$TOOLCHAIN/sdk
+# A runner's own SDK (GitHub's sets ANDROID_SDK_ROOT) must not compete with ours: Gradle refuses two.
+unset ANDROID_SDK_ROOT
 mkdir -p "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
 ln -sfn "$TOOLCHAIN/build-tools-$ANDROID_BUILD_TOOLS/android-16" "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
 ln -sfn "$TOOLCHAIN/platform-$ANDROID_COMPILE_SDK/android-$ANDROID_COMPILE_SDK" \

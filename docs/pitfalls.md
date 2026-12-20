@@ -2,6 +2,16 @@
 
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
+## Gradle refuses the runner's SDK beside ours
+- **Seen:** 2026-12-20, hosted Build at 10cde70: `:app:compileDebugJavaWithJavac` failed with
+  "Several environment variables and/or system properties contain different paths to the SDK"
+  (`ANDROID_HOME` ours under `/var/tmp/abfs/toolchain/sdk`, `ANDROID_SDK_ROOT` the runner's).
+- **Cause:** GitHub's Ubuntu images export `ANDROID_SDK_ROOT`; the Android Gradle plugin refuses
+  two different SDK paths. The dev container sets neither, so it passed here.
+- **Fix:** `scripts/android-toolchain.sh` unsets `ANDROID_SDK_ROOT` where it exports our
+  `ANDROID_HOME` (session g9-ci-fix2); `scripts/android-build.sh` passed here with the runner's
+  value exported.
+
 ## The encrypted image without a passphrase hangs on the hosted runner
 - **Seen:** 2026-12-20, the first GitHub Actions run: host-smoke's `no-passphrase` case ended at
   the 300 s timeout (exit 124); in the dev container it failed at once with `no_encryption_key`.
