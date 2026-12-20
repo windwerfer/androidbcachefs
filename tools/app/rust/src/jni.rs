@@ -1,1 +1,488 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The hand-written JNI calls of the app (jni-boundary.md, decision E2): each is one call into
+//! [`api`] and back, and throws what Android expects at its entry, the error's kind in the
+//! message: `FileNotFoundException` from the provider's queries and its open,
+//! `UnsupportedOperationException` for a write mode, `ErrnoException(EIO)` from a proxy read,
+//! `IOException` from the USB calls. A panic on the calling thread is caught here and poisons the
+//! engine (tools/android-glue). The Java side (plan-goal5 S8) declares them `static native`:
+//!
+//! | Class (`org.androidbcachefs.`) | Method |
+//! |---|---|
+//! | `UsbVolumes` | `String open(int fd, String device)`, `void close(String rootId)` |
+//! | `MainActivity` | `String status()` |
+//! | `Provider` | `Cursor roots(String[] projection)`, `Cursor document(String id, String[] projection)`, `Cursor children(String id, String[] projection)`, `long open(String id, String mode)`, `int read(String id, long offset, int size, byte[] data)` |
 
+use std::ffi::CStr;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+use std::os::fd::BorrowedFd;
+use std::panic::AssertUnwindSafe;
+use std::ptr;
+
+use abfs_android_glue::jni::{from_java, to_java};
+use abfs_android_glue::{Priority, log};
+use jni_sys::{
+    JNIEnv, jbyte, jbyteArray, jclass, jint, jlong, jmethodID, jobject, jobjectArray, jsize,
+    jstring, jvalue,
+};
+
+use crate::api;
+use crate::error::{AppError, Kind, Result};
+use crate::rows::{Table, Value};
+
+/// The library's logcat tag.
+const TAG: &CStr = c"abfs";
+
+/// `OsConstants.EIO`: Linux's errno 5.
+const EIO: jint = 5;
+
+/// What a call throws.
+#[derive(Clone, Copy)]
+enum Throw {
+    FileNotFound,
+    Unsupported,
+    Io,
+    /// `ErrnoException(EIO)`, what `ProxyFileDescriptorCallback.onRead` may throw.
+    Errno,
+}
+
+/// A Java exception is pending: the call returns at once.
+struct Pending;
+
+type Jni<T> = std::result::Result<T, Pending>;
+
+/// The JNI functions of @env, and the checks after each call.
+struct Env(*mut JNIEnv);
+
+impl Env {
+    /// The JVM's function table: Android's has every JNI 1.6 function.
+    fn f(&self) -> &jni_sys::JNINativeInterface__1_6 {
+        // SAFETY: @self.0 is the calling thread's JNIEnv (every caller's contract).
+        unsafe { &(**self.0).v1_6 }
+    }
+
+    /// Err if a Java exception is pending.
+    fn check(&self) -> Jni<()> {
+        // SAFETY: a valid env.
+        match unsafe { (self.f().ExceptionCheck)(self.0) } {
+            false => Ok(()),
+            true => Err(Pending),
+        }
+    }
+
+    /// @p, or Err if it is null (then an exception is pending, or one is thrown here).
+    fn non_null<T>(&self, p: *mut T) -> Jni<*mut T> {
+        self.check()?;
+        if p.is_null() {
+            return Err(self.throw_plain(Throw::Io, "a JNI call gave null"));
+        }
+        Ok(p)
+    }
+
+    fn class(&self, name: &CStr) -> Jni<jclass> {
+        // SAFETY: a valid env and a NUL-terminated class name.
+        self.non_null(unsafe { (self.f().FindClass)(self.0, name.as_ptr()) })
+    }
+
+    fn method(&self, class: jclass, name: &CStr, sig: &CStr) -> Jni<jmethodID> {
+        // SAFETY: a valid env and class, NUL-terminated name and signature.
+        self.non_null(unsafe { (self.f().GetMethodID)(self.0, class, name.as_ptr(), sig.as_ptr()) })
+    }
+
+    fn string(&self, s: &str) -> Jni<jstring> {
+        // SAFETY: a valid env with no exception pending (callers check before).
+        self.non_null(unsafe { to_java(self.0, s) })
+    }
+
+    fn new_object(&self, class: jclass, ctor: jmethodID, args: &[jvalue]) -> Jni<jobject> {
+        // SAFETY: @ctor is a constructor of @class whose parameters @args match.
+        self.non_null(unsafe { (self.f().NewObjectA)(self.0, class, ctor, args.as_ptr()) })
+    }
+
+    fn drop_local(&self, obj: jobject) {
+        if !obj.is_null() {
+            // SAFETY: @obj is a local reference of this call.
+            unsafe { (self.f().DeleteLocalRef)(self.0, obj) };
+        }
+    }
+
+    /// @what thrown as an `IOException` from here, for a failure of the JNI calls themselves.
+    fn throw_plain(&self, t: Throw, what: &str) -> Pending {
+        self.throw(t, &AppError::new(Kind::Internal, what));
+        Pending
+    }
+
+    /// @e logged and thrown as @t, unless an exception is pending already.
+    fn throw(&self, t: Throw, e: &AppError) {
+        log(Priority::Error, &e.to_string());
+        if self.check().is_err() {
+            return;
+        }
+        let _ = self.try_throw(t, &e.to_string());
+    }
+
+    fn try_throw(&self, t: Throw, msg: &str) -> Jni<()> {
+        let (name, sig): (&CStr, &CStr) = match t {
+            Throw::FileNotFound => (c"java/io/FileNotFoundException", c"(Ljava/lang/String;)V"),
+            Throw::Unsupported => (
+                c"java/lang/UnsupportedOperationException",
+                c"(Ljava/lang/String;)V",
+            ),
+            Throw::Io => (c"java/io/IOException", c"(Ljava/lang/String;)V"),
+            Throw::Errno => (c"android/system/ErrnoException", c"(Ljava/lang/String;I)V"),
+        };
+        let class = self.class(name)?;
+        let ctor = self.method(class, c"<init>", sig)?;
+        let text = self.string(msg)?;
+        let args = [jvalue { l: text }, jvalue { i: EIO }];
+        let n = if matches!(t, Throw::Errno) { 2 } else { 1 };
+        let exception = self.new_object(class, ctor, &args[..n])?;
+        // SAFETY: @exception is a Throwable.
+        unsafe { (self.f().Throw)(self.0, exception) };
+        Ok(())
+    }
+
+    /// The Java string @s, @what in errors.
+    fn rust_string(&self, s: jstring, what: &str) -> Result<String> {
+        // SAFETY: a valid env with no exception pending; @s is null or a string (the JVM's).
+        unsafe { from_java(self.0, s, what) }.map_err(|e| AppError::new(Kind::NotFound, e))
+    }
+
+    /// The projection @arr: None if null.
+    fn strings(&self, arr: jobjectArray) -> Jni<Result<Option<Vec<String>>>> {
+        if arr.is_null() {
+            return Ok(Ok(None));
+        }
+        // SAFETY: @arr is a String[] (the native method's signature).
+        let len = unsafe { (self.f().GetArrayLength)(self.0, arr) };
+        let mut out = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+        for i in 0..len {
+            // SAFETY: @i is below the array's length.
+            let s = unsafe { (self.f().GetObjectArrayElement)(self.0, arr, i) };
+            self.check()?;
+            let column = self.rust_string(s, "projection column");
+            self.drop_local(s);
+            match column {
+                Ok(c) => out.push(c),
+                Err(e) => return Ok(Err(e)),
+            }
+        }
+        Ok(Ok(Some(out)))
+    }
+
+    /// @t as a new `MatrixCursor`.
+    fn cursor(&self, t: &Table) -> Jni<jobject> {
+        let len = |n: usize| -> Jni<jsize> {
+            jsize::try_from(n).map_err(|_| self.throw_plain(Throw::Io, "a table too large"))
+        };
+        let string_class = self.class(c"java/lang/String")?;
+        // SAFETY: a valid env and class; null initial elements.
+        let columns = self.non_null(unsafe {
+            (self.f().NewObjectArray)(self.0, len(t.columns.len())?, string_class, ptr::null_mut())
+        })?;
+        for (i, c) in t.columns.iter().enumerate() {
+            let s = self.string(c)?;
+            // SAFETY: @i is below the array's length; @s is a String.
+            unsafe { (self.f().SetObjectArrayElement)(self.0, columns, i as jsize, s) };
+            self.drop_local(s);
+            self.check()?;
+        }
+        let matrix = self.class(c"android/database/MatrixCursor")?;
+        let ctor = self.method(matrix, c"<init>", c"([Ljava/lang/String;)V")?;
+        let cursor = self.new_object(matrix, ctor, &[jvalue { l: columns }])?;
+        self.drop_local(columns);
+        let add_row = self.method(matrix, c"addRow", c"([Ljava/lang/Object;)V")?;
+        let object_class = self.class(c"java/lang/Object")?;
+        let long_class = self.class(c"java/lang/Long")?;
+        // SAFETY: a valid env and class, NUL-terminated name and signature.
+        let value_of = self.non_null(unsafe {
+            (self.f().GetStaticMethodID)(
+                self.0,
+                long_class,
+                c"valueOf".as_ptr(),
+                c"(J)Ljava/lang/Long;".as_ptr(),
+            )
+        })?;
+        for row in &t.rows {
+            // SAFETY: a valid env and class; null initial elements.
+            let cells = self.non_null(unsafe {
+                (self.f().NewObjectArray)(self.0, len(row.len())?, object_class, ptr::null_mut())
+            })?;
+            for (i, v) in row.iter().enumerate() {
+                let cell = match v {
+                    Value::Null => continue,
+                    Value::Str(s) => self.string(s)?,
+                    // SAFETY: `Long.valueOf(long)`, a static method of @long_class.
+                    Value::Long(n) => self.non_null(unsafe {
+                        (self.f().CallStaticObjectMethodA)(
+                            self.0,
+                            long_class,
+                            value_of,
+                            [jvalue { j: *n as jlong }].as_ptr(),
+                        )
+                    })?,
+                };
+                // SAFETY: @i is below the array's length; @cell is an Object.
+                unsafe { (self.f().SetObjectArrayElement)(self.0, cells, i as jsize, cell) };
+                self.drop_local(cell);
+                self.check()?;
+            }
+            // SAFETY: `MatrixCursor.addRow(Object[])` on a MatrixCursor.
+            unsafe {
+                (self.f().CallVoidMethodA)(self.0, cursor, add_row, [jvalue { l: cells }].as_ptr())
+            };
+            self.drop_local(cells);
+            self.check()?;
+        }
+        Ok(cursor)
+    }
+}
+
+/// @f on the calling thread, a panic in it `Internal` (and the engine poisoned).
+fn caught<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    abfs_android_glue::caught(AssertUnwindSafe(f))
+        .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
+}
+
+/// @table as a cursor, or its error thrown as @t; null when something is thrown.
+fn cursor_or_throw(env: &Env, table: Result<Table>, t: Throw) -> jobject {
+    match table {
+        Ok(table) => env.cursor(&table).unwrap_or(ptr::null_mut()),
+        Err(e) => {
+            env.throw(t, &e);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// `UsbVolumes.open(int fd, String device): String`: the USB mass-storage device open on @fd
+/// (the `UsbDeviceConnection`'s; Java keeps it and closes it after `close`), named by @device
+/// (`UsbDevice.getDeviceName`), opened and registered; its root id. Throws `IOException`.
+///
+/// # Safety
+/// Called by the JVM only: @env is the calling thread's JNIEnv, with no exception pending; @fd is
+/// open for the whole call.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_open(
+    env: *mut JNIEnv,
+    _class: jclass,
+    fd: jint,
+    device: jstring,
+) -> jstring {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let root = env
+        .rust_string(device, "USB device name")
+        .and_then(|device| {
+            if fd < 0 {
+                return Err(AppError::new(
+                    Kind::Io,
+                    format!("usb:{device}: no descriptor ({fd})"),
+                ));
+            }
+            // SAFETY: @fd is open for the whole call (this function's contract); only borrowed.
+            let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+            caught(|| api::open_usb(fd, &device))
+        });
+    match root.map(|r| env.string(&r)) {
+        Ok(Ok(s)) => s,
+        Ok(Err(Pending)) => ptr::null_mut(),
+        Err(e) => {
+            env.throw(Throw::Io, &e);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// `UsbVolumes.close(String rootId)`: the volume closed and its root removed. Throws
+/// `IOException` if no volume has that root.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_open`]'s, without the descriptor.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
+    env: *mut JNIEnv,
+    _class: jclass,
+    root_id: jstring,
+) {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let closed = env
+        .rust_string(root_id, "root id")
+        .and_then(|root| caught(|| api::close(root)));
+    if let Err(e) = closed {
+        env.throw(Throw::Io, &e);
+    }
+}
+
+/// `MainActivity.status(): String`: the text for the screen. Throws nothing of its own.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_MainActivity_status(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let text = caught(|| Ok(api::status())).unwrap_or_else(|e| e.to_string());
+    env.string(&text).unwrap_or(ptr::null_mut())
+}
+
+/// `Provider.roots(String[] projection): Cursor`: a row per open volume. Throws
+/// `FileNotFoundException`.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @projection is null or a `String[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_roots(
+    env: *mut JNIEnv,
+    _class: jclass,
+    projection: jobjectArray,
+) -> jobject {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let Ok(projection) = env.strings(projection) else {
+        return ptr::null_mut();
+    };
+    let table = projection.and_then(|p| caught(|| api::roots(p)));
+    cursor_or_throw(&env, table, Throw::FileNotFound)
+}
+
+/// The query @call on the document @id in @projection, as a cursor; its error thrown as
+/// `FileNotFoundException`.
+fn query(
+    env: &Env,
+    id: jstring,
+    projection: jobjectArray,
+    call: fn(String, Option<Vec<String>>) -> Result<Table>,
+) -> jobject {
+    let Ok(projection) = env.strings(projection) else {
+        return ptr::null_mut();
+    };
+    let table = env
+        .rust_string(id, "document id")
+        .and_then(|id| projection.and_then(|p| caught(|| call(id, p))));
+    cursor_or_throw(env, table, Throw::FileNotFound)
+}
+
+/// `Provider.document(String id, String[] projection): Cursor`: the document's row. Throws
+/// `FileNotFoundException`.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_Provider_roots`]'s; @id is null or a string.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_document(
+    env: *mut JNIEnv,
+    _class: jclass,
+    id: jstring,
+    projection: jobjectArray,
+) -> jobject {
+    abfs_android_glue::start(TAG);
+    query(&Env(env), id, projection, api::document)
+}
+
+/// `Provider.children(String id, String[] projection): Cursor`: the rows of the directory's
+/// entries that are shown. Throws `FileNotFoundException`.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_Provider_document`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_children(
+    env: *mut JNIEnv,
+    _class: jclass,
+    id: jstring,
+    projection: jobjectArray,
+) -> jobject {
+    abfs_android_glue::start(TAG);
+    query(&Env(env), id, projection, api::children)
+}
+
+/// `Provider.open(String id, String mode): long`: the regular file's size, for a proxy
+/// descriptor. Throws `UnsupportedOperationException` for any mode but `"r"`, else
+/// `FileNotFoundException`.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_Provider_document`]'s; @mode is null or a string.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
+    env: *mut JNIEnv,
+    _class: jclass,
+    id: jstring,
+    mode: jstring,
+) -> jlong {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let mode = env
+        .rust_string(mode, "mode")
+        .and_then(|m| api::check_mode(&m));
+    if let Err(e) = mode {
+        env.throw(Throw::Unsupported, &e);
+        return -1;
+    }
+    let size = env.rust_string(id, "document id").and_then(|id| {
+        let size = caught(|| api::open(id, "r"))?;
+        jlong::try_from(size)
+            .map_err(|_| AppError::new(Kind::Unsupported, format!("a size of {size} bytes")))
+    });
+    size.unwrap_or_else(|e| {
+        env.throw(Throw::FileNotFound, &e);
+        -1
+    })
+}
+
+/// `Provider.read(String id, long offset, int size, byte[] data): int`: up to @size bytes of the
+/// regular file from @offset into @data; the number, fewer only at its end. Throws
+/// `ErrnoException(EIO)`.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_Provider_document`]'s; @data is null or a `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_read(
+    env: *mut JNIEnv,
+    _class: jclass,
+    id: jstring,
+    offset: jlong,
+    size: jint,
+    data: jbyteArray,
+) -> jint {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let room = if data.is_null() {
+        -1
+    } else {
+        // SAFETY: @data is a byte[] (the native method's signature).
+        unsafe { (env.f().GetArrayLength)(env.0, data) }
+    };
+    let read = env.rust_string(id, "document id").and_then(|id| {
+        let (Ok(at), Ok(len)) = (u64::try_from(offset), usize::try_from(size)) else {
+            return Err(AppError::new(
+                Kind::OutOfRange,
+                format!("{id}: {size} bytes at {offset}"),
+            ));
+        };
+        if size > room {
+            return Err(AppError::new(
+                Kind::OutOfRange,
+                format!("{id}: {size} bytes into a buffer of {room}"),
+            ));
+        }
+        caught(|| api::read(id, at, len))
+    });
+    match read {
+        Ok(bytes) => {
+            // At most @size bytes: it fits a jint and @data.
+            let n = bytes.len() as jsize;
+            // SAFETY: @data holds at least @n bytes; @bytes is @n bytes long.
+            unsafe {
+                (env.f().SetByteArrayRegion)(env.0, data, 0, n, bytes.as_ptr().cast::<jbyte>())
+            };
+            n
+        }
+        Err(e) => {
+            env.throw(Throw::Errno, &e);
+            -1
+        }
+    }
+}
