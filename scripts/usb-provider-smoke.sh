@@ -263,7 +263,7 @@ run_check() {
   since=$(device_now)
   "$ADB" shell am start -W --activity-multiple-task -n "$PKG/.DebugImageActivity" --es check "$1" |
     sed 's/^/  am: /'
-  wait_log "$since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $1: (done|failed): "
+  wait_log "$since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $1: (done|failed): " errors-too
   check_status=none
   case $line in
     I/*) check_status=ok ;;
