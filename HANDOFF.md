@@ -26,20 +26,11 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
   `android-ndk.sh`; AGP's Kotlin Gradle plugin; the app crashes if the library does not load; B11;
   upstream `format --source` passphrase bug; G15; G2.
 
-## State: session g5-s6-fs-read (done)
-- **Committed:** e762686 `tools/fs-read` (plan-goal5 S6, G25 closed): `open_engine`,
-  `open_engine_path`, `init` and `read.rs` moved from smoke-walk; `Volume` with label, UUID, `stat`
-  (kind, mode, size, mtime by `Fs::time_to_timespec`), `read_dir`, `read_at` (any offset and
-  length), `read_link`, `sectors_written`, `close`; `fs_read::Error` keeps the engine's
-  `BchError`. smoke-walk's walk rebuilt on it, manifests unchanged. Image tests
-  (`tools/fs-read/tests/image.rs`, on `main`, only with `--ignored`) through `FileSource` and
-  `UsbSim` at 512 and 4096 against the source tree; host-smoke.sh runs them. Choices recorded.
-- **Uncommitted:** nothing (only `tools/target/`, not ours).
-- **Ran (dev container, 2026-12-20):** tools tests 116 passed, 1 ignored
-  (`tools-test-g5-s6.log`); fs-read image tests ok on file, usb-512, usb-4096; `scripts/lint.sh`
-  ok; `scripts/host-smoke.sh` passed (`host-smoke-g5-s6.log`, 17 Rust manifests equal to the
-  Python ones); `scripts/ci.sh` on e762686 "passed: 7 gates" (`ci-g5-s6-fs-read.log`);
-  `scripts/docs-check.sh` ok. Nothing on the tablet.
+## State: session g5-s7-app-core (in progress)
+- **Committed:** 47ca720 `tools/android-glue` (engine thread, poison, logcat, JNI strings), the
+  smoke library on it; G11's forced-panic test (`tools/android-glue/tests/poison.rs`).
+- **Next in this session:** `tools/app/rust` (`abfs-app`): registry, ids, rows, filters, MIME,
+  errors and exceptions, JNI exports; then jni-boundary.md (E2), docs, gates.
 
 ## Exact next step
 1. Next coding session: `g5-s7-app-core` (plan-goal5 S7): `tools/android-glue` out of the smoke
