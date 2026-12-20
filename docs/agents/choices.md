@@ -5,6 +5,35 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by session g5-s8-provider
+
+- **The debug-only call is kept out of release builds twice:** its Rust export behind the cargo
+  feature `debug-image` (android-build.sh builds `libabfs_app.so` once with, once without, and
+  copies each out: the two builds write the same file), its Java class in `src/debug`. It returns
+  text, as the smoke app's calls do (the screen shows it), and opens a plain file name only.
+- **The image activity is exported with `android:permission="android.permission.DUMP"`** so that
+  `adb shell am start` may start it and apps may not (the shell holds DUMP; not measured on the
+  tablet). An activity started from `MainActivity` by an intent extra was the alternative: it would
+  put debug logic into the release class.
+- **`tools/app` is one Gradle project** (no `:app` subproject), its lockfiles and verification
+  metadata written by `--write-locks` and compared with the smoke project's (equal but for two
+  Gradle metadata files).
+- **One worker thread (`UsbVolumes`) runs every native call but the provider's**, for the process:
+  opens, closes, the status text, the image open; a configuration change only reads the status
+  again (G21). Java asks permission for any device with a class-8 interface and lets Rust refuse
+  other subclasses and protocols, so the refusal reaches the status text (rule 8).
+- **The permission answer and `USB_DEVICE_DETACHED` share one runtime receiver**, registered once
+  on the application context, `RECEIVER_NOT_EXPORTED` from API 33 (as the smoke app's, which worked
+  on the tablet); lint's `UnspecifiedRegisterReceiverFlag` is suppressed on the branch below API 33
+  only. That a not-exported receiver gets the detach broadcast is not measured (S9 measures the
+  root gone after unplug).
+- **The provider overrides every writing method** to throw `UnsupportedOperationException` (short
+  messages in Java) rather than rely on the base class, whose code the SDK's stub jar does not hold.
+- **Android lint is part of android-build.sh**, not a new gate: it runs after the build with Gradle
+  `--offline`, every warning an error; `ChromeOsAbiSupport` is off (arm64 only). It made the
+  manifest add `dataExtractionRules` (nothing backed up) and `fullBackupContent="false"`.
+- **The release APK is unsigned and not shrunk:** built and checked only; nothing is distributed.
+
 ## 2026-12-20: taken by session g5-s7-app-core
 
 - **android-glue's `run` takes any closure** and answers on the one engine thread, jobs in order,
