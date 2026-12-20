@@ -12,8 +12,9 @@ use with the USB OTG MVP (roadmap goal 5).
   the filesystem has opened, and disappears when the disk is unplugged or closed; the provider
   notifies the roots URI each time.
 - A root's title is the filesystem's label, or its UUID if it has none.
-- Root flags: `FLAG_LOCAL_ONLY`, and `FLAG_SUPPORTS_IS_CHILD` if it is implemented. Never
-  `FLAG_SUPPORTS_CREATE`.
+- Root flags: `FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD` (2 | 16 = 18), no other. Never
+  `FLAG_SUPPORTS_CREATE`. Without `FLAG_SUPPORTS_IS_CHILD` the system picker hides the root from
+  `ACTION_OPEN_DOCUMENT_TREE` (the request apps such as Total Commander make; owner, 2026-12-20).
 
 ## Documents
 
@@ -30,6 +31,20 @@ use with the USB OTG MVP (roadmap goal 5).
   absolute target (the mount point is unknown), one that leaves the root, a dangling one, a longer
   chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and
   sockets are left out.
+
+## Trees
+
+- `isChildDocument(parent, document)` is true when `document` is `parent` itself (as Android's
+  own `FileSystemProvider` answers; `DocumentsProvider` allows that case before it asks) or lies
+  below it, directly or deeper. Android calls it for every request through a tree URI and refuses
+  the request with `SecurityException` when it is false.
+- It is answered from the directories each document was listed in since its volume opened (by a
+  listing, a lookup, or a symlink's resolution), without reading the disk; a regular file with hard
+  links is below each directory it was listed in. A symlink is below the directory that holds the
+  link, not its target's. The walk visits each directory once, so it ends on any input.
+- It is false, and never throws, for an id that is not ours, two ids of different volumes, a
+  volume closed, gone or locked (except its root itself), a document not listed since the open,
+  and a failure of the call (logged).
 
 ## Read-only behaviour
 
@@ -52,15 +67,22 @@ use with the USB OTG MVP (roadmap goal 5).
 
 On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`) lists the
 smoke image's root (`FLAG_LOCAL_ONLY` only) and every document (flags 0, MIME, size, bytes; the
-symlink shown as its target), refuses mode `"w"`, and checks the unplugged and the locked
-(encrypted) root and closed roots' documents. `scripts/android-build.sh` checks that both APKs'
-manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint. Not yet run on the
-tablet: a root listed through the provider (the debug image root, decision E11) and the USB stick
-end to end (plan-goal5 S9).
+symlink shown as its target), refuses mode `"w"`, checks `isChildDocument`'s answer for every
+document against each directory above it, itself, its siblings and ids that are not ours, and
+checks the unplugged and the locked (encrypted) root and closed roots' documents. Unit tests in
+`registry.rs` cover hard links and a loop. `scripts/android-build.sh` checks that both APKs'
+manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
+
+On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
+(owner decision 2026-12-20, option A): the root's flags, every document walked and read against
+the expected manifest, every write mode refused, every document through the root's tree URI, and
+one outside a subdirectory's tree refused with `SecurityException`. The image root (`--phase
+image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs the owner (E12).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | Root flags 18; *Trees* (new): what `isChildDocument` answers and how; *Checks*: the host test's tree checks and the tablet self-check |
 | 2026-12-20 | E7 (owner, 2026-12-19); factual correction | Symlinks: "inside the same filesystem" made exact (relative, below the root, at most 40 links); MIME by a table in Rust; *Checks*: the host test and the build's checks, the tablet runs still to come |
 | 2026-12-15 | "the contracts, first version" | First version |

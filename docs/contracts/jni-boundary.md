@@ -19,7 +19,7 @@ From Java to Rust:
 | An image file to open, **debug builds only** (decision E11) | the app's files directory and a plain file name in it; Rust opens that file read-only |
 | A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the device's name, nothing else: Rust reads the descriptors and finds the interface and endpoints |
 | A key for an encrypted filesystem | the key bytes; the engine never asks the keyring ([decisions](../agents/decisions.md), 2026-12-15) |
-| A request on an open filesystem | a root id or a document id, the projection (column names), and for reads an offset, a length and the buffer |
+| A request on an open filesystem | a root id or a document id (two for `isChild`), the projection (column names), and for reads an offset, a length and the buffer |
 
 From Rust to Java:
 
@@ -29,6 +29,7 @@ From Rust to Java:
 | An open filesystem | its root id (the filesystem's UUID); Java never sees a pointer |
 | Roots, a document, a directory listing | a `MatrixCursor` Rust builds in the projection Java passed: name, MIME type, size, time, flags, a stable id |
 | File data | bytes copied into a buffer Java owns |
+| Whether a document is below another | a boolean |
 | An error | see *Errors* |
 
 Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared
@@ -45,6 +46,7 @@ mutable state. Adding a kind of call is a change to this contract.
 | `Provider.document(id, projection)`, `Provider.children(id, projection)` | a document's row; a directory's shown entries | `FileNotFoundException` |
 | `Provider.open(id, mode)` | a regular file's size, for a proxy descriptor | `UnsupportedOperationException` for any mode but `"r"`, else `FileNotFoundException` |
 | `Provider.read(id, offset, size, data)` | up to `size` bytes into `data`; the count | `ErrnoException(EIO)` |
+| `Provider.isChild(parentId, id)` | for `isChildDocument`: whether `id` is `parentId` or below it ([documents-provider](documents-provider.md), *Trees*) | nothing: false on any failure, logged (Android then refuses the tree request itself) |
 | `DebugImageActivity.openImage(filesDir, name)`, **debug builds only** | open the image file, register its filesystem; text: its root id or the error | nothing: errors are text |
 | `SmokeActivity.runSmoke`, `runUsbSmoke`, `usbNotOpened` (the smoke app) | the smoke test, its USB mode, why no stick opened; text | nothing: errors are text |
 
@@ -77,10 +79,11 @@ class. No release build may open an image file through the boundary.
 
 - Every call that can fail returns an error, not a sentinel value. In Java it is the exception
   Android expects at that entry (*The calls*), thrown by Rust, its message starting with the
-  error's kind (the smoke app's calls return their error as text); the kinds are those of
-  [block-source](block-source.md#error-model) plus `NotFound`, `NotADirectory`, `KeyNeeded`,
-  `Unsupported` (an on-disk feature, a device or a request this version does not read) and
-  `Internal`.
+  error's kind (the smoke app's calls return their error as text; `isChild` returns false and
+  logs the error, as `isChildDocument` declares no exception and false is the safe answer); the
+  kinds are those of [block-source](block-source.md#error-model) plus `NotFound`, `NotADirectory`,
+  `KeyNeeded`, `Unsupported` (an on-disk feature, a device or a request this version does not
+  read) and `Internal`.
 - **No panics across the boundary.** Rust code reachable from the boundary does not panic on any
   input; a panic is a bug. The app's library is built with `panic = "unwind"` (upstream's release
   profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 66f0d49; it does not apply to our
@@ -113,6 +116,7 @@ layer itself runs only on Android: the APKs are built (plan-goal5 S8), not yet r
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | *What crosses* and *The calls*: `Provider.isChild`, a boolean, throws nothing |
 | 2026-12-20 | "a debug-only JNI call for E11's image root" (owner, 2026-12-20) | *What crosses* and *The calls*: `DebugImageActivity.openImage`, debug builds only; *Debug-only* (new): how it is kept out of release builds; *Checks*: the APKs are built, the release one checked for the call |
 | 2026-12-20 | E2 (owner, 2026-12-19) | Hand-written JNI over jni-sys, not uniffi; Java passes the USB fd only, Rust finds the interface and endpoints; *The calls* (new); Rust throws the exception Android expects at each entry, the kind in its message; roots and documents by id instead of handles; *Checks*: the host tests |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Java glue instead of Kotlin; the smoke test's call passes the files directory and returns text |

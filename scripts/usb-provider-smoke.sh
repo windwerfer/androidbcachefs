@@ -19,10 +19,13 @@
 # The self-check: adb's shell may not query the provider (MANAGE_DOCUMENTS, docs/probes/provider.md),
 # so DebugImageActivity --es check ROOT runs it inside the app's uid (owner decision 2026-12-20,
 # option A; tools/app/src/debug ProviderCheck): the root listed, every document walked, every file
-# read through its proxy descriptor and hashed, each write mode tried on one file. The script pulls
+# read through its proxy descriptor and hashed, each write mode tried on one file, every document
+# asked for through the root's tree URI and one outside a subdirectory's tree. The script pulls
 # its manifest and result (run-as), compares the manifest with EXPECT as the provider shows the
 # tree (a symlink as its target), and wants every write mode refused with
-# UnsupportedOperationException, the root's flags FLAG_LOCAL_ONLY only and no document flag.
+# UnsupportedOperationException, the root's flags FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD (18)
+# only, no document flag, every document allowed through the root's tree and the one outside a
+# subdirectory's tree refused with SecurityException (isChildDocument, owner decision 2026-12-20).
 # Exit 0: passed; 1: failed.
 # Builds the APKs (scripts/android-build.sh), installs the debug one, and at the end, also after a
 # failure, uninstalls it: the tablet is left as it was, unless --keep. --no-install: neither builds
@@ -279,7 +282,8 @@ check_provider() {
   run_check "$1" "$2"
   [ "$check_status" = ok ] || { problem "the self-check did not pass"; return; }
   local result=$OUT.$2.result modes
-  grep -qx $'root flags\t2' "$result" || problem "the root's flags are not FLAG_LOCAL_ONLY (2) only"
+  grep -qx $'root flags\t18' "$result" ||
+    problem "the root's flags are not FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD (18) only"
   grep -qx $'document flags\t0' "$result" || problem "a document has flags"
   modes=$(grep '^mode ' "$result" || true)
   grep -q $'^mode w\t' <<<"$modes" || problem "mode \"w\" was not tried"
@@ -288,6 +292,16 @@ check_provider() {
   else
     echo "usb-provider-smoke: ok: modes $(cut -f1 <<<"$modes" | sed 's/^mode //' | paste -sd ' ')" \
       "refused with UnsupportedOperationException"
+  fi
+  if grep -qx "tree documents"$'\t'"$(sed -n 's/^entries\t//p' "$result")" "$result"; then
+    echo "usb-provider-smoke: ok: every document allowed through the root's tree URI"
+  else
+    problem "not every document was allowed through the root's tree URI"
+  fi
+  if grep -q $'^tree outside result\trefused\tjava.lang.SecurityException: ' "$result"; then
+    echo "usb-provider-smoke: ok: $(sed -n 's/^tree outside\t//p' "$result"): refused (SecurityException)"
+  else
+    problem "a document outside a subdirectory's tree was not refused with SecurityException"
   fi
   if diff <(provider_view "$EXPECT") "$OUT.$2.manifest" > "$OUT.$2.diff"; then
     echo "usb-provider-smoke: ok: $(wc -l < "$OUT.$2.manifest") entries through the provider" \

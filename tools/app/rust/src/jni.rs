@@ -3,14 +3,14 @@
 //! [`api`] and back, and throws what Android expects at its entry, the error's kind in the
 //! message: `FileNotFoundException` from the provider's queries and its open,
 //! `UnsupportedOperationException` for a write mode, `ErrnoException(EIO)` from a proxy read,
-//! `IOException` from the USB calls. A panic on the calling thread is caught here and poisons the
+//! `IOException` from the USB calls; `isChild` throws nothing (false on a failure). A panic on the calling thread is caught here and poisons the
 //! engine (tools/android-glue). The Java side (plan-goal5 S8) declares them `static native`:
 //!
 //! | Class (`org.androidbcachefs.`) | Method |
 //! |---|---|
 //! | `UsbVolumes` | `String open(int fd, String device)`, `void close(String rootId)` |
 //! | `MainActivity` | `String status()` |
-//! | `Provider` | `Cursor roots(String[] projection)`, `Cursor document(String id, String[] projection)`, `Cursor children(String id, String[] projection)`, `long open(String id, String mode)`, `int read(String id, long offset, int size, byte[] data)` |
+//! | `Provider` | `Cursor roots(String[] projection)`, `Cursor document(String id, String[] projection)`, `Cursor children(String id, String[] projection)`, `long open(String id, String mode)`, `int read(String id, long offset, int size, byte[] data)`, `boolean isChild(String parentId, String id)` |
 //! | `DebugImageActivity` (debug builds only: the feature `debug-image`) | `String openImage(String filesDir, String name)` |
 
 use std::ffi::CStr;
@@ -22,8 +22,8 @@ use std::ptr;
 use abfs_android_glue::jni::{from_java, to_java};
 use abfs_android_glue::{Priority, log};
 use jni_sys::{
-    JNIEnv, jbyte, jbyteArray, jclass, jint, jlong, jmethodID, jobject, jobjectArray, jsize,
-    jstring, jvalue,
+    JNIEnv, jboolean, jbyte, jbyteArray, jclass, jint, jlong, jmethodID, jobject, jobjectArray,
+    jsize, jstring, jvalue,
 };
 
 use crate::api;
@@ -461,6 +461,34 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
     size.unwrap_or_else(|e| {
         env.throw(Throw::FileNotFound, &e);
         -1
+    })
+}
+
+/// `Provider.isChild(String parentId, String id): boolean`: whether the document @id is the
+/// document @parent_id or below it (`isChildDocument`). Throws nothing: an id that is not ours is
+/// false, and so is a failure of the call itself (an error logged), as Android then refuses the
+/// tree access with a `SecurityException` of its own.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_Provider_document`]'s; @parent_id is null or a string.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_isChild(
+    env: *mut JNIEnv,
+    _class: jclass,
+    parent_id: jstring,
+    id: jstring,
+) -> jboolean {
+    abfs_android_glue::start(TAG);
+    let env = Env(env);
+    let child = env
+        .rust_string(parent_id, "parent document id")
+        .and_then(|parent| {
+            let id = env.rust_string(id, "document id")?;
+            caught(|| api::is_child(parent, id))
+        });
+    child.unwrap_or_else(|e| {
+        log(Priority::Error, &format!("isChild: {e}"));
+        false
     })
 }
 

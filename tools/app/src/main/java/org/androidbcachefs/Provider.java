@@ -42,6 +42,9 @@ public final class Provider extends DocumentsProvider {
     /** Up to size bytes of the regular file id from offset into data; the number read. */
     static native int read(String id, long offset, int size, byte[] data) throws ErrnoException;
 
+    /** Whether id is parentId or below it; false for anything else, never throws. */
+    private static native boolean isChild(String parentId, String id);
+
     private Handler proxyReads;
 
     @Override
@@ -96,6 +99,13 @@ public final class Provider extends DocumentsProvider {
             thrown.initCause(e);
             throw thrown;
         }
+    }
+
+    /** For tree URIs (ACTION_OPEN_DOCUMENT_TREE): the roots carry FLAG_SUPPORTS_IS_CHILD. */
+    @Override
+    public boolean isChildDocument(String parentDocumentId, String documentId) {
+        UsbVolumes.load();
+        return isChild(parentDocumentId, documentId);
     }
 
     // Read-only (documents-provider.md): every call that would change the disk throws, whatever

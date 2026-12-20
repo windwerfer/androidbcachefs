@@ -17,8 +17,15 @@ pub struct Table {
     pub rows: Vec<Vec<Value>>,
 }
 
-/// `Root.FLAG_LOCAL_ONLY`; no other root flag is set (documents-provider.md, *Roots*).
+/// `Root.FLAG_LOCAL_ONLY`.
 pub const ROOT_FLAG_LOCAL_ONLY: i64 = 1 << 1;
+
+/// `Root.FLAG_SUPPORTS_IS_CHILD`: `Provider.isChildDocument` answers, so the system picker offers
+/// the root to `ACTION_OPEN_DOCUMENT_TREE`.
+pub const ROOT_FLAG_SUPPORTS_IS_CHILD: i64 = 1 << 4;
+
+/// A root's flags, these two and no other (documents-provider.md, *Roots*).
+pub const ROOT_FLAGS: i64 = ROOT_FLAG_LOCAL_ONLY | ROOT_FLAG_SUPPORTS_IS_CHILD;
 
 /// A root's columns when Java passes no projection.
 pub const ROOT_COLUMNS: &[&str] = &["root_id", "flags", "title", "summary", "document_id"];
@@ -46,7 +53,7 @@ impl RootRow {
     fn value(&self, column: &str) -> Value {
         match column {
             "root_id" => Value::Str(self.root_id.clone()),
-            "flags" => Value::Long(ROOT_FLAG_LOCAL_ONLY),
+            "flags" => Value::Long(ROOT_FLAGS),
             "title" => Value::Str(self.title.clone()),
             "summary" => Value::Str(self.summary.clone()),
             "document_id" => Value::Str(self.document_id.clone()),
@@ -154,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn a_root_is_local_only_and_a_directory_has_no_size() {
+    fn a_root_is_local_only_and_supports_is_child_and_a_directory_has_no_size() {
         let root = RootRow {
             root_id: "u".into(),
             title: "abfs-smoke".into(),
@@ -163,7 +170,7 @@ mod tests {
         };
         let t = root_table(&[root], None);
         assert_eq!(t.columns, ROOT_COLUMNS);
-        assert_eq!(t.rows[0][1], Value::Long(2));
+        assert_eq!(t.rows[0][1], Value::Long(18));
         let dir = DocRow {
             size: None,
             mime: crate::mime::DIR,

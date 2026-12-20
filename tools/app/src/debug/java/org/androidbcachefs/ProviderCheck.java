@@ -24,7 +24,9 @@ import java.util.List;
  * Debug builds only (owner decision 2026-12-20, option A; docs/probes/provider.md): the provider
  * checked from inside the app's own uid, as adb's shell may not query it. Through the app's own
  * {@link ContentResolver}: the root listed, every document walked, every regular file read whole
- * through its proxy descriptor and hashed, and each write mode tried on one file. Writes
+ * through its proxy descriptor and hashed, each write mode tried on one file, every document
+ * asked for through the root's tree URI (isChildDocument), and one document outside a
+ * subdirectory's tree refused. Writes
  * {@code selfcheck.manifest} (scripts/tree-manifest.py's format, as the provider shows the tree:
  * a symlink as its target) and {@code selfcheck.result} to the files directory, and logs one line
  * at the end. Runs on its own thread; the provider's calls run on it, its reads on the provider's
@@ -62,6 +64,8 @@ final class ProviderCheck {
     private final File dir;
     private final String rootId;
     private final List<Entry> entries = new ArrayList<>();
+    /** Every document walked: its id, its path, and "d" for a directory or "f". */
+    private final List<String[]> documents = new ArrayList<>();
     private final StringBuilder result = new StringBuilder();
     private final byte[] buffer = new byte[128 * 1024];
     private String writeTried;
@@ -131,6 +135,52 @@ final class ProviderCheck {
         if (writeTried == null) {
             throw new IOException("no regular file to try the write modes on");
         }
+        checkTree(rootDoc);
+    }
+
+    /**
+     * Every document asked for through the root's tree URI, which the provider allows only if
+     * isChildDocument says it is below the root; then a document outside the first subdirectory,
+     * through that subdirectory's tree URI, which must be refused with SecurityException.
+     */
+    private void checkTree(String rootDoc) throws IOException {
+        Uri tree = DocumentsContract.buildTreeDocumentUri(Provider.AUTHORITY, rootDoc);
+        String[] dir = null;
+        for (String[] doc : documents) {
+            Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, doc[0]);
+            try (Cursor c = query(uri, DOCUMENT_COLUMNS)) {
+                if (c.getCount() != 1) {
+                    throw new IOException(doc[1] + ": " + c.getCount() + " rows through the tree");
+                }
+            }
+            if (dir == null && "d".equals(doc[2])) {
+                dir = doc;
+            }
+        }
+        add("tree documents", Integer.toString(documents.size()));
+        String[] outside = null;
+        for (String[] doc : documents) {
+            if (dir != null && !doc[1].equals(dir[1]) && !doc[1].startsWith(dir[1] + "/")) {
+                outside = doc;
+                break;
+            }
+        }
+        if (outside == null) {
+            throw new IOException("no subdirectory with a document outside it");
+        }
+        add("tree outside", outside[1] + " in the tree of " + dir[1]);
+        Uri sub = DocumentsContract.buildTreeDocumentUri(Provider.AUTHORITY, dir[0]);
+        Cursor allowed;
+        try {
+            allowed = query(DocumentsContract.buildDocumentUriUsingTree(sub, outside[0]),
+                    DOCUMENT_COLUMNS);
+        } catch (SecurityException e) {
+            add("tree outside result", "refused\t" + e.getClass().getName() + ": " + e.getMessage());
+            return;
+        }
+        allowed.close();
+        add("tree outside result", "allowed");
+        throw new IOException(outside[1] + ": allowed through the tree of " + dir[1]);
     }
 
     /** The directory documentId at path (empty: the root), its entries recorded, recursively. */
@@ -152,7 +202,9 @@ final class ProviderCheck {
         for (String[] row : rows) {
             String name = row[1];
             String child = path.isEmpty() ? name : path + "/" + name;
-            if (Document.MIME_TYPE_DIR.equals(row[2])) {
+            boolean isDir = Document.MIME_TYPE_DIR.equals(row[2]);
+            documents.add(new String[] {row[0], child, isDir ? "d" : "f"});
+            if (isDir) {
                 entries.add(new Entry(child, "d\t-\t-\t" + child + "\t-"));
                 walk(row[0], child, depth + 1);
             } else {

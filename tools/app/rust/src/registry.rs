@@ -2,7 +2,7 @@
 //! The open volumes and what the provider asks of them (plan-goal5 4.1). Lives on the engine
 //! thread only (`api`): every method runs the engine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use abfs_fs_read::{Kind as Ino, NamedSource, Stat, SubvolInum, Volume};
@@ -28,11 +28,51 @@ const LOCKED: &str = "locked: encrypted, this version takes no key";
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;
 
-/// A name and the directory it was listed in.
-#[derive(Debug, Clone)]
+/// A document's name as last listed, and every directory it was listed in: a directory has one,
+/// a regular file with hard links may have several.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Known {
     name: Vec<u8>,
-    parent: SubvolInum,
+    parents: Vec<SubvolInum>,
+}
+
+/// @inum remembered as listed under @name in the directory @dir.
+fn remember(
+    known: &mut HashMap<SubvolInum, Known>,
+    inum: SubvolInum,
+    name: Vec<u8>,
+    dir: SubvolInum,
+) {
+    let k = known.entry(inum).or_insert_with(|| Known {
+        name: Vec::new(),
+        parents: Vec::new(),
+    });
+    k.name = name;
+    if !k.parents.contains(&dir) {
+        k.parents.push(dir);
+    }
+}
+
+/// Whether @inum is @ancestor or below it, by the directories each inode was listed in (@known):
+/// no disk read, so a document not listed since the open is not below anything. Each directory
+/// is visited once, so a loop in @known (never made by a sound filesystem) ends.
+fn below(known: &HashMap<SubvolInum, Known>, ancestor: SubvolInum, inum: SubvolInum) -> bool {
+    if inum == ancestor {
+        return true;
+    }
+    let mut seen = HashSet::new();
+    let mut todo = vec![inum];
+    while let Some(at) = todo.pop() {
+        for &dir in known.get(&at).map_or(&[][..], |k| &k.parents) {
+            if dir == ancestor {
+                return true;
+            }
+            if seen.insert(dir) {
+                todo.push(dir);
+            }
+        }
+    }
+    false
 }
 
 /// One open filesystem.
@@ -65,7 +105,7 @@ impl Tree for VolTree<'_> {
     }
 
     fn parent(&mut self, dir: SubvolInum) -> Option<SubvolInum> {
-        self.known.get(&dir).map(|k| k.parent)
+        self.known.get(&dir).and_then(|k| k.parents.last().copied())
     }
 
     fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Ino)>> {
@@ -79,13 +119,7 @@ impl Tree for VolTree<'_> {
             if entry == name {
                 found = Some(e.inum);
             }
-            self.known.insert(
-                e.inum,
-                Known {
-                    name: entry,
-                    parent: dir,
-                },
-            );
+            remember(self.known, e.inum, entry, dir);
         }
         found
             .map(|inum| Ok((inum, stat(self.vol, inum)?.kind)))
@@ -131,7 +165,11 @@ impl Open {
                 let target = match self.links.get(&inum) {
                     Some(t) => *t,
                     None => {
-                        let Some(dir) = self.known.get(&inum).map(|k| k.parent) else {
+                        let Some(dir) = self
+                            .known
+                            .get(&inum)
+                            .and_then(|k| k.parents.last().copied())
+                        else {
                             return Ok(None);
                         };
                         let vol = self.vol.as_mut().expect("checked above");
@@ -222,13 +260,7 @@ impl Open {
         let mut rows = Vec::with_capacity(entries.len());
         for e in entries {
             let name = e.name.into_encoded_bytes();
-            self.known.insert(
-                e.inum,
-                Known {
-                    name: name.clone(),
-                    parent: dir,
-                },
-            );
+            remember(&mut self.known, e.inum, name.clone(), dir);
             rows.extend(self.row(e.inum, &name)?);
         }
         Ok(rows)
@@ -366,6 +398,19 @@ impl Registry {
         self.on(id, Open::children)
     }
 
+    /// Whether the document @id is the document @parent or below it (documents-provider.md,
+    /// *Trees*), by the directories it was listed in since its volume opened; false for an id
+    /// that is not ours, of two volumes, of a volume not open or gone, or not listed.
+    pub fn is_child(&self, parent: &str, id: &str) -> bool {
+        let (Some(parent), Some(doc)) = (DocId::parse(parent), DocId::parse(id)) else {
+            return false;
+        };
+        self.volumes
+            .iter()
+            .find(|v| v.uuid == doc.uuid && v.gone.is_none())
+            .is_some_and(|v| parent.uuid == doc.uuid && below(&v.known, parent.inum, doc.inum))
+    }
+
     /// The size of the regular file @id.
     pub fn size(&mut self, id: &str) -> Result<u64> {
         self.on(id, |open, inum| open.file(inum).map(|(_, size)| size))
@@ -403,5 +448,67 @@ impl Registry {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ino(inum: u64) -> SubvolInum {
+        SubvolInum { subvol: 1, inum }
+    }
+
+    /// Each (inode, directory) as listed, in order.
+    fn listed(entries: &[(u64, u64)]) -> HashMap<SubvolInum, Known> {
+        let mut known = HashMap::new();
+        for &(inum, dir) in entries {
+            remember(
+                &mut known,
+                ino(inum),
+                format!("n{inum}").into_bytes(),
+                ino(dir),
+            );
+        }
+        known
+    }
+
+    #[test]
+    fn below_follows_the_listed_directories_up() {
+        // The root 1; /a 2, /a/b 3, /a/b/f 4, /c 5, /c/g 6.
+        let known = listed(&[(2, 1), (3, 2), (4, 3), (5, 1), (6, 5)]);
+        for (ancestor, inum) in [(1, 4), (2, 4), (3, 4), (1, 6), (5, 6), (4, 4), (1, 1)] {
+            assert!(
+                below(&known, ino(ancestor), ino(inum)),
+                "{inum} below {ancestor}"
+            );
+        }
+        for (ancestor, inum) in [(4, 3), (2, 1), (5, 4), (3, 6), (2, 6), (1, 7), (7, 4)] {
+            assert!(
+                !below(&known, ino(ancestor), ino(inum)),
+                "{inum} not below {ancestor}"
+            );
+        }
+        // Another subvolume's inode of the same number is another document.
+        let other = SubvolInum { subvol: 2, inum: 4 };
+        assert!(!below(&known, ino(1), other));
+    }
+
+    #[test]
+    fn a_hard_link_is_below_each_directory_it_was_listed_in() {
+        // f 4 listed in /a 2, then in /c 5: below both, its name the latest.
+        let known = listed(&[(2, 1), (5, 1), (4, 2), (4, 5), (4, 2)]);
+        assert!(below(&known, ino(2), ino(4)));
+        assert!(below(&known, ino(5), ino(4)));
+        assert_eq!(known[&ino(4)].parents, [ino(2), ino(5)]);
+        assert_eq!(known[&ino(4)].name, b"n4");
+    }
+
+    #[test]
+    fn a_loop_of_directories_ends() {
+        // 2 in 3, 3 in 2: never made by a sound filesystem; the walk still ends.
+        let known = listed(&[(2, 3), (3, 2), (4, 2)]);
+        assert!(below(&known, ino(3), ino(4)));
+        assert!(!below(&known, ino(1), ino(4)));
     }
 }

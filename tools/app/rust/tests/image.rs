@@ -2,7 +2,8 @@
 //! The app's calls (`abfs_app::api`) on the test images of scripts/make-test-image.sh, through a
 //! `FileSource` and through `UsbDisk<UsbSim>` at 512- and 4096-byte blocks: the root's row, every
 //! entry of the tree the smoke image was made from by its rows and its bytes, the symlink shown as
-//! its target, a write mode refused, ids that are not ours not found, a USB device unplugged mid-
+//! its target, a write mode refused, every document below each of its directories and nothing
+//! else (`is_child`), ids that are not ours not found, a USB device unplugged mid-
 //! read (the volume gone, its root removed), the encrypted image as a locked root, a closed
 //! volume's documents not found, and the debug build's image root (E11) opened by name. One test:
 //! the registry is the process's. Ignored unless run with `--ignored`, as it needs the images:
@@ -93,8 +94,13 @@ fn shown(tree: &Path, path: &Path) -> Option<fs::Metadata> {
     (meta.is_dir() || meta.is_file()).then_some(meta)
 }
 
-/// The directory @id against @dir of @tree, recursively; the number of documents.
-fn check_dir(id: &str, tree: &Path, dir: &Path) -> usize {
+fn is_child(parent: &str, id: &str) -> bool {
+    api::is_child(parent.to_string(), id.to_string()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The directory @id against @dir of @tree, recursively, @above the ids of the directories that
+/// hold it; the number of documents.
+fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
     let listed = rows(&api::children(id.to_string(), None).unwrap_or_else(|e| panic!("{e}")));
     let mut want: Vec<(String, fs::Metadata)> = fs::read_dir(dir)
         .unwrap()
@@ -114,9 +120,23 @@ fn check_dir(id: &str, tree: &Path, dir: &Path) -> usize {
         dir.display()
     );
     let mut count = 0;
+    let mut ancestors = above.to_vec();
+    ancestors.push(id.to_string());
+    let siblings: Vec<String> = listed.iter().map(|r| text(r, "document_id")).collect();
     for (row, (name, meta)) in listed.iter().zip(&want) {
         count += 1;
         let child = text(row, "document_id");
+        for a in &ancestors {
+            assert!(is_child(a, &child), "{name}: below {a}");
+            assert!(!is_child(&child, a), "{name}: {a} not below it");
+        }
+        assert!(is_child(&child, &child), "{name}: itself");
+        for other in siblings.iter().filter(|o| **o != child) {
+            assert!(
+                !is_child(other, &child),
+                "{name}: not below its sibling {other}"
+            );
+        }
         let again = rows(&api::document(child.clone(), None).unwrap());
         assert_eq!(
             again,
@@ -127,7 +147,7 @@ fn check_dir(id: &str, tree: &Path, dir: &Path) -> usize {
         if meta.is_dir() {
             assert_eq!(text(row, "mime_type"), mime::DIR, "{name}");
             assert_eq!(row["_size"], Value::Null, "{name}");
-            count += check_dir(&child, tree, &dir.join(name));
+            count += check_dir(&child, &ancestors, tree, &dir.join(name));
         } else {
             // A directory's mtime is not compared: format makes lost+found itself.
             let mtime = meta.modified().unwrap();
@@ -159,13 +179,21 @@ fn check_smoke(device: &str, dev: NamedSource, tree: &Path) {
     assert_eq!(roots.len(), 1, "{device}: one root");
     assert_eq!(text(&roots[0], "title"), SMOKE_LABEL);
     assert_eq!(text(&roots[0], "summary"), device);
-    assert_eq!(roots[0]["flags"], Value::Long(2), "FLAG_LOCAL_ONLY only");
+    assert_eq!(
+        roots[0]["flags"],
+        Value::Long(18),
+        "FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD only"
+    );
     let root_doc = text(&roots[0], "document_id");
     let doc = rows(&api::document(root_doc.clone(), None).unwrap());
     assert_eq!(text(&doc[0], "mime_type"), mime::DIR);
     assert_eq!(text(&doc[0], "_display_name"), SMOKE_LABEL);
 
-    let docs = check_dir(&root_doc, tree, tree);
+    let docs = check_dir(&root_doc, &[], tree, tree);
+    let some_doc = text(
+        &rows(&api::children(root_doc.clone(), None).unwrap())[0],
+        "document_id",
+    );
 
     for bad in [
         "".to_string(),
@@ -176,7 +204,14 @@ fn check_smoke(device: &str, dev: NamedSource, tree: &Path) {
     ] {
         let e = api::document(bad.clone(), None).expect_err(&bad);
         assert_eq!(e.kind, Kind::NotFound, "{bad:?}: {e}");
+        assert!(!is_child(&root_doc, &bad), "{bad:?} below the root");
+        assert!(!is_child(&bad, &some_doc), "{some_doc} below {bad:?}");
     }
+    // An inode of this volume never listed is below nothing, not even the root.
+    assert!(!is_child(
+        &root_doc,
+        &format!("{SMOKE_ROOT}:1:1099511627776")
+    ));
     let e = api::open_source(
         named(
             "again",
@@ -189,8 +224,10 @@ fn check_smoke(device: &str, dev: NamedSource, tree: &Path) {
 
     api::close(root.clone()).unwrap();
     assert!(api::roots(None).unwrap().rows.is_empty(), "closed");
-    let e = api::document(root_doc, None).expect_err("a closed volume");
+    let e = api::document(root_doc.clone(), None).expect_err("a closed volume");
     assert_eq!(e.kind, Kind::NotFound, "{e}");
+    assert!(!is_child(&root_doc, &some_doc), "a closed volume");
+    assert!(!is_child(&root_doc, &root_doc), "a closed volume's root");
     let e = api::close(root).expect_err("closed twice");
     assert_eq!(e.kind, Kind::NotFound, "{e}");
     println!("image: {device}: ok: {docs} documents");
@@ -202,7 +239,7 @@ fn check_unplugged(image: &Path) {
     let (dev, handle) = usb(image, 512);
     let root = api::open_source(dev, "usb:unplugged".into()).unwrap();
     let root_doc = text(&rows(&api::roots(None).unwrap())[0], "document_id");
-    let big = rows(&api::children(root_doc, None).unwrap())
+    let big = rows(&api::children(root_doc.clone(), None).unwrap())
         .into_iter()
         .find(|r| text(r, "_display_name") == "large-5m.bin")
         .map(|r| text(&r, "document_id"))
@@ -215,6 +252,7 @@ fn check_unplugged(image: &Path) {
         api::roots(None).unwrap().rows.is_empty(),
         "a gone root is not listed"
     );
+    assert!(!is_child(&root_doc, &big), "a gone volume");
     let e = api::open(big, "r").expect_err("a gone volume");
     assert_eq!(e.kind, Kind::Gone, "{e}");
     assert!(api::status().contains("gone"), "{}", api::status());
@@ -241,6 +279,11 @@ fn check_locked(image: &Path) {
     let doc = rows(&api::document(root_doc.clone(), None).unwrap());
     assert_eq!(doc[0]["last_modified"], Value::Null);
     let inside = root_doc.replace(":4096", ":4097");
+    assert!(is_child(&root_doc, &root_doc), "a locked root is itself");
+    assert!(
+        !is_child(&root_doc, &inside),
+        "nothing is below a locked root"
+    );
     let e = api::document(inside, None).expect_err("inside a locked volume");
     assert_eq!(e.kind, Kind::KeyNeeded, "{e}");
     api::close(root).unwrap();

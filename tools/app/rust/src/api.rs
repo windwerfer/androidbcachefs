@@ -148,6 +148,13 @@ pub fn children(id: String, projection: Option<Vec<String>>) -> Result<Table> {
     on_engine(move |r| Ok(doc_table(&r.children(&id)?, projection.as_deref())))
 }
 
+/// Whether the document @id is the document @parent or below it (`Provider.isChildDocument`,
+/// documents-provider.md, *Trees*): false for any id that is not of the same open volume, or
+/// not listed since it opened. Never reads the disk.
+pub fn is_child(parent: String, id: String) -> Result<bool> {
+    on_engine(move |r| Ok(r.is_child(&parent, &id)))
+}
+
 /// `"r"`, the one mode a document opens in (documents-provider.md, *Read-only behaviour*).
 pub fn check_mode(mode: &str) -> Result<()> {
     match mode {
