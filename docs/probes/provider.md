@@ -57,3 +57,28 @@ provider; recalled, not tested here), so a debug build cannot relax the guard.
 - One tablet and one Android version. Earlier Android versions were not tried.
 - `uiautomator` could not read the activity's status text: the owner's apps were in front.
 - The USB stick through the provider was not tried: that needs the owner (E12).
+
+## 2026-12-20, 12:03:25Z: the in-app self-check (option A) and tree URIs
+
+Code: 72f35f5 (`FLAG_SUPPORTS_IS_CHILD`, `isChildDocument`, the self-check's tree checks), built by
+`scripts/android-build.sh`; debug APK sha256 `e98e40824686d4f4e2241026935c30e1b0637215868cb3d750d4e81a5f5a5c23`,
+installed with `adb install -r` over Wi-Fi (the first try, 12:01:24Z, failed with an empty message;
+the second said `Success`; the installed `base.apk` has the same sha256).
+Command: `scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.168.201.174:5555`,
+**exit 0**.
+
+- The image root opened as before (cold start 1010 ms). `DebugImageActivity --es check ROOT`
+  started warm (152 ms) and logged `selfcheck 8a3c1e52-6b0d-4c3f-9f1e-0123456789ab: done: ok, 14 entries`.
+- **The app's own uid may use its own provider:** the `ContentResolver` queries worked although the
+  provider is guarded by `MANAGE_DOCUMENTS`.
+- Result: `root flags 18`; `document flags 0`; modes `w`, `wt`, `wa`, `rw`, `rwt` each
+  `refused  java.lang.UnsupportedOperationException: Unsupported: mode "…": documents open
+  read-only, mode "r" only`; `tree documents 14` of `entries 14`; the document `empty` asked
+  through the tree of `lost+found`: `java.lang.SecurityException: Document …:1:2147483656 is not a
+  descendant of …:1:2147483648`, thrown by `DocumentsProvider`'s own tree check after
+  `isChildDocument` said false.
+- The pulled manifest equals `smoke.manifest` as the provider shows it (14 lines).
+- Teardown: the check's files removed, the app stopped, `smoke.img` removed, the app left installed.
+
+Not tried: the system picker's `ACTION_OPEN_DOCUMENT_TREE` itself (needs a person), and the USB
+stick through the provider (the owner, E12).

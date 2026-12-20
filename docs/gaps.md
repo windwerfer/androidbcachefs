@@ -334,3 +334,11 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** open.
 - The engine opens several members (`open_engine` takes a list), but the app opens one device per
   volume. A multi-device bcachefs over a hub is not read.
+
+## G33: a symlink to a directory is listed but does not open
+- **Status:** open (found by reading the code in session g5-s9c-finish, 2026-12-20; not run).
+- `registry.rs`: `Open::row` shows such a symlink with `MIME_TYPE_DIR` under the symlink's own
+  id, but `Open::children` stats that id without following it and answers `NotADirectory`. No
+  test tree has one (`tests/image.rs`, `usb-provider-smoke.sh`'s `provider_view` fails on one).
+  A fix must also decide what `isChildDocument` answers below such a link (documents-provider.md,
+  *Trees*: today the link's target's entries are below the target's directories only).

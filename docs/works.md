@@ -72,12 +72,14 @@ tree was at c1a9271, with the 16 KiB usbfs fix 07ac701. The smoke app was instal
 ## Provider smoke test
 
 From [probes/provider.md](probes/provider.md): Lenovo TB336FU, Android 16 (API 36), adb over Wi-Fi,
-the debug APK at 9a032eb installed over Wi-Fi. No owner, no stick (decision E11).
+the debug APK installed over Wi-Fi (at 9a032eb, then at 72f35f5). No owner, no stick (decision E11).
+The USB stick through the provider is not proved yet (the owner's `--phase both`).
 
 | Fact | Proved by |
 |---|---|
 | The debug APK's `DebugImageActivity` (guarded by `DUMP`) is started by adb's shell; the app opens the pushed smoke image through JNI and the engine (`nochanges,read_only`), logs `image:smoke.img: opened, root ...`, keeps its pid 10 s after, no crash; the script stops the app and removes the image | `scripts/usb-provider-smoke.sh --phase image --no-install` exit 3 (INCOMPLETE, the next row), 2026-12-20 10:06:40Z (log `/var/tmp/abfs/logs/usb-provider-smoke-image.log`) |
 | adb's shell cannot query or read the provider: `content query` and `content read` give `Error while accessing provider` (an NPE in `checkContentProviderPermission`), exactly as for the system's `com.android.externalstorage.documents`; `MANAGE_DOCUMENTS` is `signature|role`; through `run-as`, `ACCESS_CONTENT_PROVIDERS_EXTERNALLY` is missing | the same run, and the commands in probes/provider.md by hand, 2026-12-20 |
+| The provider, checked from inside the app (option A) on the image root: listed with flags 18 (`FLAG_LOCAL_ONLY \| FLAG_SUPPORTS_IS_CHILD`); 14 entries walked and every file read through its proxy descriptor, the manifest equal to the host's `smoke.manifest` (symlink as its target); document flags 0; modes `w`, `wt`, `wa`, `rw`, `rwt` refused with `UnsupportedOperationException`; all 14 documents allowed through the root's tree URI; a document outside `lost+found`'s tree refused by Android with `SecurityException` ("is not a descendant of"); the app alive, the image and the check's files removed | `scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.168.201.174:5555` exit 0, 2026-12-20 12:03:25Z, code as committed in 72f35f5 (the script printed its parent 472b6dc: the code was committed after the run, unchanged); the APK sha256 `e98e4082…5a5c23`; log `/var/tmp/abfs/logs/usb-provider-smoke.log`) |
 
 ## Host smoke test
 

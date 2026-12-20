@@ -134,3 +134,13 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   (`src/commands/format.rs`), and `--source` needs the initialised filesystem.
 - **Fix:** `scripts/make-test-image.sh --kind encrypted` formats with `--no_passphrase`, copies the
   tree, then sets the passphrase with `bcachefs set-passphrase` on the image file.
+
+## The debug APK doubles in size after a rebuild
+- **Seen:** 2026-12-20, g5-s9c-finish: `abfs-app-debug.apk` was 21076051 bytes after the library
+  changed, though its entries add up to 10605747 bytes (`unzip -l`).
+- **Cause:** the debug APK is packaged incrementally; the old library's bytes stay in the file as
+  dead space. The content is right: `scripts/android-build.sh` compares the packed library with the
+  one just built.
+- **Fix:** none needed; it only costs install time over Wi-Fi. Deleting
+  `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/` before a build should give a compact file
+  (not tried).

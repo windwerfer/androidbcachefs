@@ -42,9 +42,9 @@ use with the USB OTG MVP (roadmap goal 5).
   listing, a lookup, or a symlink's resolution), without reading the disk; a regular file with hard
   links is below each directory it was listed in. A symlink is below the directory that holds the
   link, not its target's. The walk visits each directory once, so it ends on any input.
-- It is false, and never throws, for an id that is not ours, two ids of different volumes, a
-  volume closed, gone or locked (except its root itself), a document not listed since the open,
-  and a failure of the call (logged).
+- The same id twice is true on any volume open and not gone, locked or not. Otherwise it is
+  false, and never throws, for an id that is not ours, two ids of different volumes, a volume
+  closed, gone or locked, a document not listed since the open, and a failure of the call (logged).
 
 ## Read-only behaviour
 

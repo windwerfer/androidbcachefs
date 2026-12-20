@@ -122,8 +122,8 @@ the debug APK (`/var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.
 it for the release APK (`.../release/abfs-app-release-unsigned.apk`: unsigned and not shrunk, built
 and checked, not distributed). It checks each library's JNI exports, that the release library does
 not export the debug-only call, that each APK carries its own library, that both manifests guard
-the provider with `MANAGE_DOCUMENTS`, and that `DebugImageActivity` (manifest and code) and
-`debuggable` are in the debug APK only. It then runs Android lint (`lintDebug`, `lintRelease`) with
+the provider with `MANAGE_DOCUMENTS`, and that `DebugImageActivity` (manifest and code),
+`ProviderCheck` (code) and `debuggable` are in the debug APK only. It then runs Android lint (`lintDebug`, `lintRelease`) with
 Gradle `--offline`: every warning fails (`warningsAsErrors`), the report is
 `/var/tmp/abfs/build/app/lint.txt`; one check is off, `ChromeOsAbiSupport` (arm64 only, as above).
 
@@ -146,13 +146,19 @@ adb install -r /var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.a
 adb shell -T "run-as org.androidbcachefs sh -c 'mkdir -p files && cat > files/smoke.img'" \
   < /var/tmp/abfs/images/smoke/smoke.img     # as scripts/android-smoke.sh pushes it
 adb shell am start -n org.androidbcachefs/.DebugImageActivity --es image smoke.img
-adb shell content query --uri content://org.androidbcachefs.documents/root
+adb shell am start -W --activity-multiple-task -n org.androidbcachefs/.DebugImageActivity \
+  --es check 8a3c1e52-6b0d-4c3f-9f1e-0123456789ab   # the self-check of that root
+adb exec-out run-as org.androidbcachefs cat files/selfcheck.result
 adb uninstall org.androidbcachefs
 ```
 
-The `content query` is refused: the shell does not hold `MANAGE_DOCUMENTS` (Android 16, measured
-2026-12-20, [probes/provider.md](probes/provider.md)); the open shows only in the app's log
-(`adb logcat -s abfs`), and the provider is checked by hand in the system file picker.
+adb's shell may not query the provider itself (no `MANAGE_DOCUMENTS`, Android 16, measured
+2026-12-20, [probes/provider.md](probes/provider.md)). So the debug-only `ProviderCheck` (owner
+decision 2026-12-20, option A) checks it from inside the app's own uid: the root's flags, every
+document walked and read through its proxy descriptor and hashed, each write mode tried, every
+document through the root's tree URI and one outside a subdirectory's tree. It writes
+`files/selfcheck.manifest` and `files/selfcheck.result`, and logs `selfcheck ROOT: done: ok, N
+entries` (or `failed: ...`) under the tag `abfs`; the script compares both with what it expects.
 
 ## Local set-up: where things go, and adb
 
