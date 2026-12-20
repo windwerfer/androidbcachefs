@@ -5,6 +5,31 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by session g5-s6-fs-read
+
+- **fs-read's image tests run on `main`, and only with `--ignored`:** `tools/fs-read/tests/image.rs`
+  is a test binary without the test harness, as libtest's threads would exit registered with RCU
+  (pitfalls). It needs the smoke image and the tree it was made from, so plain `cargo test` prints
+  that it is ignored; `scripts/host-smoke.sh` makes the image and runs it with `--ignored`
+  (`ABFS_FS_READ_IMAGES`), as `scripts/android-build.sh` runs block-source's ignored NDK check.
+- **mtime by the engine's own conversion:** `Fs::time_to_timespec` (the superblock's time base and
+  precision), what the engine's VFS layer gives `st_mtime`; the image tests compare it with the
+  source tree's mtime to the nanosecond, for files and symlinks. Directories are compared by kind
+  only: `format` makes `lost+found` itself (mode 0700).
+- **The UUID is the user UUID** (`SbHead::uuid`, what `--uuid` sets and `show-super` prints), and
+  the label the superblock's bytes up to the first NUL; both read once at `Volume::new`.
+- **`read_dir` collects, sorted by name**, and looks each name up (the `SubvolInum`, crossing into
+  subvolumes), as smoke-walk did; the plan's "streams dirents" is left for when a directory too
+  large to hold its names shows up.
+- **`read_at` copies through the volume's one 1 MiB engine buffer**: any offset and length, read as
+  whole blocks of at most `MAX_IO_SIZE`. smoke-walk's walk keeps a second 1 MiB buffer of its own,
+  so a walk holds 2 MiB (was 1), still independent of file sizes.
+- **`fs_read::Error`** carries what failed and the engine's `BchError` when there is one, for S7's
+  error kinds; smoke-walk turns it into its string errors, prefixed with the entry's path. The open
+  errors keep their text (`opening NAME: ...`).
+- **`init` moved to fs-read too**, re-exported by smoke-walk, so host-smoke and android-smoke are
+  unchanged; S7 moves the engine thread into android-glue.
+
 ## 2026-12-20: taken by sessions g5-s5a-usb-tablet and g5-s5b-usbfs-fix
 
 - **usbfs bulk transfers in pieces of at most 16 KiB** (`MAX_BULK_BYTES`): usbfs refuses a

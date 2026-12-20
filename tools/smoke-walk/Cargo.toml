@@ -7,5 +7,5 @@ publish = false
 description = "The smoke tests' read of a bcachefs image: open it read-only through the engine and walk its tree"
 
 [dependencies]
-bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
+abfs-fs-read = { path = "../fs-read" }
 sha2 = "0.11.0"

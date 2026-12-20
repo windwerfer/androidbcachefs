@@ -83,11 +83,12 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 
 | Path | What |
 |---|---|
-| `tools/smoke-walk` | Rust library: open an image read-only through the engine, walk its tree; shared by the host and Android smoke tests |
+| `tools/fs-read` | Rust library: open a filesystem read-only through the engine (the one constructor), random access on it (`Volume`: label, UUID, stat, directory entries, bytes at an offset, symlink targets) |
+| `tools/smoke-walk` | Rust library: walk a tree through `tools/fs-read`; shared by the host and Android smoke tests |
 | `tools/host-smoke` | the host smoke test's binary |
 | `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): the smoke test's JNI call and its USB mode's two |
 | `tools/android-smoke/app` | the app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
-| `tools/Cargo.toml` | one cargo workspace for the three crates, with the engine's `[patch.crates-io]` |
+| `tools/Cargo.toml` | one cargo workspace for the crates of `tools/`, with the engine's `[patch.crates-io]` |
 
 Build output goes to `/var/tmp/abfs/build/android-smoke` (Gradle's `-PabfsOut`), never into the
 repository. Gradle and the plugin are kept out of the home directory by `GRADLE_USER_HOME` and

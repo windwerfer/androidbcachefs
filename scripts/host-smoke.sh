@@ -3,7 +3,7 @@
 # Host smoke test (roadmap goal 2): make the test image (scripts/make-test-image.sh), read it
 # through the engine read-only from a block source (tools/host-smoke, tools/block-source's
 # FileSource) and compare what was read with the manifest; check that the image is unchanged and
-# that the engine opening it by its path reads the same; make the source gone mid-walk, which
+# that the engine opening it by its path reads the same; run tools/fs-read's tests on the image; make the source gone mid-walk, which
 # must give an error, not a crash; then feed hostile copies of it to the engine, which must
 # give an error or the right tree, never a crash or a hang, and hostile trees (a huge file, a
 # directory cycle), which must give an error. Every image is also read as a USB stick of 512- and
@@ -144,6 +144,19 @@ check_read_usb() {
 # The image, read through the engine from a FileSource.
 check_read smoke "$IMG" "$EXPECT" "$OUT/read"
 sed 's/^/  engine: /' "$OUT/read/listing"
+
+# tools/fs-read's random access (stat, read_dir, read_at at any offset, read_link, label, UUID) on
+# the image through a FileSource and a USB stick of 512- and 4096-byte blocks, against the tree it
+# was made from: its tests that need the image (tools/fs-read/tests/image.rs).
+FS_READ_LOG=$OUT/fs-read.log
+if (cd "$ROOT/tools" && ABFS_FS_READ_IMAGES=$OUT RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-fs-read --test image -- --ignored) \
+    > "$FS_READ_LOG" 2>&1 && grep -q '^image: passed$' "$FS_READ_LOG"; then
+  grep '^image: .*: ok: ' "$FS_READ_LOG" | sed 's/^image: /host-smoke: fs-read: /'
+else
+  tail -n 20 "$FS_READ_LOG" | sed 's/^/  fs-read: /'
+  problem "fs-read: the Volume tests on $IMG failed (log $FS_READ_LOG)"
+fi
 
 # The engine opening the image by its path itself (as the Android smoke test still does) reads
 # the same tree. A file's logical block differs: FileSource says 512 bytes, the path open the

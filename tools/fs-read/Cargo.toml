@@ -1,0 +1,20 @@
+[package]
+name = "abfs-fs-read"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "Random access on a bcachefs filesystem opened read-only through the engine: label and UUID, stat, a directory's entries, a file's bytes at an offset, a symlink's target"
+
+[dependencies]
+bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
+
+[dev-dependencies]
+abfs-block-source = { path = "../block-source" }
+abfs-usb-sim = { path = "../usb-sim" }
+
+# The tests on an image run on the main thread, as the CLI does the engine's work: a test
+# harness's threads would exit registered with RCU (docs/pitfalls.md).
+[[test]]
+name = "image"
+harness = false

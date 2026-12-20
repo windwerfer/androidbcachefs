@@ -85,7 +85,7 @@ Withdrawn: it concerned tooling outside this repository.
   back to read-only only on EACCES). With `read_only` + `nochanges` the image is opened `O_RDONLY`
   (fdinfo flags `0o100000`), without `O_DIRECT` (the engine picks `nodirect_io` for it), and the
   journal is replayed in memory only. No patch was needed. So read-only depends on the one
-  constructor that sets both options (`read_image` in `tools/smoke-walk`; review R22): the
+  constructor that sets both options (`open_devs` in `tools/fs-read`; review R22): the
   [block-source](contracts/block-source.md#read-only) contract keeps it to one.
 - **Not proved:** nothing of the [block-source](contracts/block-source.md) trait is in that path.
   The engine's IO is `preadv` on the `BlockDevice`'s own fd (`submit_sync`, or the io_uring), its
@@ -105,13 +105,13 @@ Withdrawn: it concerned tooling outside this repository.
   by a descriptor or a source (`open_source`, `EACCES` on `BLK_OPEN_WRITE`; `fd()` an `Option`;
   `submit_bio` hands a source's bios to `bio::submit`). S3 built: patch 0008 (`DevSpec::{Path,
   Source}`, `read_super_dev`, `OpenFs::open_devs`/`claim_devs`; old signatures unchanged),
-  `tools/block-source` (`FileSource`), smoke-walk's one constructor; host-smoke reads every image
+  `tools/block-source` (`FileSource`), the one constructor (now in `tools/fs-read`); host-smoke reads every image
   through `FileSource` ([works](works.md#host-smoke-test)). S4 built: the app's `read_image(fd)`
   opens `FileSource::from_fd(fd)` (D7, `/proc/self/fd/N` reopened read-only; the caller's
   descriptor untouched) and walks it with `read_source`; proved on the tablet 2026-12-19 (android-smoke.sh, 14 entries). The engine's flush
   is an empty write with `REQ_PREFLUSH`; patch 0009 completes it on a source as a flush (D6), a
   write with data stays refused.
-- File data is read by our own crate on the engine's public API (`tools/smoke-walk/src/read.rs`,
+- File data is read by our own crate on the engine's public API (`tools/fs-read/src/read.rs`,
   the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
   not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
   lines of upstream's build set-up: the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the
@@ -219,13 +219,13 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G20: the file read is a copy of the CLI's
 - **Status:** open.
-- `tools/smoke-walk/src/read.rs` mirrors the CLI's `read()` in `src/wrappers/io.rs` (at 66f0d49),
+- `tools/fs-read/src/read.rs` mirrors the CLI's `read()` in `src/wrappers/io.rs` (at 66f0d49),
   with `MAX_IO_SIZE`, because upstream's lives in the CLI crate, not in `bcachefs-kernel`, which
   is all we link (G10). A fix upstream makes there is not picked up by our copy (review-goal4
   finding 9).
 - Proposed fix (not built): a patch in `patches/` that moves `read()` and `MAX_IO_SIZE` into
   `bcachefs-kernel`, the CLI calling it from there, offered upstream with the block-source series
-  (G10); then `read.rs` goes and smoke-walk calls the engine's.
+  (G10); then `read.rs` goes and fs-read calls the engine's.
 
 ## G21: the smoke app's activity is no model for the real app's
 - **Status:** open, for goal 5 (review-goal4 findings 27, 29).
@@ -277,10 +277,14 @@ Withdrawn: it concerned tooling outside this repository.
   transfer gets after the stick is pulled; the read speed.
 
 ## G25: the engine is read only by a walk
-- **Status:** fix planned (goal 5, plan-goal5 S6).
-- `tools/smoke-walk` reads a whole tree in order. A DocumentsProvider needs random access: stat,
+- **Status:** closed 2026-12-20 by session g5-s6-fs-read (plan-goal5 S6): `tools/fs-read`'s
+  `Volume` (label, UUID, `stat`, `read_dir`, `read_at`, `read_link` by `(subvol, inum)`), tested
+  on the smoke image through a `FileSource` and through the USB sim; smoke-walk's walk is built on
+  it, its manifests unchanged ([works](works.md#host-smoke-test)).
+- `tools/smoke-walk` read a whole tree in order. A DocumentsProvider needs random access: stat,
   a directory's entries and a file's bytes at an offset, by `(subvol, inum)`, and the label and
-  UUID. Planned: `tools/fs-read`, with smoke-walk's walk rebuilt on it.
+  UUID. Not yet: a directory's entries are collected whole, not streamed (choices 2026-12-20);
+  only the root subvolume's tree is tested (G19).
 
 ## G26: no app and no DocumentsProvider
 - **Status:** fix planned (goal 5, plan-goal5 S7-S9).

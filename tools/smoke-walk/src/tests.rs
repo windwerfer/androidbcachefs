@@ -25,11 +25,3 @@ fn fdinfo_flags_that_do_not_parse_say_so() {
         "{err}"
     );
 }
-
-#[test]
-fn no_source_is_named_as_such() {
-    let err = open_engine(&[], None)
-        .err()
-        .expect("an empty list opens nothing");
-    assert_eq!(err, "no block source to open");
-}

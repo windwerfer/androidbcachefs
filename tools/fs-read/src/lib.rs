@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Random access on a bcachefs filesystem through the engine (plan-goal5 S6, docs/gaps.md G25):
+//! [`open_engine`] opens it read-only, the one place the engine's open options are made
+//! (block-source.md, *Read-only*); a [`Volume`] gives its label and UUID, and by `(subvol, inum)`
+//! an inode's [`Stat`], a directory's entries, a file's bytes at any offset and a symlink's
+//! target. Every call runs on the calling thread, which must be the one that called [`init`] or
+//! another the engine knows (docs/pitfalls.md).
+
+use std::ffi::{CString, OsString};
+use std::fmt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+use std::sync::Once;
+
+use bcachefs_kernel::errcode::BchError;
+use bcachefs_kernel::format::Key;
+use bcachefs_kernel::fs::{Fs, OpenFs};
+use bcachefs_kernel::opts::OptsGiven;
+use bcachefs_kernel::os::bio::{IoBuf, io_buf};
+use bcachefs_kernel::os::kernel::WRITE;
+use bcachefs_kernel::posix::inode::InodeUnpacked;
+use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
+use bcachefs_kernel::posix::{dirent, inode, str_hash};
+use bcachefs_kernel::sb::io::{DevSpec, read_super_dev};
+use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
+use bcachefs_kernel::util::alloc::Flags;
+
+mod read;
+
+pub use bcachefs_kernel::os::block_source::NamedSource;
+pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
+pub use read::MAX_IO_SIZE;
+
+/// What failed, and the engine's error if the engine gave one.
+#[derive(Debug, Clone)]
+pub struct Error {
+    what: String,
+    engine: Option<BchError>,
+}
+
+impl Error {
+    fn new(what: impl Into<String>) -> Error {
+        Error {
+            what: what.into(),
+            engine: None,
+        }
+    }
+
+    fn engine(what: impl Into<String>, e: BchError) -> Error {
+        Error {
+            what: what.into(),
+            engine: Some(e),
+        }
+    }
+
+    /// The engine's error, if the engine failed (its errno, or a match on its class).
+    pub fn engine_error(&self) -> Option<BchError> {
+        self.engine
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.engine {
+            Some(e) => write!(f, "{}: {e}", self.what),
+            None => f.write_str(&self.what),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The engine's process-wide set-up, as the CLI's main() does it: RCU, this thread, the IO
+/// backend and the shrinker thread. Once per process; later calls do nothing.
+pub fn init() {
+    static INIT: Once = Once::new();
+    INIT.call_once(bcachefs_kernel::os::shrinker::linux_shrinkers_init);
+}
+
+/// The key that unlocks the encrypted filesystem @label (@dev): derived from @passphrase with the
+/// scrypt parameters in its superblock, as `bcachefs unlock` derives it.
+fn passphrase_key(
+    label: &Path,
+    dev: DevSpec<'_>,
+    opts: &mut OptsGiven,
+    passphrase: &[u8],
+) -> Result<Key> {
+    let sb = read_super_dev(dev, opts, None)
+        .map_err(|e| Error::engine(format!("reading the superblock of {}", label.display()), e))?;
+    let crypt = sb.sb().crypt().ok_or_else(|| {
+        Error::new(format!(
+            "{}: a passphrase was given, but the image is not encrypted",
+            label.display()
+        ))
+    })?;
+    crypt
+        .derive_passphrase(passphrase)
+        .map_err(|e| Error::engine(format!("deriving the key of {}", label.display()), e))
+}
+
+/// The engine opened read-only on @devs, the one place its options are made (block-source.md,
+/// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
+/// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
+/// from @passphrase, handed to the engine's open: no keyring is asked (docs/gaps.md G1). @label
+/// names the filesystem in errors.
+fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<OpenFs> {
+    let mut opts = OptsGiven::default();
+    opts.set_read_only(true);
+    opts.set_nochanges(true);
+
+    let first = *devs
+        .first()
+        .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
+    let key = passphrase
+        .map(|p| passphrase_key(label, first, &mut opts, p))
+        .transpose()?;
+    OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
+        .map_err(|e| Error::engine(format!("opening {}", label.display()), e))
+}
+
+/// The engine opened read-only on the block sources @devs, the members of one filesystem, named
+/// in errors by the first one's name; see [`open_devs`]. Call [`init`] first.
+pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<OpenFs> {
+    let label = devs
+        .first()
+        .ok_or_else(|| Error::new("no block source to open"))?
+        .name
+        .to_string_lossy()
+        .into_owned();
+    let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
+    open_devs(Path::new(&label), &specs, passphrase)
+}
+
+/// The engine opened read-only on the image file @image, which it opens by its path itself; see
+/// [`open_devs`]. Call [`init`] first.
+pub fn open_engine_path(image: &Path, passphrase: Option<&[u8]>) -> Result<OpenFs> {
+    let dev = CString::new(image.as_os_str().as_bytes())
+        .map_err(|_| Error::new(format!("{}: the path has a NUL", image.display())))?;
+    open_devs(image, &[DevSpec::Path(&dev)], passphrase)
+}
+
+/// The longest symlink target read: Linux's PATH_MAX, the most symlink() takes (with its NUL). A
+/// target is read whole, so a larger size (a corrupt `bi_size`) is an error.
+pub const MAX_SYMLINK_BYTES: u64 = 4096;
+
+/// What an inode is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Dir,
+    File,
+    Symlink,
+    /// A device node, a FIFO or a socket: nothing to read.
+    Other,
+}
+
+/// A point in time: seconds and nanoseconds since the epoch, UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Timespec {
+    pub sec: i64,
+    pub nsec: u32,
+}
+
+/// An inode's attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    pub kind: Kind,
+    /// Type and permission bits, as `st_mode`.
+    pub mode: u32,
+    /// In bytes: a file's data, a symlink's target.
+    pub size: u64,
+    pub mtime: Timespec,
+}
+
+/// A directory's entry: its name and the inode it names, in the subvolume the entry leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: OsString,
+    pub inum: SubvolInum,
+}
+
+/// A directory's names, by the engine's readdir; `.` and `..` are not in it.
+struct Names {
+    names: Vec<Vec<u8>>,
+    pos: u64,
+}
+
+impl dirent::DirEmit for Names {
+    fn pos(&self) -> u64 {
+        self.pos
+    }
+
+    fn set_pos(&mut self, pos: u64) {
+        self.pos = pos;
+    }
+
+    fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _d_type: dirent::DType) -> bool {
+        self.names.push(name.to_vec());
+        true
+    }
+}
+
+/// One engine read for `read_at`: @len bytes (a multiple of the block size) from @start (a
+/// multiple of the block size), of which @take bytes from @skip are wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Piece {
+    start: u64,
+    len: usize,
+    skip: usize,
+    take: usize,
+}
+
+/// The engine reads that give the bytes @offset..@end of a file, in blocks of @block bytes, each
+/// read at most [`MAX_IO_SIZE`] bytes and starting on a block; @block divides [`MAX_IO_SIZE`].
+fn pieces(offset: u64, end: u64, block: u64) -> impl Iterator<Item = Piece> {
+    let mut pos = offset;
+    std::iter::from_fn(move || {
+        if pos >= end {
+            return None;
+        }
+        let start = pos - pos % block;
+        let stop = end.min(start + MAX_IO_SIZE as u64);
+        let piece = Piece {
+            start,
+            len: (stop - start).next_multiple_of(block) as usize,
+            skip: (pos - start) as usize,
+            take: (stop - pos) as usize,
+        };
+        pos = stop;
+        Some(piece)
+    })
+}
+
+/// A filesystem opened read-only through the engine, and its one read buffer.
+pub struct Volume {
+    fs: OpenFs,
+    label: Vec<u8>,
+    uuid: [u8; 16],
+    buf: IoBuf,
+}
+
+impl Volume {
+    /// @fs, from [`open_engine`] or [`open_engine_path`], as a volume; closed if that fails.
+    pub fn new(fs: OpenFs) -> Result<Volume> {
+        let buf = match io_buf(MAX_IO_SIZE, Flags::empty()) {
+            Ok(buf) => buf,
+            Err(e) => {
+                let alloc = Error::new(format!("a read buffer of {MAX_IO_SIZE} bytes: {e}"));
+                return Err(match fs.exit() {
+                    Ok(()) => alloc,
+                    Err(e) => Error::engine(format!("{alloc}; then closing"), e),
+                });
+            }
+        };
+        let (label, uuid) = {
+            let sb = fs.sb_lock();
+            let sb = sb.sb();
+            (sb.label().to_vec(), sb.uuid().into_bytes())
+        };
+        Ok(Volume {
+            fs,
+            label,
+            uuid,
+            buf,
+        })
+    }
+
+    /// The filesystem's label: bytes, as `bcachefs format --fs_label` stored them; may be empty.
+    pub fn label(&self) -> &[u8] {
+        &self.label
+    }
+
+    /// The filesystem's user-visible UUID, as `bcachefs show-super` prints it.
+    pub fn uuid(&self) -> [u8; 16] {
+        self.uuid
+    }
+
+    /// The root directory of the root subvolume.
+    pub fn root(&self) -> SubvolInum {
+        SubvolInum {
+            subvol: BCACHEFS_ROOT_SUBVOL,
+            inum: BCACHEFS_ROOT_INO.into(),
+        }
+    }
+
+    fn engine(&self) -> &Fs {
+        &self.fs
+    }
+
+    fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked> {
+        inode::find_by_inum(self.engine(), inum)
+            .map_err(|e| Error::engine(format!("inode {}:{}", inum.subvol, inum.inum), e))
+    }
+
+    fn stat_of(&self, bi: &InodeUnpacked) -> Stat {
+        let mode = bi.bi_mode;
+        let kind = if mode.is_dir() {
+            Kind::Dir
+        } else if mode.is_reg() {
+            Kind::File
+        } else if mode.is_lnk() {
+            Kind::Symlink
+        } else {
+            Kind::Other
+        };
+        // The engine's own conversion, with the superblock's time base and precision, as its VFS
+        // layer gives st_mtime (fs/vfs/inode.rs).
+        let t = self.engine().time_to_timespec(bi.bi_mtime as i64);
+        Stat {
+            kind,
+            mode: mode.0.into(),
+            size: bi.bi_size,
+            mtime: Timespec {
+                sec: t.tv_sec,
+                nsec: t.tv_nsec as u32,
+            },
+        }
+    }
+
+    /// The inode @inum, which must be of @kind.
+    fn inode_of(&self, inum: SubvolInum, kind: Kind) -> Result<InodeUnpacked> {
+        let bi = self.inode(inum)?;
+        let is = self.stat_of(&bi).kind;
+        if is != kind {
+            return Err(Error::new(format!(
+                "inode {}:{} is a {is:?}, not a {kind:?}",
+                inum.subvol, inum.inum
+            )));
+        }
+        Ok(bi)
+    }
+
+    /// The attributes of @inum.
+    pub fn stat(&self, inum: SubvolInum) -> Result<Stat> {
+        Ok(self.stat_of(&self.inode(inum)?))
+    }
+
+    /// The entries of the directory @dir, sorted by name. Each is looked up, not taken from
+    /// readdir, as lookup gives the `SubvolInum`, crossing into subvolumes. Held in memory whole:
+    /// names only, no data.
+    pub fn read_dir(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
+        let fs = self.engine();
+        let at = || format!("{}:{}", dir.subvol, dir.inum);
+        let bi = self.inode_of(dir, Kind::Dir)?;
+        let mut hash = str_hash::hash_info_init(fs, &bi)
+            .map_err(|e| Error::engine(format!("hash info of directory {}", at()), e))?;
+        let mut names = Names {
+            names: Vec::new(),
+            pos: 0,
+        };
+        dirent::readdir(fs, dir, &mut hash, &mut names)
+            .map_err(|e| Error::engine(format!("readdir of {}", at()), e))?;
+        names.names.sort();
+        names
+            .names
+            .into_iter()
+            .map(|name| {
+                let name = OsString::from_vec(name);
+                let inum = dirent::lookup(fs, dir, &hash, &name)
+                    .map_err(|e| Error::engine(format!("lookup of {:?} in {}", name, at()), e))?;
+                Ok(DirEntry { name, inum })
+            })
+            .collect()
+    }
+
+    /// @buf filled from the bytes @offset.. of @inum, whose inode is @bi, up to @end; the number
+    /// of bytes. The engine reads whole blocks into the volume's buffer.
+    fn read_range(
+        &mut self,
+        inum: SubvolInum,
+        bi: &InodeUnpacked,
+        offset: u64,
+        end: u64,
+        buf: &mut [u8],
+    ) -> Result<usize> {
+        let mut done = 0;
+        for p in pieces(offset, end, self.fs.block_bytes()) {
+            read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len]).map_err(|e| {
+                Error::new(format!(
+                    "reading {} bytes at {} of {}:{}: {e}",
+                    p.len, p.start, inum.subvol, inum.inum
+                ))
+            })?;
+            buf[done..done + p.take].copy_from_slice(&self.buf[p.skip..p.skip + p.take]);
+            done += p.take;
+        }
+        Ok(done)
+    }
+
+    /// The regular file @inum's bytes from @offset into @buf: as many as @buf holds or the file
+    /// has past @offset (0 at or past its end); holes read as zeroes. Any offset and length.
+    pub fn read_at(&mut self, inum: SubvolInum, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let bi = self.inode_of(inum, Kind::File)?;
+        let end = bi.bi_size.min(offset.saturating_add(buf.len() as u64));
+        self.read_range(inum, &bi, offset, end, buf)
+    }
+
+    /// The symlink @inum's target, as the CLI's readlink reads it: its data, up to a NUL or its
+    /// size, at most [`MAX_SYMLINK_BYTES`].
+    pub fn read_link(&mut self, inum: SubvolInum) -> Result<OsString> {
+        let bi = self.inode_of(inum, Kind::Symlink)?;
+        let len = bi.bi_size;
+        if len > MAX_SYMLINK_BYTES {
+            return Err(Error::new(format!(
+                "symlink {}:{}: a target of {len} bytes is over the {MAX_SYMLINK_BYTES} read",
+                inum.subvol, inum.inum
+            )));
+        }
+        let mut target = vec![0; len as usize];
+        self.read_range(inum, &bi, 0, len, &mut target)?;
+        let end = target.iter().position(|&b| b == 0).unwrap_or(target.len());
+        target.truncate(end);
+        Ok(OsString::from_vec(target))
+    }
+
+    /// The sectors the engine has written to the devices since the open, as it counts them
+    /// (`io_done`, every data type): 0 on a read-only open.
+    pub fn sectors_written(&self) -> u64 {
+        self.engine()
+            .members()
+            .map(|ca| ca.io_done.sum().sectors[WRITE].iter().sum::<u64>())
+            .sum()
+    }
+
+    /// The engine closed.
+    pub fn close(self) -> Result<()> {
+        self.fs
+            .exit()
+            .map_err(|e| Error::engine("closing the filesystem", e))
+    }
+}
+
+#[cfg(test)]
+mod tests;
