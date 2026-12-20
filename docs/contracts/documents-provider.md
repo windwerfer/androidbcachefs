@@ -1,6 +1,6 @@
 # DocumentsProvider contract
 
-> **Status:** draft · **Last updated:** 2026-12-15
+> **Status:** draft · **Last updated:** 2026-12-20
 
 Other apps see a bcachefs disk only through our `DocumentsProvider`, in the system file picker and
 in any app that uses the Storage Access Framework. This contract fixes what they see. It comes into
@@ -19,14 +19,17 @@ use with the USB OTG MVP (roadmap goal 5).
 
 - A document id is stable while the filesystem is open: built from the root and the engine's own
   identity of the file (subvolume and inode), not from a list position.
-- Columns: display name, MIME type (from the name's extension, `application/octet-stream` if
-  unknown; `Document.MIME_TYPE_DIR` for a directory), size, last modified (the file's mtime), flags.
+- Columns: display name, MIME type (from the name's extension by a table in Rust, without regard to
+  case, `application/octet-stream` if unknown; `Document.MIME_TYPE_DIR` for a directory), size, last
+  modified (the file's mtime), flags.
 - Document flags are never any of `FLAG_SUPPORTS_WRITE`, `FLAG_SUPPORTS_DELETE`,
   `FLAG_SUPPORTS_RENAME`, `FLAG_SUPPORTS_MOVE`, `FLAG_SUPPORTS_COPY`, `FLAG_SUPPORTS_REMOVE`,
   `FLAG_DIR_SUPPORTS_CREATE`.
-- Regular files and directories are shown. A symlink is shown as what it points to only when the
-  target is inside the same filesystem; otherwise it is left out. Device nodes, FIFOs and sockets
-  are left out.
+- Regular files and directories are shown. A symlink is shown as what it points to only when its
+  target is relative and resolves below the filesystem's root, through at most 40 symlinks; an
+  absolute target (the mount point is unknown), one that leaves the root, a dangling one, a longer
+  chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and
+  sockets are left out.
 
 ## Read-only behaviour
 
@@ -47,10 +50,17 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Checks
 
-None yet: the provider comes with goal 5. Its first test lists a root and checks the flags above.
+On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`) lists the
+smoke image's root (`FLAG_LOCAL_ONLY` only) and every document (flags 0, MIME, size, bytes; the
+symlink shown as its target), refuses mode `"w"`, and checks the unplugged and the locked
+(encrypted) root and closed roots' documents. `scripts/android-build.sh` checks that both APKs'
+manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint. Not yet run on the
+tablet: a root listed through the provider (the debug image root, decision E11) and the USB stick
+end to end (plan-goal5 S9).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | E7 (owner, 2026-12-19); factual correction | Symlinks: "inside the same filesystem" made exact (relative, below the root, at most 40 links); MIME by a table in Rust; *Checks*: the host test and the build's checks, the tablet runs still to come |
 | 2026-12-15 | "the contracts, first version" | First version |
