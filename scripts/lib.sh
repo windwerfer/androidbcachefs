@@ -68,7 +68,7 @@ fetch() {
   [ -d "$3" ] && return
   mkdir -p "$dl" "$(dirname "$3")"
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
-    curl -sSfL -o "$file" "$1"
+    curl --proto '=https' -sSfL -o "$file" "$1"
     echo "$2  $file" | sha256sum -c --quiet
   fi
   rm -rf "$tmp"

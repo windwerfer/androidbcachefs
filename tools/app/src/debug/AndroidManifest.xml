@@ -4,7 +4,9 @@
      start it, and only holders of DUMP may: the shell has it, an app only from the system or by
      `pm grant` over adb. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".DebugImageActivity"
             android:exported="true"

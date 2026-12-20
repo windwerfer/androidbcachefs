@@ -5,7 +5,8 @@
          Exported with no permission, so any app can start a read: smoke app only (gaps.md G21). -->
     <application
         android:label="abfs smoke test"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".SmokeActivity"
             android:exported="true" />

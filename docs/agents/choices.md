@@ -5,6 +5,15 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by session g5-s10-cleanup
+
+- **`--proto '=https'` in lib.sh `fetch` too**, not only in keyutils-check.sh (the one SonarCloud
+  flagged, shell:S6506): the same `curl -L`, and every URL the scripts fetch is already https.
+- **Two suppression reasons corrected** from the brief's wording, the suppressions kept as approved:
+  the scripts are bash, not POSIX `#!/bin/sh` (shell:S7688 is kept off as a style preference: they
+  use `[ ]`, shellcheck-clean); `third_party/linux-keyutils` is a path dependency of
+  `bcachefs-tools/` and `tools/`, not a member of a root workspace (there is none).
+
 ## 2026-12-20: taken by session g9-ci-sonarcloud
 
 - **Engine jobs on `ubuntu-26.04`**, the others on 24.04 (as winbcachefs): host-smoke's test images

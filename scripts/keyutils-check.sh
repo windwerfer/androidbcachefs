@@ -13,7 +13,7 @@ SHA256=c4d249d0a1e4ca042bc7e1689de82ce7b9756cbea5e75a079e5b3093932816d7
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -sSfL -o "$tmp/crate" "$URL"
+curl --proto '=https' -sSfL -o "$tmp/crate" "$URL"
 echo "$SHA256  $tmp/crate" | sha256sum -c --quiet
 mkdir "$tmp/src"
 tar -xzf "$tmp/crate" -C "$tmp/src"
