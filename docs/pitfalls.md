@@ -2,6 +2,17 @@
 
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
+## A large usbfs bulk transfer fails with `ENOMEM`
+- **Seen:** 2026-12-20, the owner's first `scripts/usb-smoke.sh` run on the TB336FU: the stick
+  opened and the engine started, then `READ(10): data: ENOMEM`, a reset recovery that timed out,
+  and every later read failed.
+- **Cause:** usbfs's `USBDEVFS_BULK` refuses a buffer over `MAX_USBFS_BUFFER_SIZE`, 16384 bytes
+  (`proc_bulk`, `drivers/usb/core/devio.c`); a read of usb-storage's 240 sectors is 120 KiB. The
+  sim has no such cap, so the host tests passed.
+- **Fix:** `Usbfs::bulk` moves a transfer in pieces of at most 16 KiB, one timeout for all
+  (07ac701, choices 2026-12-20). A limit of the real kernel interface is checked against the
+  kernel's source, not only the sim.
+
 ## `cargo check` passes, the build fails: the engine's RCU auto traits
 - **Seen:** 2026-12-18, session g10-s2: `cargo check` (host and Android) exit 0 with patch 0007,
   then `scripts/android-build.sh` failed, `NoDetach::<init::dev::Dev>::ERR`, "has something to

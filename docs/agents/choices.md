@@ -5,6 +5,35 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-20: taken by sessions g5-s5a-usb-tablet and g5-s5b-usbfs-fix
+
+- **usbfs bulk transfers in pieces of at most 16 KiB** (`MAX_BULK_BYTES`): usbfs refuses a
+  `USBDEVFS_BULK` buffer over `MAX_USBFS_BUFFER_SIZE` (16384, `drivers/usb/core/devio.c`) with
+  `ENOMEM`, which the first tablet run hit on a 120 KiB READ(10). A transfer is split in
+  `Usbfs::bulk`, not in the BOT layer: the 240-sector transfer limit stays one SCSI command, and
+  the sim, which has no such cap, is unchanged. A short piece ends the transfer (the device sent
+  less); all pieces share the one timeout, and a transfer whose budget is spent between pieces is a
+  `Timeout`. 16384 is a multiple of every bulk packet size (64, 512, 1024), so only the last piece
+  can be short. Asynchronous URBs (`USBDEVFS_SUBMITURB`) would avoid the cap but are not in the
+  plan's ioctl list (1.4).
+- **No descriptor check for a USB source:** smoke-walk's `read_source` takes `Option<identity>`;
+  `None` skips the `/proc/self/fdinfo` check, as the usbfs fd is open for writing (usbfs needs it).
+  The USB source's guard is the command allow-list and the engine's write counter (block-source
+  *Read-only* layer 5 needs a USB sentence: HANDOFF, for the manager).
+- **The walks loop:** the smoke app's USB mode walks the stick `walks` times (default 1) with one
+  open, each walk logged with its time; the first failure ends it as `engine: walk K of N, failed
+  after T s`. The unplug phase starts 1000 walks, so the stick is still being read when the owner
+  pulls it.
+- **`usbNotOpened`:** when Java opens no device (none or two found, permission refused,
+  `openDevice` null), it calls this one function and Rust writes `result.error`, so every
+  outcome is a result file written by Rust, as in the image mode.
+- **Java's device filter:** an attached device with an interface of class 8 (mass storage),
+  subclass 6 (SCSI transparent), protocol 0x50 (Bulk-Only); exactly one must be attached. Rust
+  finds the interface and endpoints itself (E2 (b)).
+- **Receiver flags:** the permission answer's receiver is registered `RECEIVER_NOT_EXPORTED` from
+  API 33 (required from API 34); its `PendingIntent` is `FLAG_MUTABLE` (the system adds the
+  answer) and explicit (`setPackage`), as Android 14 asks of a mutable one.
+
 ## 2026-12-19: taken by session g5-s4-usbfs
 
 - **The ABI check** is a host test of `tools/block-source` (`usb_usbfs_abi_ndk_header`) that

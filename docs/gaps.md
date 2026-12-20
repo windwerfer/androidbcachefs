@@ -253,15 +253,24 @@ Withdrawn: it concerned tooling outside this repository.
   recovery of plan-goal5 2.4, `descriptors.rs` and `tools/usb-sim` are in, tested on the host
   through the sim (`usb_` tests); S3: host-smoke reads every image kind through the sim at 512
   and 4096, with faults and unplugged ([works](works.md)); S4: `Usbfs`, the transport over the
-  connection's fd, built and its ABI checked against the NDK's header, never run against a device
-  (S5, G24) (roadmap goal 5, [plan-goal5](agents/plan-goal5.md)).
+  connection's fd, built and its ABI checked against the NDK's header; S5: the smoke app's USB
+  mode built. First tablet run (owner, 2026-12-20): open and the engine's startup succeeded, the
+  first 120 KiB read failed with `ENOMEM` (usbfs's 16 KiB cap per bulk call); fixed by pieces of
+  16 KiB (07ac701), not yet run on the tablet (roadmap goal 5,
+  [plan-goal5](agents/plan-goal5.md)).
 - G10's USB part: nothing reads a USB disk yet. Planned: `UsbDisk<T: Transport>: BlockRead` behind
   `Aligned` in `tools/block-source` (SCSI over Bulk-Only Transport, a fixed allow-list of read
   commands, recovery by clear halt and BOT reset), a simulated BOT device over an image file for
   the host tests (`tools/usb-sim`), and a usbfs transport on the connection's fd for Android.
 
 ## G24: the USB path inside an app is not measured
-- **Status:** unverified; measured by plan-goal5 S5 on the tablet with the owner's stick.
+- **Status:** partly measured (owner's run of `scripts/usb-smoke.sh --phase walk`, 2026-12-20,
+  log lines as the owner reported them; no log kept in this container): on the TB336FU, Android
+  16, the app's own ioctls read the descriptors, unbound the driver and claimed interface 0 (bulk
+  IN 0x82, OUT 0x01); the stick (Generic Flash Disk 8.07, 122880000 x 512 B) opened in 53 ms and
+  the engine read the superblock and journal. A bulk transfer over 16 KiB gets `ENOMEM` (fixed,
+  07ac701). Not measured yet: a whole walk, the read speed, the errno on unplug; recorded in
+  `docs/probes/usb.md` after the re-run.
 - Not known on the tablet: whether the app's seccomp filter and SELinux allow the usbfs ioctls on
   the fd of a `UsbDeviceConnection` (the [seccomp probe](probes/seccomp.md) tested no ioctl);
   whether the kernel's usb-storage driver is bound and is detached by the claim; which errno a
@@ -294,7 +303,8 @@ Withdrawn: it concerned tooling outside this repository.
   notification.
 
 ## G30: Android may offer to format an unsupported USB disk
-- **Status:** unverified (not measured on the tablet); plan-goal5 S5 records what happens.
+- **Status:** unverified (not measured on the tablet; the first run did not record it);
+  plan-goal5 S5's re-run records what happens.
 - The system's own handling of a mass-storage device (the kernel driver, vold, a "set up" or
   format notification) is outside our app. The owner's test stick must never be set up or formatted
   by the system; the procedure in plan-goal5 3.4 says so.
