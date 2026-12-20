@@ -6,6 +6,28 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-20: `FLAG_SUPPORTS_IS_CHILD` and `isChildDocument` (contract change)
+
+Owner decision (Thomas, given in the brief of session g5-s9c-finish): the roots carry
+`Root.FLAG_SUPPORTS_IS_CHILD` (16) as well as `FLAG_LOCAL_ONLY` (2), root flags 18, and
+`Provider.isChildDocument(parentDocumentId, documentId)` is implemented, backed by Rust over JNI.
+[documents-provider.md](../contracts/documents-provider.md) and
+[jni-boundary.md](../contracts/jni-boundary.md) change to match. Reason: the owner opened the USB
+stick on the tablet (TB336FU, Android 16; the app logged the root open, read-only), but Total
+Commander asks for a folder with `ACTION_OPEN_DOCUMENT_TREE`, and the system picker hides every
+root without `FLAG_SUPPORTS_IS_CHILD` from that request; with it, apps that use tree URIs can
+browse a bcachefs volume.
+
+## 2026-12-20: S9 option A, the provider checked from inside the app
+
+Owner decision (Thomas, given in the briefs of sessions g5-s9b-selfcheck and g5-s9c-finish): as
+adb's shell may not query the provider (`MANAGE_DOCUMENTS`, [probe](../probes/provider.md)), a
+debug-build-only self-check in the app (`ProviderCheck`, started by `DebugImageActivity` with the
+extra `check`) walks a root through the app's own `ContentResolver`, reads and hashes every file
+and tries each write mode; `scripts/usb-provider-smoke.sh` pulls its manifest and result and
+compares them with the expected manifest. Reason: the alternative, a person in the file picker,
+cannot check the bytes or the refusal of writes.
+
 ## 2026-12-20: a debug-only JNI call for E11's image root
 
 Owner decision (Thomas, given in the brief of session g5-s8-provider): the contract change to
