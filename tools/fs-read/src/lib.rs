@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Once;
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
-use bcachefs_kernel::format::Key;
+use bcachefs_kernel::format::{Key, SbFieldCrypt};
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{IoBuf, io_buf};
@@ -24,6 +24,7 @@ use bcachefs_kernel::posix::{dirent, inode, str_hash};
 use bcachefs_kernel::sb::io::{DevSpec, read_super_dev};
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::util::alloc::Flags;
+use bcachefs_kernel::util::vstructs::Validated;
 
 mod read;
 
@@ -79,11 +80,7 @@ pub fn init() {
     INIT.call_once(bcachefs_kernel::os::shrinker::linux_shrinkers_init);
 }
 
-/// The key that unlocks the filesystem @label (@dev), from its superblock: derived from
-/// @passphrase with the scrypt parameters there, as `bcachefs unlock` derives it; none when it is
-/// not encrypted, or its key is stored in the clear. Encrypted under a passphrase and none given
-/// is `no_encryption_key` here, before the open: the engine's open would ask the keyring and then
-/// a prompt (systemd-ask-password with no timeout when stdin is /dev/null), which hangs.
+/// The key that unlocks the filesystem @label (@dev), from its superblock; see [`key_for`].
 fn user_key(
     label: &Path,
     dev: DevSpec<'_>,
@@ -92,7 +89,20 @@ fn user_key(
 ) -> Result<Option<Key>> {
     let sb = read_super_dev(dev, opts, None)
         .map_err(|e| Error::engine(format!("reading the superblock of {}", label.display()), e))?;
-    match (sb.sb().crypt(), passphrase) {
+    key_for(label, sb.sb().crypt(), passphrase)
+}
+
+/// The key that unlocks the filesystem @label whose superblock has @crypt: derived from
+/// @passphrase with the scrypt parameters there, as `bcachefs unlock` derives it; none when it is
+/// not encrypted, or its key is stored in the clear. Encrypted under a passphrase and none given
+/// is `no_encryption_key` here, before the open: the engine's open would ask the keyring and then
+/// a prompt (systemd-ask-password with no timeout when stdin is /dev/null), which hangs.
+fn key_for(
+    label: &Path,
+    crypt: Option<&SbFieldCrypt<Validated>>,
+    passphrase: Option<&[u8]>,
+) -> Result<Option<Key>> {
+    match (crypt, passphrase) {
         (Some(crypt), Some(p)) => crypt
             .derive_passphrase(p)
             .map(Some)

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 
+use bcachefs_kernel::format::EncryptedKey;
+use bcachefs_kernel::init::dev::SbHandle;
+use bcachefs_kernel::sb::io::SbResize;
+
 const MIB: u64 = MAX_IO_SIZE as u64;
 
 fn plan(offset: u64, end: u64, block: u64) -> Vec<Piece> {
@@ -107,4 +111,113 @@ fn a_path_with_a_nul_is_refused_before_the_engine() {
         .err()
         .expect("a NUL in a path opens nothing");
     assert_eq!(err.to_string(), "a\0b: the path has a NUL");
+}
+
+/// A superblock with a crypt field, made as format makes one: its key wrapped under a passphrase
+/// (@wrapped) with scrypt parameters @n_log, @r_log, @p_log (log2; N = 2 is the cheapest), or in
+/// the clear.
+fn crypt_sb(wrapped: bool, n_log: u16, r_log: u16, p_log: u16) -> SbHandle {
+    let mut sb = SbHandle::default();
+    sb.sb_realloc(0).unwrap();
+    let u64s = size_of::<SbFieldCrypt>() / size_of::<u64>();
+    let crypt = sb.field_resize::<SbFieldCrypt>(u64s as u32).unwrap();
+    crypt.set_scrypt_n(n_log);
+    crypt.set_scrypt_r(r_log);
+    crypt.set_scrypt_p(p_log);
+    if !wrapped {
+        crypt.key = EncryptedKey::new_unencrypted(Key::default());
+    }
+    sb
+}
+
+fn key_of(sb: Option<&SbHandle>, passphrase: Option<&[u8]>) -> Result<Option<Key>> {
+    key_for(
+        Path::new("img"),
+        sb.and_then(|sb| sb.sb().crypt()),
+        passphrase,
+    )
+}
+
+#[test]
+fn an_encrypted_image_without_a_passphrase_is_refused_before_the_open() {
+    let sb = crypt_sb(true, 1, 0, 0);
+    let err = key_of(Some(&sb), None)
+        .err()
+        .expect("no key without a passphrase");
+    let shown = err.to_string();
+    assert!(
+        shown.starts_with("opening img: encrypted, and no passphrase was given: no_encryption_key"),
+        "{shown}"
+    );
+    assert!(err.engine_error().is_some());
+}
+
+#[test]
+fn a_passphrase_derives_the_key() {
+    let sb = crypt_sb(true, 1, 0, 0);
+    let words = |p: &[u8]| {
+        let key = key_of(Some(&sb), Some(p)).unwrap().expect("a key");
+        key.key.map(|w| w.get())
+    };
+    assert_eq!(words(b"pass"), words(b"pass"));
+    assert_ne!(words(b"pass"), words(b"other"));
+}
+
+#[test]
+fn a_failed_derivation_is_the_engines_error() {
+    let sb = crypt_sb(true, 0, 0, 0);
+    let err = key_of(Some(&sb), Some(b"pass"))
+        .err()
+        .expect("no scrypt parameters");
+    let shown = err.to_string();
+    assert!(shown.starts_with("deriving the key of img: "), "{shown}");
+    assert!(err.engine_error().is_some());
+}
+
+#[test]
+fn a_passphrase_for_a_plain_image_is_refused() {
+    let err = key_of(None, Some(b"pass"))
+        .err()
+        .expect("nothing to unlock");
+    assert_eq!(
+        err.to_string(),
+        "img: a passphrase was given, but the image is not encrypted"
+    );
+    assert!(err.engine_error().is_none());
+}
+
+#[test]
+fn no_key_is_needed_unencrypted_or_in_the_clear() {
+    assert!(key_of(None, None).unwrap().is_none());
+    let clear = crypt_sb(false, 0, 0, 0);
+    assert!(key_of(Some(&clear), None).unwrap().is_none());
+}
+
+/// A source of @bytes zero bytes, in a file of its own under the temporary directory.
+fn zeros(name: &str, bytes: u64) -> NamedSource {
+    let path = std::env::temp_dir().join(format!("abfs-fs-read-{}-{name}", std::process::id()));
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(bytes)
+        .unwrap();
+    let source = abfs_block_source::FileSource::open(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    NamedSource {
+        name: CString::new(name).unwrap(),
+        source: std::sync::Arc::new(source),
+    }
+}
+
+#[test]
+fn a_device_without_a_superblock_is_refused_before_the_open() {
+    init();
+    let err = open_engine(&[zeros("zeros", 1 << 20)], None)
+        .err()
+        .expect("no superblock opens nothing");
+    let shown = err.to_string();
+    assert!(
+        shown.starts_with("reading the superblock of zeros: "),
+        "{shown}"
+    );
+    assert!(err.engine_error().is_some());
 }
