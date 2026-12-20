@@ -66,7 +66,7 @@ final class ProviderCheck {
     private final List<Entry> entries = new ArrayList<>();
     /** Every document walked: its id, its path, and "d" for a directory or "f". */
     private final List<String[]> documents = new ArrayList<>();
-    private final StringBuilder result = new StringBuilder();
+    private final StringBuilder report = new StringBuilder();
     private final byte[] buffer = new byte[128 * 1024];
     private String writeTried;
     private long documentFlags;
@@ -97,7 +97,7 @@ final class ProviderCheck {
         }
         try {
             writeManifest();
-            write(RESULT, result.toString());
+            write(RESULT, report.toString());
         } catch (IOException e) {
             done = "selfcheck " + rootId + ": failed: writing the result: " + e;
             Log.e(TAG, done, e);
@@ -276,7 +276,7 @@ final class ProviderCheck {
     }
 
     private void add(String key, String value) {
-        result.append(key).append('\t').append(value).append('\n');
+        report.append(key).append('\t').append(value).append('\n');
     }
 
     /** The entries sorted by path as bytes, as scripts/tree-manifest.py sorts them. */

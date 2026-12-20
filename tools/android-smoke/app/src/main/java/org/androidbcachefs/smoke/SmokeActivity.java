@@ -78,12 +78,14 @@ public final class SmokeActivity extends Activity {
     /** The USB mode: the one Bulk-Only device, once the user allows it. */
     private void usb(int walks) {
         UsbManager manager = getSystemService(UsbManager.class);
+        if (manager == null) {
+            background(() -> usbNotOpened(filesDir, 0, false));
+            return;
+        }
         List<UsbDevice> found = new ArrayList<>();
-        if (manager != null) {
-            for (UsbDevice device : manager.getDeviceList().values()) {
-                if (isBulkOnlyDisk(device)) {
-                    found.add(device);
-                }
+        for (UsbDevice device : manager.getDeviceList().values()) {
+            if (isBulkOnlyDisk(device)) {
+                found.add(device);
             }
         }
         if (found.size() != 1) {
