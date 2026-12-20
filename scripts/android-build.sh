@@ -46,12 +46,13 @@ APP_SO=$CARGO_TARGET_DIR/aarch64-linux-android/release/libabfs_app.so
 
 # check_library SO EXPORT...: SO exports every EXPORT and needs only NEEDED_OK.
 check_library() {
-  local so=$1 exports export lib
+  local so=$1 exports symbol lib
+  local -a needed
   shift
   exports=$("$NDK_BIN/llvm-nm" -D --defined-only "$so")
-  for export in "$@"; do
-    grep -qw "T $export" <<< "$exports" ||
-      { echo "android-build: FAIL: $so does not export $export" >&2; exit 1; }
+  for symbol in "$@"; do
+    grep -qw "T $symbol" <<< "$exports" ||
+      { echo "android-build: FAIL: $so does not export $symbol" >&2; exit 1; }
   done
   mapfile -t needed < <("$NDK_BIN/llvm-readelf" -d "$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
   for lib in "${needed[@]}"; do
