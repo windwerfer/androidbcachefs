@@ -5,21 +5,25 @@
 #   --phase image:  no owner (decision E11): smoke.img pushed into the app's files directory
 #                   (run-as, as android-smoke.sh pushes it), DebugImageActivity started (DUMP:
 #                   the shell has it), the image's root opened (the app's log), the app alive
-#                   SETTLE_S seconds later and no crash, then the provider asked; at the end the
-#                   image removed. EXPECT defaults to the smoke image's manifest.
+#                   SETTLE_S seconds later and no crash, then the self-check; at the end the image
+#                   removed. EXPECT defaults to the smoke image's manifest.
 #   --phase walk:   owner present (AGENTS.md sections 1.2-1.3, E12): the owner plugs the stick and
 #                   taps "Allow"; the stick's root opened (the app's log), the app alive, no crash,
-#                   then the provider asked. EXPECT defaults to the stick's manifest.
+#                   then the self-check, and with a terminal a look in the Files app by the owner.
+#                   EXPECT defaults to the stick's manifest.
 #   --phase unplug: owner present, the stick open (else the app is started to open it): the owner
 #                   pulls the stick; its root must be closed (the app's log), the app alive and no
-#                   crash; the errors of the pull printed (docs/probes/usb.md: EPROTO, ENODEV).
+#                   crash, and the root no longer listed (the self-check); the errors of the pull
+#                   printed (docs/probes/usb.md: EPROTO, ENODEV).
 #   --phase both:   walk, then unplug (the default).
-# The provider is guarded by MANAGE_DOCUMENTS, which adb's shell lacks on Android 16 (measured
-# 2026-12-20, docs/probes/provider.md): `content query` and `content read` are refused, so the
-# walk, the reads hashed against EXPECT and the refusal of mode "w" cannot run from the shell. The
-# script asks once and records the refusal; with a terminal, the owner checks by hand in the
-# system file picker instead (plan-goal5 3.2) and answers. Exit 0: passed; 1: failed; 3: the
-# provider not checked (refused, and nobody checked by hand).
+# The self-check: adb's shell may not query the provider (MANAGE_DOCUMENTS, docs/probes/provider.md),
+# so DebugImageActivity --es check ROOT runs it inside the app's uid (owner decision 2026-12-20,
+# option A; tools/app/src/debug ProviderCheck): the root listed, every document walked, every file
+# read through its proxy descriptor and hashed, each write mode tried on one file. The script pulls
+# its manifest and result (run-as), compares the manifest with EXPECT as the provider shows the
+# tree (a symlink as its target), and wants every write mode refused with
+# UnsupportedOperationException, the root's flags FLAG_LOCAL_ONLY only and no document flag.
+# Exit 0: passed; 1: failed.
 # Builds the APKs (scripts/android-build.sh), installs the debug one, and at the end, also after a
 # failure, uninstalls it: the tablet is left as it was, unless --keep. --no-install: neither builds
 # nor installs; the installed app is used and kept, and only what the script pushed is removed.
@@ -35,9 +39,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 LOG=${LOG:-$ABFS/logs/usb-provider-smoke.log}
 PKG=org.androidbcachefs
-AUTHORITY=org.androidbcachefs.documents
 # The library's logcat tag (tools/app/rust/src/jni.rs).
 TAG=abfs
+# The self-check's files in the app's files directory (ProviderCheck.java), and its copies here.
+CHECK_FILES=(files/selfcheck.manifest files/selfcheck.result)
+OUT=${LOG%.log}
 IMAGE=$ABFS/images/smoke/smoke.img
 IMAGE_MANIFEST=$ABFS/images/smoke/smoke.manifest
 STICK_MANIFEST=$ABFS/images/usb-stick/usb-stick.manifest
@@ -124,8 +130,17 @@ echo "usb-provider-smoke: device $SERIAL: $("$ADB" shell getprop ro.product.mode
 as_app() { "$ADB" shell run-as "$PKG" "$@"; }
 
 PUSHED=0
+CHECKED=0
 cleanup() {
   local status=0
+  if [ "$CHECKED" -eq 1 ]; then
+    if as_app rm -f "${CHECK_FILES[@]}"; then
+      echo "usb-provider-smoke: the self-check's files removed from the app"
+    else
+      echo "usb-provider-smoke: FAIL: could not remove the self-check's files of $PKG"
+      status=1
+    fi
+  fi
   if [ "$PUSHED" -eq 1 ] && [ "$KEEP" -eq 0 ]; then
     "$ADB" shell am force-stop "$PKG" || status=1
     as_app rm -f files/smoke.img || status=1
@@ -164,7 +179,6 @@ app_pid() { "$ADB" shell pidof "$PKG" || true; }
 device_now() { "$ADB" shell "date '+%m-%d %H:%M:%S.000'"; }
 
 fail=0
-unchecked=0
 problem() { echo "usb-provider-smoke: FAIL: $*"; fail=1; }
 
 # The app's lines since @1 (device time).
@@ -202,44 +216,97 @@ check_alive() {
   app_log "$1" | sed 's/^/  logcat: /'
 }
 
-# The provider asked for its roots from the shell; the answer printed. Sets provider to rows,
-# refused (MANAGE_DOCUMENTS) or other.
-ask_provider() {
-  local answer
-  answer=$("$ADB" shell content query --uri "content://$AUTHORITY/root" 2>&1 || true)
-  printf '%s\n' "$answer" | head -n 12 | sed 's/^/  content: /'
-  if grep -q '^Row: ' <<<"$answer"; then
-    provider=rows
-  elif grep -q "Error while accessing provider:$AUTHORITY" <<<"$answer"; then
-    provider=refused
+# EXPECT as the provider shows the tree (documents-provider.md): a symlink by a relative target
+# below the root, through at most 40 symlinks, as the file it ends in; any other symlink left out.
+# A symlink to a directory fails: the comparison does not expand it (no test tree has one).
+provider_view() {
+  LC_ALL=C awk -F '\t' -v OFS='\t' '
+    function norm(p,   n, i, part, out, k) {
+      n = split(p, part, "/"); k = 0
+      for (i = 1; i <= n; i++) {
+        if (part[i] == "" || part[i] == ".") continue
+        if (part[i] == "..") { if (k == 0) return ""; k--; continue }
+        out[++k] = part[i]
+      }
+      p = ""
+      for (i = 1; i <= k; i++) p = p (i > 1 ? "/" : "") out[i]
+      return p
+    }
+    { line[NR] = $0; type[$4] = $1; row[$4] = $0; target[$4] = $5; path[NR] = $4 }
+    END {
+      for (r = 1; r <= NR; r++) {
+        p = path[r]
+        if (type[p] != "l") { print line[r]; continue }
+        q = p
+        for (hops = 0; hops <= 40 && type[q] == "l"; hops++) {
+          if (substr(target[q], 1, 1) == "/") { q = ""; break }
+          d = q; sub(/\/?[^\/]*$/, "", d)
+          q = norm((d == "" ? "" : d "/") target[q])
+          if (q == "") break
+        }
+        if (q == "" || !(q in type) || type[q] == "l") continue
+        if (type[q] == "d") { print "provider_view: " p ": a symlink to a directory" > "/dev/stderr"; exit 1 }
+        split(row[q], f, "\t"); print "f", f[2], f[3], p, "-"
+      }
+    }' "$1" | LC_ALL=C sort -t $'\t' -k4,4
+}
+
+# The self-check of root @1 run in the app; its manifest and result pulled to $OUT.@2.*. Sets
+# check_status to ok, failed (the check said so; its result pulled) or none (nothing logged).
+run_check() {
+  local since
+  CHECKED=1
+  as_app rm -f "${CHECK_FILES[@]}"
+  since=$(device_now)
+  "$ADB" shell am start -W --activity-multiple-task -n "$PKG/.DebugImageActivity" --es check "$1" |
+    sed 's/^/  am: /'
+  wait_log "$since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $1: (done|failed): "
+  check_status=none
+  case $line in
+    I/*) check_status=ok ;;
+    E/*selfcheck*) check_status=failed ;;
+    E/*) echo "usb-provider-smoke: the app logged an error: ${line#*: }"; return ;;
+    *) echo "usb-provider-smoke: no end of the self-check logged within $TIMEOUT_S s"; return ;;
+  esac
+  echo "usb-provider-smoke: self-check: ${line#*: }"
+  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.manifest > "$OUT.$2.manifest"
+  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.result > "$OUT.$2.result"
+  sed 's/^/  result: /' "$OUT.$2.result"
+}
+
+# The self-check of root @1 after it opened (@2 names the pulled files): everything as wanted.
+check_provider() {
+  run_check "$1" "$2"
+  [ "$check_status" = ok ] || { problem "the self-check did not pass"; return; }
+  local result=$OUT.$2.result modes
+  grep -qx $'root flags\t2' "$result" || problem "the root's flags are not FLAG_LOCAL_ONLY (2) only"
+  grep -qx $'document flags\t0' "$result" || problem "a document has flags"
+  modes=$(grep '^mode ' "$result" || true)
+  grep -q $'^mode w\t' <<<"$modes" || problem "mode \"w\" was not tried"
+  if grep -v $'\trefused\tjava.lang.UnsupportedOperationException: ' <<<"$modes"; then
+    problem "a write mode was not refused with UnsupportedOperationException (above)"
   else
-    provider=other
+    echo "usb-provider-smoke: ok: modes $(cut -f1 <<<"$modes" | sed 's/^mode //' | paste -sd ' ')" \
+      "refused with UnsupportedOperationException"
+  fi
+  if diff <(provider_view "$EXPECT") "$OUT.$2.manifest" > "$OUT.$2.diff"; then
+    echo "usb-provider-smoke: ok: $(wc -l < "$OUT.$2.manifest") entries through the provider" \
+      "equal $EXPECT (as the provider shows it)"
+  else
+    sed 's/^/  diff: /' "$OUT.$2.diff"
+    problem "the provider's tree differs from $EXPECT (diff above: < expected, > the provider)"
   fi
 }
 
-# After a root opened: the provider asked, then by hand if the shell is refused. @1 names the root
-# as the picker shows it.
-check_provider() {
-  ask_provider
-  case $provider in
-    refused)
-      echo "usb-provider-smoke: the shell may not query the provider (MANAGE_DOCUMENTS):" \
-        "root listing, walk, reads against $EXPECT and mode \"w\" not checked from the shell"
-      if [ "$TTY" -eq 1 ]; then
-        if confirm "open the system file picker (Files app, menu: the roots). Is \"$1\" listed," \
-          "do its folders open, and does hello.txt open and show its text?"; then
-          echo "usb-provider-smoke: ok: by hand in the picker: \"$1\" listed, folders and hello.txt open"
-        else
-          problem "by hand in the picker: \"$1\" not as expected (owner)"
-        fi
-      else
-        unchecked=1
-      fi ;;
-    rows)
-      problem "the shell reached the provider, unlike on 2026-12-20: the walk through content" \
-        "is not written; see docs/probes/provider.md" ;;
-    *) problem "the provider's answer is neither rows nor the refusal" ;;
-  esac
+# With a terminal, the owner's own look in the system file picker; @1 names the root as it shows.
+look_by_hand() {
+  [ "$TTY" -eq 1 ] || return 0
+  if confirm "open the Files app (menu: the roots). Is \"$1\" listed, do its folders open, and" \
+    "does hello.txt show its text?"; then
+    echo "usb-provider-smoke: ok: by hand in the picker: \"$1\" listed, folders and hello.txt open"
+  else
+    problem "by hand in the picker: \"$1\" not as expected (owner)"
+  fi
 }
 
 phase_image() {
@@ -263,7 +330,7 @@ phase_image() {
     E/*) problem "the image did not open: ${line#*: }"; return ;;
     *) problem "no open logged within $IMAGE_TIMEOUT_S s"; return ;;
   esac
-  check_provider "the smoke image's label, or $(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')"
+  check_provider "$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')" image
 }
 
 # Set by phase_walk: the stick's root id, and since and pid of its app.
@@ -290,7 +357,8 @@ phase_walk() {
     *) problem "no open logged within $TIMEOUT_S s"; return ;;
   esac
   ROOT_ID=$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')
-  check_provider "abfs-usb-test"
+  check_provider "$ROOT_ID" walk
+  look_by_hand "abfs-usb-test"
 }
 
 phase_unplug() {
@@ -314,15 +382,19 @@ phase_unplug() {
   esac
   echo "usb-provider-smoke: errors of the pull (EPROTO, ENODEV expected if a read was in flight):"
   app_log "$pulled" | grep -E 'EPROTO|ENODEV|error|gone' | sed 's/^/  pull: /' || true
-  ask_provider
-  if [ "$TTY" -eq 1 ] && [ "$provider" = refused ]; then
-    if confirm "in the system file picker, is \"abfs-usb-test\" gone from the roots?"; then
+  run_check "$ROOT_ID" unplug
+  if [ "$check_status" = failed ] && grep -q '^roots' "$OUT.unplug.result" &&
+    ! grep -q "^roots.*$ROOT_ID" "$OUT.unplug.result"; then
+    echo "usb-provider-smoke: ok: root $ROOT_ID no longer listed by the provider"
+  else
+    problem "root $ROOT_ID still listed by the provider, or the self-check did not say"
+  fi
+  if [ "$TTY" -eq 1 ]; then
+    if confirm "in the Files app, is \"abfs-usb-test\" gone from the roots?"; then
       echo "usb-provider-smoke: ok: by hand in the picker: the root is gone"
     else
       problem "by hand in the picker: the root is still listed (owner)"
     fi
-  elif [ "$provider" = refused ]; then
-    unchecked=1
   fi
 }
 
@@ -338,10 +410,5 @@ esac
 if [ "$fail" -ne 0 ]; then
   echo "usb-provider-smoke: FAILED (log $LOG)"
   exit 1
-fi
-if [ "$unchecked" -ne 0 ]; then
-  echo "usb-provider-smoke: INCOMPLETE: the provider was not checked: the shell is refused" \
-    "(MANAGE_DOCUMENTS) and nobody checked by hand (log $LOG)"
-  exit 3
 fi
 echo "usb-provider-smoke: passed (log $LOG)"
