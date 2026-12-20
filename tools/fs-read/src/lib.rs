@@ -141,6 +141,38 @@ pub fn open_engine_path(image: &Path, passphrase: Option<&[u8]>) -> Result<OpenF
     open_devs(image, &[DevSpec::Path(&dev)], passphrase)
 }
 
+/// What a filesystem's superblock says before it is opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Super {
+    /// As [`Volume::label`].
+    pub label: Vec<u8>,
+    /// As [`Volume::uuid`].
+    pub uuid: [u8; 16],
+    /// Whether it is encrypted: its open needs a passphrase.
+    pub encrypted: bool,
+}
+
+/// The superblock of the block source @dev, read with the options of [`open_devs`]: the label,
+/// UUID and encryption of a filesystem that may not open without a key (the superblock is not
+/// encrypted). Call [`init`] first.
+pub fn read_super(dev: &NamedSource) -> Result<Super> {
+    let mut opts = OptsGiven::default();
+    opts.set_read_only(true);
+    opts.set_nochanges(true);
+    let sb = read_super_dev(DevSpec::Source(dev), &mut opts, None).map_err(|e| {
+        Error::engine(
+            format!("reading the superblock of {}", dev.name.to_string_lossy()),
+            e,
+        )
+    })?;
+    let sb = sb.sb();
+    Ok(Super {
+        label: sb.label().to_vec(),
+        uuid: sb.uuid().into_bytes(),
+        encrypted: sb.crypt().is_some(),
+    })
+}
+
 /// The longest symlink target read: Linux's PATH_MAX, the most symlink() takes (with its NUL). A
 /// target is read whole, so a larger size (a corrupt `bi_size`) is an error.
 pub const MAX_SYMLINK_BYTES: u64 = 4096;

@@ -168,6 +168,12 @@ fn check_dir(vol: &mut Volume, dir: SubvolInum, tree: &Path, rel: &Path) -> usiz
 
 /// @dev opened as a volume and checked against @tree; closed.
 fn check_volume(name: &str, dev: NamedSource, tree: &Path) {
+    let sb = abfs_fs_read::read_super(&dev).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(
+        (sb.label.as_slice(), sb.uuid, sb.encrypted),
+        (LABEL, UUID, false),
+        "{name}: superblock"
+    );
     let fs = abfs_fs_read::open_engine(std::slice::from_ref(&dev), None)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut vol = Volume::new(fs).unwrap_or_else(|e| panic!("{name}: {e}"));
