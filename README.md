@@ -1,5 +1,15 @@
 # androidbcachefs
 
+<p>
+  <a href="https://github.com/windwerfer/androidbcachefs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/windwerfer/androidbcachefs/actions/workflows/ci.yml/badge.svg?branch=main&style=flat-square"></a>
+  <a href="https://github.com/windwerfer/androidbcachefs/actions/workflows/build.yml"><img alt="Build" src="https://github.com/windwerfer/androidbcachefs/actions/workflows/build.yml/badge.svg?branch=main&style=flat-square"></a>
+  <a href="#licence"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue?style=flat-square"></a>
+  <br>
+  <a href="https://sonarcloud.io/project/overview?id=windwerfer_androidbcachefs"><img alt="Scanned by SonarCloud" src="https://img.shields.io/badge/Scanned_by-SonarCloud-4b9fd5?style=flat-square&logo=sonarqubecloud&logoColor=white"></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=windwerfer_androidbcachefs"><img alt="Quality Gate Status" src="https://sonarcloud.io/api/project_badges/measure?project=windwerfer_androidbcachefs&metric=alert_status"></a>
+  <a href="https://github.com/windwerfer/androidbcachefs/security/code-scanning"><img alt="CodeQL" src="https://github.com/windwerfer/androidbcachefs/actions/workflows/codeql.yml/badge.svg?branch=main&style=flat-square"></a>
+</p>
+
 Read a bcachefs disk on Android, from a normal app, over USB OTG. Read-only.
 
 ## Where it stands
