@@ -1,6 +1,7 @@
 # Building the Android layer
 
-How the Android side is built today: the smoke-test app of roadmap goal 3. No Android Studio, no
+How the Android side is built today: the smoke-test app of roadmap goal 3 and the app of goal 5
+(`tools/app`, plan-goal5 S8). No Android Studio, no
 SDK manager, nothing installed on the host: `scripts/android-toolchain.sh` downloads everything
 into `/var/tmp/abfs/toolchain`, each file checked against a pinned sha256 (lib.sh `fetch`, the one
 download path of the scripts). `scripts/seccomp-probe-app.sh` uses the same JDK and SDK.
@@ -16,12 +17,12 @@ host (lib.sh `need_linux_x86_64`) rather than pick another build by `uname -m`.
 |---|---|---|
 | JDK (Temurin) | 21.0.13.1+2 | `scripts/android-toolchain.sh` (sha256) |
 | Gradle | 9.9.4 | `scripts/android-toolchain.sh` (sha256, the same as Gradle's published one) |
-| Android Gradle plugin (AGP) | 9.5.3 | `tools/android-smoke/build.gradle.kts` |
-| Kotlin Gradle plugin (build classpath only; no Kotlin is compiled, none is in the APK) | 2.5.0 | a `classpath` constraint in `tools/android-smoke/build.gradle.kts` |
+| Android Gradle plugin (AGP) | 9.5.3 | `tools/android-smoke/build.gradle.kts`, `tools/app/build.gradle.kts` |
+| Kotlin Gradle plugin (build classpath only; no Kotlin is compiled, none is in the APK) | 2.5.0 | a `classpath` constraint in the same two files |
 | SDK platform, the apps' compileSdk and targetSdk | android-36, revision 2 | `ANDROID_COMPILE_SDK` in `scripts/android-toolchain.sh` (sha256) |
 | SDK build-tools | 36.0.0 | `ANDROID_BUILD_TOOLS` in `scripts/android-toolchain.sh` (sha256) |
 | minSdk, the compiler's API level | 29 | `ANDROID_MIN_SDK` in `scripts/android-ndk.sh`, which writes it into `/var/tmp/abfs/env.sh` |
-| ABI | arm64-v8a only | `abiFilters` in `app/build.gradle.kts` |
+| ABI | arm64-v8a only | `abiFilters` in `tools/android-smoke/app/build.gradle.kts` and `tools/app/build.gradle.kts` |
 | NDK | r27c (27.2.12479018), compiler for API 29 | `scripts/android-ndk.sh` (sha256), which writes `/var/tmp/abfs/env.sh` |
 | Rust | 1.100.0 | `rust-toolchain.toml` (policy below) |
 
@@ -45,7 +46,12 @@ the build still prints `Warning: License for package Android SDK Platform-Tools 
 
 Every Gradle dependency, the plugins' included, is locked (`buildscript-gradle.lockfile`,
 `app/gradle.lockfile`) and every downloaded file is checked against the sha256 in
-`gradle/verification-metadata.xml`, all under `tools/android-smoke/` and committed. A file that
+`gradle/verification-metadata.xml`, all under `tools/android-smoke/` and committed; the same three
+files under `tools/app/` (its lockfile is `tools/app/gradle.lockfile`: one project) for the app.
+The app's were written with `--write-locks` in session g5-s8-provider: its lockfiles equal the smoke
+project's, and its verification metadata is the smoke project's plus the Gradle metadata files
+(`.module`, `.pom`) of kotlin-gradle-plugin-api and kotlin-gradle-plugins-bom 2.2.10, which the
+constraint above resolves past. A file that
 does not match fails the build. After a change of the plugin or a dependency,
 `scripts/android-build.sh --write-locks` rewrites the three files (it reruns every task, so a
 dependency an up-to-date task would skip is still recorded); review their diff before committing.
@@ -87,11 +93,13 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 | `tools/smoke-walk` | Rust library: walk a tree through `tools/fs-read`; shared by the host and Android smoke tests |
 | `tools/host-smoke` | the host smoke test's binary |
 | `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): the smoke test's JNI call and its USB mode's two |
-| `tools/android-smoke/app` | the app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
+| `tools/android-smoke/app` | the smoke app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
+| `tools/app/rust` | the app's native library (`libabfs_app.so`): open volumes, the provider's rows and reads, the JNI calls (jni-boundary.md *The calls*) |
+| `tools/app` | the app (one Gradle project), package `org.androidbcachefs`: `MainActivity`, `UsbVolumes`, `Provider`, `ProxyRead` in `src/main`, and `DebugImageActivity` in `src/debug` (debug APK only) |
 | `tools/Cargo.toml` | one cargo workspace for the crates of `tools/`, with the engine's `[patch.crates-io]` |
 
-Build output goes to `/var/tmp/abfs/build/android-smoke` (Gradle's `-PabfsOut`), never into the
-repository. Gradle and the plugin are kept out of the home directory by `GRADLE_USER_HOME` and
+Build output goes to `/var/tmp/abfs/build/android-smoke` and `/var/tmp/abfs/build/app` (Gradle's
+`-PabfsOut`), never into the repository. Gradle and the plugin are kept out of the home directory by `GRADLE_USER_HOME` and
 `ANDROID_USER_HOME`.
 
 ## The app on the tablet
@@ -106,6 +114,43 @@ below its own data directory (`files/smoke.img`, `files/result.*`). `--keep` lea
 be looked at; start it by hand with `adb shell am start -n org.androidbcachefs.smoke/.SmokeActivity`
 and remove it with **`adb uninstall org.androidbcachefs.smoke`**. `scripts/usb-smoke.sh` runs its
 USB mode on the owner's stick, only with the owner present (see below).
+
+## The app (goal 5)
+
+`scripts/android-build.sh` builds `libabfs_app.so` twice: with the cargo feature `debug-image` for
+the debug APK (`/var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk`) and without
+it for the release APK (`.../release/abfs-app-release-unsigned.apk`: unsigned and not shrunk, built
+and checked, not distributed). It checks each library's JNI exports, that the release library does
+not export the debug-only call, that each APK carries its own library, that both manifests guard
+the provider with `MANAGE_DOCUMENTS`, and that `DebugImageActivity` (manifest and code) and
+`debuggable` are in the debug APK only. It then runs Android lint (`lintDebug`, `lintRelease`) with
+Gradle `--offline`: every warning fails (`warningsAsErrors`), the report is
+`/var/tmp/abfs/build/app/lint.txt`; one check is off, `ChromeOsAbiSupport` (arm64 only, as above).
+
+The app writes only below its own data directory and never to a device. The Java glue: the
+launcher activity shows the status text Rust writes (decision E9); `UsbVolumes` asks permission for
+attached mass-storage devices (class 8; Rust refuses other subclasses and protocols), opens them,
+hands Rust the connection's fd, and on `USB_DEVICE_DETACHED` closes the root, then the connection,
+every native call of its own on one worker thread; `Provider` is the DocumentsProvider, each method
+one native call, documents opened as proxy descriptors (decision E5) read by `ProxyRead` on one
+handler thread. No foreground service (decision E10).
+
+**The debug image root** (decision E11; jni-boundary.md *Debug-only*): in the debug APK only,
+`DebugImageActivity` opens an image file in the app's files directory as a root. Exported, but only
+holders of `android.permission.DUMP` may start it: adb's shell has it (not measured on the tablet).
+How a session would use it on the tablet (not run yet; the brief must say so):
+
+```sh
+adb install -r /var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk
+adb shell -T "run-as org.androidbcachefs sh -c 'mkdir -p files && cat > files/smoke.img'" \
+  < /var/tmp/abfs/images/smoke/smoke.img     # as scripts/android-smoke.sh pushes it
+adb shell am start -n org.androidbcachefs/.DebugImageActivity --es image smoke.img
+adb shell content query --uri content://org.androidbcachefs.documents/root
+adb uninstall org.androidbcachefs
+```
+
+Whether the shell may query a provider guarded by `MANAGE_DOCUMENTS` is not measured (plan-goal5
+3.2); if not, the check is the system file picker by hand.
 
 ## Local set-up: where things go, and adb
 

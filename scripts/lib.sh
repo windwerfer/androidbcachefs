@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Helpers the scripts share; sourced after ROOT is set. Sets ABFS, the one root of everything the
 # scripts write outside the repository (AGENTS.md section 1.5), ENGINE_RUSTC_BOOTSTRAP,
-# ANDROID_SMOKE_OUT and ANDROID_SMOKE_APK, and defines the functions below.
+# ANDROID_SMOKE_OUT and ANDROID_SMOKE_APK, APP_OUT, APP_APK_DEBUG and APP_APK_RELEASE, and defines
+# the functions below.
 
 ABFS=${ABFS:-/var/tmp/abfs}
 
@@ -113,3 +114,8 @@ need_linux_x86_64() {
 # The Android smoke test's build output (scripts/android-build.sh) and its APK.
 ANDROID_SMOKE_OUT=$ABFS/build/android-smoke
 ANDROID_SMOKE_APK=$ANDROID_SMOKE_OUT/gradle/app/outputs/apk/debug/app-debug.apk
+# The app's build output (tools/app, scripts/android-build.sh) and its two APKs: the debug one
+# (with the image root, decision E11) and the release one (unsigned).
+APP_OUT=$ABFS/build/app
+APP_APK_DEBUG=$APP_OUT/gradle/outputs/apk/debug/abfs-app-debug.apk
+APP_APK_RELEASE=$APP_OUT/gradle/outputs/apk/release/abfs-app-release-unsigned.apk

@@ -179,11 +179,14 @@ Withdrawn: it concerned tooling outside this repository.
   licences, then uniffi for the goal-5 boundary, with the error kinds.
 
 ## G16: no Kotlin gates
-- **Status:** open (Kotlin part moot since 2026-12-19: the app has no Kotlin, owner decision
-  2026-12-17).
-- The pins exist now ([android-build](android-build.md)), but the Java glue has no formatter or
-  lint gate, and Gradle's own Android lint is not run. Needs: Android lint (and a Java formatter if
-  the glue grows) in a script, as code-quality.md's *Gates* section foresees.
+- **Status:** open, the Java formatter only (Kotlin part moot since 2026-12-19: the app has no
+  Kotlin, owner decision 2026-12-17). Android lint runs since session g5-s8-provider, in
+  `scripts/android-build.sh`: `lintDebug` and `lintRelease` on `tools/app`, Gradle `--offline`
+  (the lint artifacts are locked and verified like the build's), every warning an error, one check
+  off (`ChromeOsAbiSupport`: arm64 only). The smoke app is not linted.
+- The pins exist now ([android-build](android-build.md)), but the Java glue has no formatter.
+  Needs: a Java formatter if the glue grows, as code-quality.md's *Gates* section foresees
+  (code-quality.md still says no Android lint: a factual correction for the manager).
 
 ## G17: the APK carries kotlin-stdlib (Apache-2.0)
 - **Status:** closed 2026-12-19 by the commit "android-smoke: the smoke test in Rust, Java glue, no
@@ -229,7 +232,12 @@ Withdrawn: it concerned tooling outside this repository.
   (G10); then `read.rs` goes and fs-read calls the engine's.
 
 ## G21: the smoke app's activity is no model for the real app's
-- **Status:** open, for goal 5 (review-goal4 findings 27, 29).
+- **Status:** fix in place for the app (session g5-s8-provider), not run on the tablet: in
+  `tools/app` the work has one owner (`UsbVolumes`, one worker thread for the process; a
+  configuration change only reads the status again), the provider is guarded by
+  `MANAGE_DOCUMENTS`, the launcher activity only shows the status and asks for permission, and the
+  debug-only image activity needs `DUMP` (`scripts/android-build.sh` checks the provider's guard and
+  that the debug parts are absent from the release APK). The smoke app keeps both shortcomings.
 - `SmokeActivity` starts a read in `onCreate` on a thread of its own: a configuration change
   (a rotation, say) recreates the activity and starts a second read, while the first thread keeps
   the old activity. Harmless for one smoke run; the real app needs one owner of the work, which
@@ -289,7 +297,8 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G26: no app and no DocumentsProvider
 - **Status:** fix in progress (goal 5): the Rust side is built (plan-goal5 S7, `tools/app/rust`,
-  tested on the host below JNI); the Java side and the APK are S8, the run on the tablet S8-S9.
+  tested on the host below JNI); the Java side and both APKs are built (S8, `tools/app`), not yet
+  run on the tablet (S9; the debug image root by a brief that says so).
 - Only the smoke app exists. The [documents-provider](contracts/documents-provider.md) contract
   has no code and no check. Related: G21 (one owner of the work; protected entry points).
 

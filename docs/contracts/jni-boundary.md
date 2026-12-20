@@ -50,8 +50,9 @@ mutable state. Adding a kind of call is a change to this contract.
 
 **Debug-only** (owner decision 2026-12-20, for E11's image root): `openImage` exists only in the
 debug APK. Its Java class is in the debug source set and its Rust export behind the cargo feature
-`debug-image`, which only the debug APK's library is built with; the release APK has neither. No
-release build may open an image file through the boundary.
+`debug-image`, which only the debug APK's library is built with; the release APK has neither, and
+`scripts/android-build.sh` fails if the release library exports it or the release APK holds the
+class. No release build may open an image file through the boundary.
 
 ## Ownership
 
@@ -105,14 +106,14 @@ read must match the host's. It checks the threading rule
 On the host: `tools/android-glue/tests/poison.rs` forces a panic on the engine thread and on the
 calling thread (the poisoning); `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`)
 checks the app's calls below JNI, their rows and error kinds; `scripts/android-build.sh` checks
-that the app's library exports every call. The JNI layer itself runs only on Android: not yet
-run (plan-goal5 S8).
+that the app's library exports every call (the debug-only one in the debug library only). The JNI
+layer itself runs only on Android: the APKs are built (plan-goal5 S8), not yet run on the tablet.
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-20 | "a debug-only JNI call for E11's image root" (owner, 2026-12-20) | *What crosses* and *The calls*: `DebugImageActivity.openImage`, debug builds only; *Debug-only* (new): how it is kept out of release builds |
+| 2026-12-20 | "a debug-only JNI call for E11's image root" (owner, 2026-12-20) | *What crosses* and *The calls*: `DebugImageActivity.openImage`, debug builds only; *Debug-only* (new): how it is kept out of release builds; *Checks*: the APKs are built, the release one checked for the call |
 | 2026-12-20 | E2 (owner, 2026-12-19) | Hand-written JNI over jni-sys, not uniffi; Java passes the USB fd only, Rust finds the interface and endpoints; *The calls* (new); Rust throws the exception Android expects at each entry, the kind in its message; roots and documents by id instead of handles; *Checks*: the host tests |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Java glue instead of Kotlin; the smoke test's call passes the files directory and returns text |
 | 2026-12-16 | factual correction | *Checks*: the Android smoke test exists and is the check |
