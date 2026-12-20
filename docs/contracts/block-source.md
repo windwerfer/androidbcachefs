@@ -64,7 +64,11 @@ Through the trait the engine opens nothing itself. Read-only rests on these laye
    (`io_done`) must be 0.
 5. **Descriptors:** an image file is opened read-only (`O_RDONLY`, no `O_CREAT`), and only a
    regular file. Every descriptor on it is checked in `/proc/self/fdinfo`, matched by the file's
-   device and inode. Neither source holds a write handle to anything the user owns.
+   device and inode. Neither source holds a write handle to anything the user owns. The USB
+   source opens nothing itself: on a duplicate of the descriptor of Android's
+   `UsbDeviceConnection` (usbfs) it reads the device's descriptors, unbinds the kernel's driver
+   from the interface and claims it, then sends only bulk transfers carrying layer 1's
+   allow-listed commands and the control requests of Bulk-Only (GET MAX LUN, reset, clear halt).
 
 ## Error model
 
@@ -100,6 +104,7 @@ A source's constructor and its *read at* return a `Result`. The error says which
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | none: the brief (g5-s10-cleanup) | Read-only layer 5: the USB transport (factual) |
 | 2026-12-20 | owner approved (plan-goal5 S3) | Checks: the USB source's host tests |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 44) | Error model: the `Geometry` kind |
 | 2026-12-18 | 2026-12-17, D1, D2, D8 | Size and block size plain values, close is drop; Read-only in layers (factual correction); intro and Checks factual |

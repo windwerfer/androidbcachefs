@@ -82,7 +82,7 @@ What to read before a kind of change, beyond the list above:
 
 | Gate | Command |
 |---|---|
-| **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the Android smoke test, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
+| **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the tablet tests and hosted CI, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
@@ -91,10 +91,14 @@ What to read before a kind of change, beyond the list above:
 | Lint (Rust and shell) | `scripts/lint.sh`: `cargo fmt --check` and `cargo clippy` on `tools/` (warnings are errors) and shellcheck 0.10.0 (fetched at a pinned sha256) on `scripts/*.sh` |
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
+| USB smoke test | `scripts/usb-smoke.sh`: the smoke app reads the owner's stick (decision E12); on the tablet, only with the owner present and when the brief says so; log `/var/tmp/abfs/logs/usb-smoke.log` |
+| Provider smoke test | `scripts/usb-provider-smoke.sh`: the app's DocumentsProvider, checked inside the app; `--phase image` with the smoke image (no owner), `--phase walk`, `unplug` or `both` with the owner's stick (owner present); on the tablet only when the brief says so; log `/var/tmp/abfs/logs/usb-provider-smoke.log` |
+| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes, never from here |
 
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
-[docs/android-build.md](docs/android-build.md). There are **no Java gates yet** (Android lint,
-formatter: gap G16).
+[docs/android-build.md](docs/android-build.md). The Java gate is Android lint (`lintDebug`,
+`lintRelease` on `tools/app`, warnings as errors) inside `scripts/android-build.sh`; there is **no
+Java formatter** and the smoke app is not linted (gap G16).
 
 ## 4. Git
 
