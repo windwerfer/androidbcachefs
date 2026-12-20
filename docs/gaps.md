@@ -56,10 +56,22 @@ Items marked *needs owner* wait for a decision only the owner can make.
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
-- **Status:** open for hosted CI and a scheduled canary only. The local half, ROADMAP's "Before
-  goal 5", is met (2026-12-19): `scripts/ci.sh` runs every gate that needs no device, and the
-  canary ran end to end ([works](works.md#upstream-canary)); a hosted CI waits until the
-  repository is pushed (owner, 2026-12-16).
+- **Status:** open: hosted CI written, not yet run on GitHub; no scheduled canary. The local half,
+  ROADMAP's "Before goal 5", is met (2026-12-19): `scripts/ci.sh` runs every gate that needs no
+  device, and the canary ran end to end ([works](works.md#upstream-canary)).
+- **Hosted CI, 2026-12-20** (owner decision that day, session g9-ci-sonarcloud), mirroring
+  winbcachefs: `.github/workflows/ci.yml` (docs-check, keyutils-check, actionlint, lint.sh, the
+  host `cargo check` and `tools/` unit tests, host-smoke.sh; audit and SonarCloud called),
+  `build.yml` (android-ndk.sh, android-check.sh, android-build.sh; the two APKs uploaded),
+  `sonarcloud.yml` (`scripts/sonar-reports.sh`: clippy JSON and lcov of `tools/`), `codeql.yml`
+  (Rust, Java, Python, Actions; `bcachefs-tools/` ignored), `audit.yml` (cargo audit on both
+  lockfiles, cargo deny on `tools/` by `tools/deny.toml`; ignores in G34),
+  `dependency-review.yml`; `sonar-project.properties`; badges in README.md. Checked locally only:
+  actionlint 1.7.12 with shellcheck 0.10.0 (no errors), cargo audit and cargo deny as the
+  workflows run them (exit 0), `sonar-reports.sh`. Not covered: the Android smoke tests (tablet
+  only), the canary. Engine jobs run on `ubuntu-26.04` (upstream's `format` refuses libblkid
+  older than 2.40.1; 24.04 has 2.39.3). The Java glue goes to SonarCloud without classes
+  (`sonar.java.binaries` an empty directory): fewer Java rules than with Gradle's classes.
 - The canary exists and runs locally: `scripts/upstream-canary.sh` (scratch copy under
   `$ABFS/canary`, exit 1 is a warning about upstream); the pin move is in
   [android-build](android-build.md#moving-the-upstream-pin). Hosted CI and a scheduled canary are
@@ -342,3 +354,17 @@ Withdrawn: it concerned tooling outside this repository.
   test tree has one (`tests/image.rs`, `usb-provider-smoke.sh`'s `provider_view` fails on one).
   A fix must also decide what `isChildDocument` answers below such a link (documents-provider.md,
   *Trees*: today the link's target's entries are below the target's directories only).
+
+## G34: advisories in the engine's pinned crates
+- **Status:** open (found by `cargo audit` and `cargo deny` in session g9-ci-sonarcloud,
+  2026-12-20); the hosted audit ignores exactly these, each by id, and fails on any other.
+- `tools/Cargo.lock` and `bcachefs-tools/Cargo.lock` (upstream 66f0d49 plus `patches/`) pin
+  ctutils 0.4.2 (`RUSTSEC-2026-0385`, non-constant-time mask generation; fixed in 0.4.4) and
+  rustix 1.1.4 (`RUSTSEC-2026-0486`, unsound, a warning for cargo audit; fixed in 1.1.6).
+  Upstream's lockfile also pins serde_json 1.0.150 (`RUSTSEC-2026-0649`, `-0650`, `-0659`; fixed in
+  1.0.157), which only upstream's CLI uses (host-smoke.sh builds it to write test images; not in
+  the app).
+- `tools/` cannot move alone: `scripts/tools-sync.sh` requires the engine's packages at upstream's
+  versions. The way out: a lock patch in `patches/` that bumps the three in upstream's
+  `Cargo.lock` (as winbcachefs did), `tools/Cargo.lock` the same, then the ignores in
+  `.github/workflows/audit.yml` and `tools/deny.toml` dropped; or a pin move past them.

@@ -1,0 +1,68 @@
+# Reusable supply-chain checks. Called from CI (every push and PR) and from
+# Build (artifacts are not produced unless this passes). Also runs weekly so
+# new advisories against existing pins are caught without a lockfile change.
+# The advisories ignored below are upstream's pins, which tools/ must repeat
+# (scripts/tools-sync.sh); each is in docs/gaps.md G34 with the way out. Any
+# other advisory fails.
+name: Audit
+
+on:
+  schedule:
+    # Monday 06:27 UTC. Off the hour to dodge the shared Actions rush.
+    - cron: "27 6 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # apply-patches.sh commits the series with this repository's git identity (lib.sh).
+      - name: Apply the patch series on the pinned upstream (UPSTREAM, patches/)
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/apply-patches.sh
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+      # Default cargo-audit: fail on vulnerabilities, warn (do not fail) on
+      # yanked, unmaintained and unsound advisories.
+      - name: cargo audit (tools/ lockfile)
+        run: cargo audit -f tools/Cargo.lock --ignore RUSTSEC-2026-0385
+      # Upstream's lockfile as the series leaves it (patches/). serde_json is
+      # upstream's CLI only, which host-smoke.sh builds to write test images.
+      - name: cargo audit (bcachefs-tools lockfile)
+        run: >
+          cargo audit -f bcachefs-tools/Cargo.lock --ignore RUSTSEC-2026-0385
+          --ignore RUSTSEC-2026-0649 --ignore RUSTSEC-2026-0650 --ignore RUSTSEC-2026-0659
+
+  # tools/ links bcachefs-tools/fs by path, so its graph exists only once the
+  # patch series is applied. Policy: tools/deny.toml.
+  cargo-deny:
+    name: cargo deny
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Apply the patch series on the pinned upstream (UPSTREAM, patches/)
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/apply-patches.sh
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny
+      - name: cargo deny (tools/, over the engine)
+        working-directory: tools
+        run: cargo deny --all-features --locked check advisories bans licenses sources
