@@ -1,0 +1,94 @@
+# The Android layer without a device, as scripts/ci.sh builds it: the NDK and its environment
+# (android-ndk.sh), the engine type-checked for aarch64-linux-android (android-check.sh), then
+# the libraries and APKs with their checks (android-build.sh: JNI exports, needed libraries, the
+# debug-only code in the debug APK and not in the release one, the provider's guard, Android lint
+# offline). Every download is the scripts' own, at a pinned sha256. The two APKs are uploaded; the
+# release one is unsigned. Runs on ubuntu-26.04 as ci.yml's engine jobs.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # Docs-only pushes don't need a build. GitHub never applies path filters
+    # to tag pushes, so v* tags always build.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to main cancels the older build; tag builds always finish.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Artifacts are not produced unless the supply-chain checks pass.
+  audit:
+    name: Audit
+    uses: ./.github/workflows/audit.yml
+
+  # CI already scans branch pushes. Tags and manual Build runs would otherwise
+  # have no scan, because ci.yml does not run on those events.
+  sonarcloud:
+    name: SonarCloud
+    needs: audit
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sonarcloud.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  codeql:
+    name: CodeQL
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  android:
+    name: Android (engine check, libraries, APKs, lint)
+    needs: audit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-engine
+        with:
+          targets: aarch64-linux-android
+          cache-key: android
+      - name: NDK and its environment (android-ndk)
+        run: scripts/android-ndk.sh
+      - name: Engine for Android (android-check)
+        run: scripts/android-check.sh
+      - name: Libraries and APKs (android-build)
+        run: scripts/android-build.sh
+      - name: Disk use
+        if: always()
+        run: df -h / /var/tmp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abfs-app-apks
+          path: |
+            /var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk
+            /var/tmp/abfs/build/app/gradle/outputs/apk/release/abfs-app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-lint
+          path: /var/tmp/abfs/build/app/lint.txt
+          if-no-files-found: ignore
+          retention-days: 7

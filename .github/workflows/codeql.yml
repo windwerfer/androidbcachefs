@@ -1,0 +1,83 @@
+# GitHub CodeQL (advanced setup) for the repository's languages: Rust (tools/), Java (the glue in
+# tools/app and tools/android-smoke), Python (scripts/tree-manifest.py) and GitHub Actions.
+# Every language uses build-mode: none, so nothing is compiled. The Rust job applies the patch
+# series first, as tools/ depends on bcachefs-tools/ by path; the upstream tree itself is not
+# analysed (paths-ignore). The repository's CodeQL "Default setup" must stay off (Settings > Code
+# security > Code scanning); an enabled default setup rejects this advanced workflow.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
+  schedule:
+    # Wednesday 07:27 UTC, staggered from the Monday 06:27 audit cron.
+    - cron: "27 7 * * 3"
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: rust
+            build-mode: none
+          - language: java-kotlin
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # apply-patches.sh commits the series with this repository's git identity (lib.sh).
+      - name: Apply the patch series on the pinned upstream (UPSTREAM, patches/)
+        if: matrix.language == 'rust'
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/apply-patches.sh
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config: |
+            paths-ignore:
+              - bcachefs-tools
+              - '**/target'
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"

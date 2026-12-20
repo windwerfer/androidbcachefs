@@ -1,0 +1,129 @@
+# The gates of AGENTS.md section 3 that need no device, as scripts/ci.sh runs them, one job each.
+# The engine for Android (android-check.sh) runs in build.yml with the Android build, which needs
+# the same NDK. The Android smoke tests need the owner's tablet and never run here.
+# Jobs that build the engine run on ubuntu-26.04: upstream's `bcachefs format` (the test images
+# of host-smoke.sh) refuses libblkid older than 2.40.1, and 24.04 has 2.39.3.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # docs-check.sh holds every commit since its BASE to the trailer rule: the full history.
+  docs:
+    name: Documents and trailers (docs-check)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: docs-check
+        run: scripts/docs-check.sh
+
+  keyutils:
+    name: The keyutils copy (keyutils-check)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: keyutils-check
+        run: scripts/keyutils-check.sh
+
+  workflows:
+    name: Lint workflows (actionlint)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: actionlint (pinned release, SHA-256 checked)
+        run: |
+          curl -fsSL --proto '=https' --tlsv1.2 -o actionlint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum -c -
+          tar xzf actionlint.tgz actionlint
+          ./actionlint -color
+
+  lint:
+    name: Lint (rustfmt, clippy, shellcheck)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-engine
+        with:
+          components: rustfmt, clippy
+          cache-key: lint
+      - name: lint
+        run: scripts/lint.sh
+
+  host:
+    name: Engine for the host, tools/ tests
+    runs-on: ubuntu-26.04
+    env:
+      CARGO_TARGET_DIR: /var/tmp/abfs/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-engine
+        with:
+          cache-key: host
+      - name: cargo check -p bcachefs-kernel (bcachefs-tools)
+        working-directory: bcachefs-tools
+        run: cargo check --locked -p bcachefs-kernel
+      # RUSTC_BOOTSTRAP as scripts/lib.sh's ENGINE_RUSTC_BOOTSTRAP (tools-sync.sh checks it
+      # against upstream's .cargo/config.toml, which a build in tools/ does not read).
+      - name: tools/ unit tests
+        working-directory: tools
+        env:
+          RUSTC_BOOTSTRAP: bcachefs_kernel,bcachefs_errno,bcachefs_vstructs
+        run: cargo test --locked --workspace
+
+  host-smoke:
+    name: Host smoke test
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-engine
+        with:
+          cache-key: host-smoke
+      - name: host-smoke
+        run: scripts/host-smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: host-smoke-logs
+          path: |
+            /var/tmp/abfs/logs
+            /var/tmp/abfs/images/smoke/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  audit:
+    name: Audit
+    uses: ./.github/workflows/audit.yml
+
+  sonarcloud:
+    name: SonarCloud
+    needs: audit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sonarcloud.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
