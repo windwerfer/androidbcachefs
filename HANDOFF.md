@@ -4,11 +4,9 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
 ## State: session g5-s9b-selfcheck (stopped by the usage-limit watchdog, mid-work)
-Brief: plan-goal5 S9 option A (owner decision 2026-12-20, Thomas chose A from the previous
-HANDOFF): a debug-only in-app provider self-check, wired into `scripts/usb-provider-smoke.sh`.
+Brief: plan-goal5 S9 option A (owner, 2026-12-20): debug-only in-app provider self-check.
 
-- **Committed this session:** only this HANDOFF and the devlog line. Nothing else; HEAD before
-  was d4bbf81.
+- **Committed:** only this HANDOFF and the devlog line (bae22c1 and its fix); before: d4bbf81.
 - **Uncommitted, half-done (not built, not linted, never run):**
   - `tools/app/src/debug/java/org/androidbcachefs/ProviderCheck.java` (new): through the app's own
     `ContentResolver`, it checks that the root is listed (root flags recorded), walks every child,
@@ -18,8 +16,7 @@ HANDOFF): a debug-only in-app provider self-check, wired into `scripts/usb-provi
     UTF-8 bytes) and `files/selfcheck.result` (key TAB value lines), each through a `.tmp` file
     then a rename. At the end it logs `abfs` `selfcheck ROOT: done: ok, N entries` or, as E/,
     `...: failed: ...`.
-  - `DebugImageActivity.java`: the extra `check` (a root id) runs `ProviderCheck` on its own
-    thread `abfs-check`. The `image` path is unchanged.
+  - `DebugImageActivity.java`: extra `check` (a root id) runs it on thread `abfs-check`.
   - `scripts/android-build.sh`: `CHECK_CLASS=org.androidbcachefs.ProviderCheck` must be in the
     debug APK's dex and must not be in the release dex.
   - `scripts/usb-provider-smoke.sh` has been rewritten:
@@ -43,13 +40,11 @@ HANDOFF): a debug-only in-app provider self-check, wired into `scripts/usb-provi
   Java hashes), and the commits.
 
 ## Exact next step
-1. Review the uncommitted diff (`git diff; cat tools/app/src/debug/java/org/androidbcachefs/ProviderCheck.java`).
+1. Review the uncommitted diff (`git diff`, and the new ProviderCheck.java).
 2. `scripts/lint.sh`. Then run `scripts/android-build.sh > /var/tmp/abfs/logs/android-build-s9b.log 2>&1`
    in the background. Fix any Android lint findings. If the platform-tools licence warning
    blocks, look into it (it was not investigated).
-3. Commit in this order: Java and android-build.sh; then the script; then the decisions.md entry
-   (owner, 2026-12-20, option A: debug-only Java hashing, an exception to code-quality rule 8 for
-   debug code).
+3. Commit: Java + android-build.sh; the script; decisions.md (owner, 2026-12-20, option A).
 4. Tablet (authorized in the brief): `unset ADB_SERVER_SOCKET`; then
    `adb -s 192.168.201.174:5555 install -r /var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk`;
    copy the APK to `/workspaces/winbcachefs/abfs-app-debug.apk`; then
@@ -62,5 +57,4 @@ HANDOFF): a debug-only in-app provider self-check, wired into `scripts/usb-provi
 - Java (E8): this session adds a debug-only file, `ProviderCheck.java` (about 230 lines). Main is
   unchanged. Still open from before: block-source.md layer 5 needs a USB sentence; AGENTS.md
   section 3 has no rows for `usb-smoke.sh` and `usb-provider-smoke.sh`; "no Java gates yet" is stale.
-- The installed APK on the tablet is still the one from 9a032eb (sha256 `8baacb5b…1d35a`). It has
-  no self-check yet.
+- The tablet's APK is still 9a032eb's (sha256 `8baacb5b…1d35a`), without the self-check.
