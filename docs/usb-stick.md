@@ -65,5 +65,5 @@ sync                                        # then unplug
 
 - Needs an OTG adapter that carries data (USB-C plug, USB-A socket), unless the stick has a USB-C
   plug, and adb over Wi-Fi if the stick takes the only USB-C port (plan-goal5 3.4 items 2-3).
-- If Android offers to "set up" or format the stick (G30), dismiss it; never accept. Whether
-  Android 16 on this tablet offers it is not measured.
+- If Android offers to "set up" or format the stick (G30), dismiss it; never accept. On the
+  TB336FU with Android 16 it did not offer it ([probes/usb.md](probes/usb.md)).

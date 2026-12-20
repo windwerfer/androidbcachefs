@@ -273,17 +273,15 @@ Withdrawn: it concerned tooling outside this repository.
   the host tests (`tools/usb-sim`), and a usbfs transport on the connection's fd for Android.
 
 ## G24: the USB path inside an app is not measured
-- **Status:** partly measured (owner's run of `scripts/usb-smoke.sh --phase walk`, 2026-12-20,
-  log lines as the owner reported them; no log kept in this container): on the TB336FU, Android
-  16, the app's own ioctls read the descriptors, unbound the driver and claimed interface 0 (bulk
-  IN 0x82, OUT 0x01); the stick (Generic Flash Disk 8.07, 122880000 x 512 B) opened in 53 ms and
-  the engine read the superblock and journal. A bulk transfer over 16 KiB gets `ENOMEM` (fixed,
-  07ac701). Not measured yet: a whole walk, the read speed, the errno on unplug; recorded in
-  `docs/probes/usb.md` after the re-run.
-- Not known on the tablet: whether the app's seccomp filter and SELinux allow the usbfs ioctls on
-  the fd of a `UsbDeviceConnection` (the [seccomp probe](probes/seccomp.md) tested no ioctl);
-  whether the kernel's usb-storage driver is bound and is detached by the claim; which errno a
-  transfer gets after the stick is pulled; the read speed.
+- **Status:** answered 2026-12-20 on one tablet and one stick ([probes/usb.md](probes/usb.md),
+  [works](works.md#usb-smoke-test)). On the TB336FU with Android 16, the app's own usbfs ioctls
+  read the descriptors, unbind the kernel driver and claim the interface, and neither seccomp nor
+  SELinux refuses them. The whole stick reads at 15 entries, 140517594 bytes in 8.108 s, and
+  matches the manifest. A pull mid-read gives `EPROTO` on the transfer and on the reset
+  recovery, then a clean `data_read_io_err` from the walk. The app survives.
+- Still open: the time from the pull to the error (only 29 s from the script's prompt, which
+  includes the owner); a pull during the open or a btree read; other sticks, kernels and Android
+  versions; the provider app's unplug path (S9).
 
 ## G25: the engine is read only by a walk
 - **Status:** closed 2026-12-20 by session g5-s6-fs-read (plan-goal5 S6): `tools/fs-read`'s
@@ -318,8 +316,11 @@ Withdrawn: it concerned tooling outside this repository.
   notification.
 
 ## G30: Android may offer to format an unsupported USB disk
-- **Status:** unverified (not measured on the tablet; the first run did not record it);
-  plan-goal5 S5's re-run records what happens.
+- **Status:** answered 2026-12-20 for the TB336FU, Android 16 ([probes/usb.md](probes/usb.md)).
+  Vold lists the whole-disk bcachefs stick (`disk:8,48`) but makes no volume for it, and
+  `UsbHostManager` logs its removal on unplug. The owner saw no setup or format notification
+  when it was plugged in (observation, not a log line: the runs started with the stick in).
+  Other Android versions and vendors are not measured.
 - The system's own handling of a mass-storage device (the kernel driver, vold, a "set up" or
   format notification) is outside our app. The owner's test stick must never be set up or formatted
   by the system; the procedure in plan-goal5 3.4 says so.

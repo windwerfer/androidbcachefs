@@ -1,6 +1,6 @@
 # Plan goal 5: the USB OTG read-only MVP
 
-> **Status:** plan; S1-S4 built, S5 built and run once on the tablet (16 KiB usbfs fix in, re-run pending), S6-S8 built (E1-E13 answered, decisions 2026-12-19; S8's debug-only image call, owner decision 2026-12-20) · **Written:** 2026-12-19 (session goal5-plan) ·
+> **Status:** plan; S1-S4 built, S5 done (tablet walk and unplug passed 2026-12-20, [probes/usb.md](../probes/usb.md)), S6-S8 built (E1-E13 answered, decisions 2026-12-19; S8's debug-only image call, owner decision 2026-12-20) · **Written:** 2026-12-19 (session goal5-plan) ·
 > **Pin:** `66f0d49` · **Gaps:** G10 (USB part), G15, G16, G21, new G23-G32 ([gaps](../gaps.md)) ·
 > **Contracts:** [block-source](../contracts/block-source.md),
 > [jni-boundary](../contracts/jni-boundary.md),

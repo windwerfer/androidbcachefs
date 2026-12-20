@@ -11,7 +11,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   sim has no such cap, so the host tests passed.
 - **Fix:** `Usbfs::bulk` moves a transfer in pieces of at most 16 KiB, one timeout for all
   (07ac701, choices 2026-12-20). A limit of the real kernel interface is checked against the
-  kernel's source, not only the sim.
+  kernel's source, not only the sim. Run on the tablet 2026-12-20: a whole walk of the stick
+  passed ([probes/usb.md](probes/usb.md)).
 
 ## `cargo check` passes, the build fails: the engine's RCU auto traits
 - **Seen:** 2026-12-18, session g10-s2: `cargo check` (host and Android) exit 0 with patch 0007,
