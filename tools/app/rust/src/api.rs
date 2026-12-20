@@ -9,6 +9,7 @@ use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use abfs_android_glue::{Priority, log};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::NamedSource;
 
@@ -41,9 +42,12 @@ fn remembered<T>(result: Result<T>) -> Result<T> {
 }
 
 /// The filesystem on @dev opened read-only and registered, named @device in its root's summary;
-/// its root id.
+/// its root id; logged, as the one sign of an open over adb.
 pub fn open_source(dev: NamedSource, device: String) -> Result<String> {
-    remembered(on_engine(move |r| r.open(dev, &device)))
+    let shown = device.clone();
+    let root = remembered(on_engine(move |r| r.open(dev, &device)))?;
+    log(Priority::Info, &format!("{shown}: opened, root {root}"));
+    Ok(root)
 }
 
 /// The USB mass-storage device open on @fd (the caller's, neither kept nor closed: `Usbfs`
@@ -121,9 +125,12 @@ fn check_image_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// The volume @root_id closed and its root removed.
+/// The volume @root_id closed and its root removed; logged, as the one sign of it over adb.
 pub fn close(root_id: String) -> Result<()> {
-    on_engine(move |r| r.close(&root_id))
+    let shown = root_id.clone();
+    on_engine(move |r| r.close(&root_id))?;
+    log(Priority::Info, &format!("root {shown}: closed"));
+    Ok(())
 }
 
 /// A row per open volume, in @projection (null: the default columns).
