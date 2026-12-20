@@ -148,8 +148,12 @@ writing, as usbfs needs); the guard is the command allow-list, and the engine's 
 stay 0. With no such device, two, a refused permission or a failed `openDevice`, Java calls
 `usbNotOpened(filesDir, devices, granted)` and Rust writes why. The results are those of the image
 mode. `scripts/usb-smoke.sh` (`--phase walk`, `--phase unplug`, both by default; `--serial`,
-`--walks`, `--keep`) compares the walk with `usb-stick.manifest` ([usb-stick](usb-stick.md)), and
+`--walks`, `--keep`, `--no-install`) compares the walk with `usb-stick.manifest` ([usb-stick](usb-stick.md)), and
 in the unplug phase starts 1000 walks and tells the owner to pull the stick once it is open: a
 walk's error is expected, with the app alive and no crash. Its adb is `$ADB`, the one on `PATH`, or
 `$HOME/.local/android/platform-tools/adb`; the device `--serial`, `$ANDROID_SERIAL`, or the one
-`adb devices` lists (a Wi-Fi device's `IP:PORT`).
+`adb devices` lists (a Wi-Fi device's `IP:PORT`). An install of the APK over Wi-Fi adb hangs or
+drops on the owner's tablet: install it once over USB (`adb install -r` the APK
+`scripts/android-build.sh` made), then run `scripts/usb-smoke.sh --no-install` over Wi-Fi (port
+5555). `--no-install` neither builds nor installs, fails if the app is not installed, prints when
+it was last updated, and at the end keeps the app and removes only its results.

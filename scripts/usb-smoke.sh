@@ -16,11 +16,13 @@
 #   --phase both:   walk, then unplug (the default).
 # Builds the APK (scripts/android-build.sh), installs it, and at the end, also after a failure,
 # uninstalls it, which removes its results: the tablet is left as it was, unless --keep.
+# --no-install: neither builds nor installs; the app the owner installed (over USB: an install over
+# Wi-Fi adb drops on the tablet) is used and kept, and only its results are removed at the end.
 # Log: $ABFS/logs/usb-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG. adb: $ADB, the one on
 # PATH, or $HOME/.local/android/platform-tools/adb; the device: --serial, $ANDROID_SERIAL, or the
 # one authorized device `adb devices` lists (docs/android-build.md).
 # usage: scripts/usb-smoke.sh [--phase walk|unplug|both] [--serial ID] [--walks N]
-#                             [--expect MANIFEST] [--keep]
+#                             [--expect MANIFEST] [--keep] [--no-install]
 #        (--walks: the walk phase's walks, default 1; --expect: compare against MANIFEST instead
 #        of the stick's; --keep: leave the app and its results installed)
 set -euo pipefail
@@ -51,9 +53,10 @@ SERIAL=${ANDROID_SERIAL-}
 WALKS=1
 EXPECT=
 KEEP=0
+INSTALL=1
 
 usage() {
-  echo "usage: scripts/usb-smoke.sh [--phase walk|unplug|both] [--serial ID] [--walks N] [--expect MANIFEST] [--keep]" >&2
+  echo "usage: scripts/usb-smoke.sh [--phase walk|unplug|both] [--serial ID] [--walks N] [--expect MANIFEST] [--keep] [--no-install]" >&2
   exit 2
 }
 while [ $# -gt 0 ]; do
@@ -63,6 +66,7 @@ while [ $# -gt 0 ]; do
     --walks) [ $# -ge 2 ] || usage; WALKS=$2; shift 2 ;;
     --expect) [ $# -ge 2 ] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --no-install) INSTALL=0; shift ;;
     *) usage ;;
   esac
 done
@@ -108,11 +112,19 @@ echo "usb-smoke: device $SERIAL: $("$ADB" shell getprop ro.product.model)," \
   "Android $("$ADB" shell getprop ro.build.version.release)" \
   "(API $("$ADB" shell getprop ro.build.version.sdk)), $("$ADB" shell getprop ro.product.cpu.abi)"
 
-"$ROOT/scripts/android-build.sh"
-APK=$ANDROID_SMOKE_APK
+as_app() { "$ADB" shell run-as "$PKG" "$@"; }
 
 cleanup() {
-  if [ "$KEEP" -eq 1 ]; then
+  if [ "$INSTALL" -eq 0 ]; then
+    if [ "$KEEP" -eq 1 ]; then
+      echo "usb-smoke: $PKG and its results left on the tablet (--no-install --keep)"
+    elif as_app rm -f files/result.manifest files/result.error; then
+      echo "usb-smoke: $PKG left installed (--no-install), its results removed"
+    else
+      echo "usb-smoke: FAIL: could not remove the results of $PKG"
+      exit 1
+    fi
+  elif [ "$KEEP" -eq 1 ]; then
     echo "usb-smoke: $PKG left installed (--keep); remove it with: adb uninstall $PKG"
   elif "$ADB" uninstall "$PKG" > /dev/null; then
     echo "usb-smoke: $PKG uninstalled, with its results"
@@ -121,9 +133,22 @@ cleanup() {
     exit 1
   fi
 }
-trap cleanup EXIT
-"$ADB" install -r "$APK" > /dev/null
-as_app() { "$ADB" shell run-as "$PKG" "$@"; }
+if [ "$INSTALL" -eq 1 ]; then
+  "$ROOT/scripts/android-build.sh"
+  trap cleanup EXIT
+  "$ADB" install -r "$ANDROID_SMOKE_APK" > /dev/null
+else
+  # Into a variable first: grep -q may stop reading early, and pipefail would count that.
+  installed=$("$ADB" shell pm path "$PKG" || true)
+  grep -q '^package:' <<<"$installed" || {
+    echo "usb-smoke: FAIL: --no-install, but $PKG is not installed: install the APK over USB," \
+      "adb install -r $ANDROID_SMOKE_APK" >&2
+    exit 1
+  }
+  echo "usb-smoke: --no-install: using the installed $PKG ($("$ADB" shell dumpsys package "$PKG" |
+    sed -n '/lastUpdateTime=/{s/^ *lastUpdateTime=//;s/\r$//;p;q}'), last updated)"
+  trap cleanup EXIT
+fi
 app_pid() { "$ADB" shell pidof "$PKG" || true; }
 device_now() { "$ADB" shell "date '+%m-%d %H:%M:%S.000'"; }
 
