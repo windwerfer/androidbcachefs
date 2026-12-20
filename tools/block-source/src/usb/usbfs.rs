@@ -8,7 +8,7 @@ use std::ffi::{c_int, c_uint, c_void};
 use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::ptr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::io::{Errno, fcntl_dupfd_cloexec, pread};
 use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl, opcode};
@@ -65,6 +65,36 @@ const BOT_GET_MAX_LUN: u8 = 0xFE;
 /// What a read of usbfs can give: the device descriptor and at most `USB_MAXCONFIG` (8,
 /// `include/linux/usb.h`) configurations of at most 65535 bytes each.
 const MAX_DESCRIPTOR_BYTES: usize = 18 + 8 * u16::MAX as usize;
+
+/// The most one `USBDEVFS_BULK` moves: usbfs fails a larger buffer with `ENOMEM`
+/// (`MAX_USBFS_BUFFER_SIZE`, `drivers/usb/core/devio.c`). A multiple of every bulk endpoint's
+/// packet size, so only a transfer's last piece can end in a short packet.
+const MAX_BULK_BYTES: usize = 16384;
+
+/// A bulk transfer of @len bytes in pieces usbfs takes: @piece(offset, length, time left) moves
+/// one, at most `MAX_BULK_BYTES`, and gives the bytes it moved. A short piece ends the transfer;
+/// all pieces together get @timeout, measured by @now. The bytes moved.
+fn chunked(
+    len: usize,
+    timeout: Duration,
+    now: impl Fn() -> Instant,
+    mut piece: impl FnMut(usize, usize, Duration) -> Result<usize, TransferError>,
+) -> Result<usize, TransferError> {
+    let deadline = now().checked_add(timeout);
+    let mut moved = 0;
+    loop {
+        let want = (len - moved).min(MAX_BULK_BYTES);
+        let left = deadline.map_or(timeout, |d| d.saturating_duration_since(now()));
+        if moved > 0 && left.is_zero() {
+            return Err(TransferError::Timeout);
+        }
+        let got = piece(moved, want, left)?.min(want);
+        moved += got;
+        if got < want || moved == len {
+            return Ok(moved);
+        }
+    }
+}
 
 /// An ioctl whose argument is a pointer to a @T, answered by the syscall's return value.
 struct Request<'a, const OPCODE: Opcode, T> {
@@ -227,11 +257,30 @@ impl Usbfs {
         })
     }
 
-    /// One bulk transfer of @len bytes at @data on endpoint @ep: the bytes moved.
+    /// A bulk transfer of @len bytes at @data on endpoint @ep, in as many `USBDEVFS_BULK` calls
+    /// as usbfs needs, within @timeout: the bytes moved.
     ///
     /// # Safety
     /// @data is valid for @len bytes while the call lasts, and writable if @ep is an IN endpoint.
     unsafe fn bulk(
+        &self,
+        ep: u8,
+        data: *mut c_void,
+        len: usize,
+        timeout: Duration,
+    ) -> Result<usize, TransferError> {
+        chunked(len, timeout, Instant::now, |offset, n, left| {
+            // SAFETY: @offset + @n is within @len, so the piece is within @data.
+            unsafe { self.bulk_piece(ep, data.cast::<u8>().add(offset).cast(), n, left) }
+        })
+    }
+
+    /// One `USBDEVFS_BULK` of @len bytes, at most `MAX_BULK_BYTES`, at @data on endpoint @ep: the
+    /// bytes moved.
+    ///
+    /// # Safety
+    /// As `bulk`.
+    unsafe fn bulk_piece(
         &self,
         ep: u8,
         data: *mut c_void,

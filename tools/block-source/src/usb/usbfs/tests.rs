@@ -33,6 +33,119 @@ fn usb_usbfs_timeout_never_zero() {
     assert_eq!(timeout_ms(Duration::from_secs(u64::MAX)), u32::MAX);
 }
 
+/// A clock for `chunked` that moves only when a piece takes time.
+struct Clock(std::cell::Cell<Instant>);
+
+impl Clock {
+    fn new() -> Clock {
+        Clock(std::cell::Cell::new(Instant::now()))
+    }
+    fn now(&self) -> Instant {
+        self.0.get()
+    }
+    fn spend(&self, d: Duration) {
+        self.0.set(self.0.get() + d);
+    }
+}
+
+/// One piece `chunked` asked for: offset, length, time left.
+type Piece = (usize, usize, Duration);
+
+/// The pieces a transfer of @len makes when each moves @answer(offset, length) bytes in @cost:
+/// (offset, length, time left) per piece, and the result.
+fn pieces(
+    len: usize,
+    timeout: Duration,
+    cost: Duration,
+    answer: impl Fn(usize, usize) -> Result<usize, TransferError>,
+) -> (Vec<Piece>, Result<usize, TransferError>) {
+    let clock = Clock::new();
+    let mut seen = Vec::new();
+    let result = chunked(
+        len,
+        timeout,
+        || clock.now(),
+        |offset, n, left| {
+            seen.push((offset, n, left));
+            clock.spend(cost);
+            answer(offset, n)
+        },
+    );
+    (seen, result)
+}
+
+/// 120 KiB, usb-storage's 240 sectors, goes as 16 KiB pieces and a last 8 KiB one; none is over
+/// usbfs's cap.
+#[test]
+fn usb_usbfs_bulk_chunked_full() {
+    let secs = Duration::from_secs;
+    let (seen, result) = pieces(240 * 512, secs(30), secs(1), |_, n| Ok(n));
+    assert_eq!(result, Ok(240 * 512));
+    let mut expect: Vec<_> = (0..7)
+        .map(|i| (i * MAX_BULK_BYTES, MAX_BULK_BYTES, secs(30 - i as u64)))
+        .collect();
+    expect.push((7 * MAX_BULK_BYTES, 8192, secs(23)));
+    assert_eq!(seen, expect);
+}
+
+/// Small transfers, the CBW, the CSW and a sector, and an empty one, are one call each.
+#[test]
+fn usb_usbfs_bulk_chunked_small() {
+    let t = Duration::from_secs(5);
+    for len in [0, 13, 31, 512, MAX_BULK_BYTES] {
+        let (seen, result) = pieces(len, t, Duration::ZERO, |_, n| Ok(n));
+        assert_eq!(result, Ok(len), "{len}");
+        assert_eq!(seen, [(0, len, t)], "{len}");
+    }
+}
+
+/// A short piece ends the transfer: the device sent less than asked (BOT 6.7.2).
+#[test]
+fn usb_usbfs_bulk_chunked_short() {
+    let t = Duration::from_secs(5);
+    let (seen, result) = pieces(4 * MAX_BULK_BYTES, t, Duration::ZERO, |offset, n| {
+        Ok(if offset == MAX_BULK_BYTES { 100 } else { n })
+    });
+    assert_eq!(result, Ok(MAX_BULK_BYTES + 100));
+    assert_eq!(seen.len(), 2);
+    let (seen, result) = pieces(MAX_BULK_BYTES + 1, t, Duration::ZERO, |_, _| Ok(0));
+    assert_eq!(result, Ok(0));
+    assert_eq!(seen.len(), 1);
+}
+
+/// A failed piece fails the transfer, and no piece follows it.
+#[test]
+fn usb_usbfs_bulk_chunked_error() {
+    let (seen, result) = pieces(
+        3 * MAX_BULK_BYTES,
+        Duration::from_secs(5),
+        Duration::ZERO,
+        |offset, n| {
+            if offset > 0 {
+                Err(TransferError::Stall)
+            } else {
+                Ok(n)
+            }
+        },
+    );
+    assert_eq!(result, Err(TransferError::Stall));
+    assert_eq!(seen.len(), 2);
+}
+
+/// The pieces share one budget: once it is spent, the transfer times out between pieces.
+#[test]
+fn usb_usbfs_bulk_chunked_budget() {
+    let secs = Duration::from_secs;
+    let (seen, result) = pieces(8 * MAX_BULK_BYTES, secs(3), secs(1), |_, n| Ok(n));
+    assert_eq!(result, Err(TransferError::Timeout));
+    let lefts: Vec<_> = seen.iter().map(|&(_, _, left)| left).collect();
+    assert_eq!(lefts, [secs(3), secs(2), secs(1)]);
+    // a timeout too long for the clock is no deadline
+    let (seen, result) = pieces(2 * MAX_BULK_BYTES, Duration::MAX, secs(1), |_, n| Ok(n));
+    assert_eq!(result, Ok(2 * MAX_BULK_BYTES));
+    assert_eq!(seen.len(), 2);
+}
+
 /// A regular file holding a stick's descriptors is read from offset 0 wherever its offset is,
 /// the interface is found, and the first ioctl fails: it is no usbfs node.
 #[test]
