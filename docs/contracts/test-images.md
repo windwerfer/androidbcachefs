@@ -1,6 +1,6 @@
 # Test-images contract
 
-> **Status:** draft · **Last updated:** 2026-12-16
+> **Status:** draft · **Last updated:** 2026-12-20
 
 ## Images are files
 
@@ -34,12 +34,14 @@
 ## Real USB disks (goal 5)
 
 - The app only reads a USB disk ([block-source](block-source.md#read-only)). A disk for a test is
-  one the owner made and named for it; sessions never make one.
+    one the owner made and named for it; sessions never make one.
+- The owner's test stick (decision E12) and how the owner makes it: [usb-stick](../usb-stick.md).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | owner approved 2026-12-19 (plan-goal5) | Real USB disks: a pointer to usb-stick.md |
 | 2026-12-16 | factual correction | Images on the tablet: the adb set-up is described in android-build.md, not here |
 | 2026-12-16 | "tablet clean-up" | Images on the tablet: how the script sends them (`adb shell -T`, run-as) and removes them (uninstall unless `--keep`) |
 | 2026-12-15 | none in decisions.md: rule 3 settled as it foresaw | Rule 3: files go in with `bcachefs format --source` |

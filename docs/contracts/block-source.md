@@ -1,6 +1,6 @@
 # Block-source contract
 
-> **Status:** draft · **Last updated:** 2026-12-19
+> **Status:** draft · **Last updated:** 2026-12-20
 
 A block source is where the engine's bytes come from. There are two:
 
@@ -91,12 +91,16 @@ A source's constructor and its *read at* return a `Result`. The error says which
 - Host smoke test (goal 2): every image kind read through this trait (`FileSource`), the same
   manifest as by path, a source gone mid-walk a clean error (`scripts/host-smoke.sh`).
 - Android smoke test (goal 3): the same in an app on the tablet, from a file.
-- The USB source's tests come with goal 5.
+- USB source on the host (goal 5): `UsbDisk` over a simulated BOT device (`tools/usb-sim`),
+  every row of the recovery table (`usb_` tests); every image kind through
+  `Aligned<UsbDisk<UsbSim>>` at 512 and 4096 bytes, only allow-listed commands, gone mid-walk a
+  clean error, a walk with recoveries (`scripts/host-smoke.sh`).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-20 | owner approved (plan-goal5 S3) | Checks: the USB source's host tests |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 44) | Error model: the `Geometry` kind |
 | 2026-12-18 | 2026-12-17, D1, D2, D8 | Size and block size plain values, close is drop; Read-only in layers (factual correction); intro and Checks factual |
 | 2026-12-17 | none: the brief (review R22), see HANDOFF "For the owner" | Read-only: it rests on one constructor |
