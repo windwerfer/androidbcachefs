@@ -6,7 +6,7 @@
 //! target. Every call runs on the calling thread, which must be the one that called [`init`] or
 //! another the engine knows (docs/pitfalls.md).
 
-use std::ffi::{CString, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -402,9 +402,7 @@ impl Volume {
     pub fn read_dir(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
         let fs = self.engine();
         let at = || format!("{}:{}", dir.subvol, dir.inum);
-        let bi = self.inode_of(dir, Kind::Dir)?;
-        let mut hash = str_hash::hash_info_init(fs, &bi)
-            .map_err(|e| Error::engine(format!("hash info of directory {}", at()), e))?;
+        let mut hash = self.dir_hash(dir)?;
         let mut names = Names {
             names: Vec::new(),
             pos: 0,
@@ -422,6 +420,32 @@ impl Volume {
                 Ok(DirEntry { name, inum })
             })
             .collect()
+    }
+
+    /// The hash info of the directory @dir, which its entries are found by.
+    fn dir_hash(&self, dir: SubvolInum) -> Result<str_hash::HashInfo<'_>> {
+        let bi = self.inode_of(dir, Kind::Dir)?;
+        str_hash::hash_info_init(self.engine(), &bi).map_err(|e| {
+            Error::engine(
+                format!("hash info of directory {}:{}", dir.subvol, dir.inum),
+                e,
+            )
+        })
+    }
+
+    /// The inode the entry @name of the directory @dir names, in the subvolume the entry leads
+    /// to, as [`Volume::read_dir`] gives it; None if @dir has no such entry. One lookup by the
+    /// name's hash, without reading the directory.
+    pub fn lookup(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<SubvolInum>> {
+        let hash = self.dir_hash(dir)?;
+        match dirent::lookup(self.engine(), dir, &hash, name) {
+            Ok(inum) => Ok(Some(inum)),
+            Err(e) if e.matches(Errcode::ENOENT_str_hash_lookup) => Ok(None),
+            Err(e) => Err(Error::engine(
+                format!("lookup of {name:?} in {}:{}", dir.subvol, dir.inum),
+                e,
+            )),
+        }
     }
 
     /// @buf filled from the bytes @offset.. of @inum, whose inode is @bi, up to @end; the number

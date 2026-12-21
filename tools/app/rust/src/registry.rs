@@ -3,6 +3,8 @@
 //! thread only (`api`): every method runs the engine.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use abfs_fs_read::{Kind as Ino, NamedSource, Stat, SubvolInum, Volume};
@@ -109,21 +111,15 @@ impl Tree for VolTree<'_> {
     }
 
     fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Ino)>> {
-        let entries = self
+        let Some(inum) = self
             .vol
-            .read_dir(dir)
-            .map_err(|e| AppError::fs(&e, Kind::Io))?;
-        let mut found = None;
-        for e in entries {
-            let entry = e.name.into_encoded_bytes();
-            if entry == name {
-                found = Some(e.inum);
-            }
-            remember(self.known, e.inum, entry, dir);
-        }
-        found
-            .map(|inum| Ok((inum, stat(self.vol, inum)?.kind)))
-            .transpose()
+            .lookup(dir, OsStr::from_bytes(name))
+            .map_err(|e| AppError::fs(&e, Kind::Io))?
+        else {
+            return Ok(None);
+        };
+        remember(self.known, inum, name.to_vec(), dir);
+        Ok(Some((inum, stat(self.vol, inum)?.kind)))
     }
 
     fn read_link(&mut self, link: SubvolInum) -> Result<Vec<u8>> {

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! `Volume` on the smoke image of scripts/make-test-image.sh, through a `FileSource` and through
 //! `UsbDisk<UsbSim>` at 512- and 4096-byte blocks: its label and UUID, and every entry of the tree
-//! the image was made from (`tree/` beside it) by stat, read_dir, read_at at offsets and lengths
-//! that cross blocks and the largest IO, and read_link; the calls refused on the wrong kind of
-//! inode; nothing written. Ignored unless run with `--ignored`, as it needs the image:
+//! the image was made from (`tree/` beside it) by stat, read_dir, lookup (and a missing name),
+//! read_at at offsets and lengths that cross blocks and the largest IO, and read_link; the calls
+//! refused on the wrong kind of inode; nothing written. Ignored unless run with `--ignored`, as it needs the image:
 //! scripts/host-smoke.sh makes it and runs this with `ABFS_FS_READ_IMAGES` set to its directory.
 
-use std::ffi::{CString, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -84,6 +84,14 @@ fn check_refused(vol: &mut Volume, inum: SubvolInum, kind: Kind, rel: &Path) {
             "{}: {e}",
             rel.display()
         );
+        let e = vol
+            .lookup(inum, OsStr::new("x"))
+            .expect_err("lookup in a non-directory");
+        assert!(
+            e.to_string().ends_with("not a Dir"),
+            "{}: {e}",
+            rel.display()
+        );
     }
     if kind != Kind::File {
         let e = vol
@@ -124,8 +132,23 @@ fn check_dir(vol: &mut Volume, dir: SubvolInum, tree: &Path, rel: &Path) -> usiz
         rel.display()
     );
 
+    let missing = vol
+        .lookup(dir, OsStr::new("no such entry"))
+        .unwrap_or_else(|e| panic!("{}: lookup of a missing name: {e}", rel.display()));
+    assert_eq!(missing, None, "{}: a missing name", rel.display());
+
     let mut count = 0;
     for entry in entries {
+        let found = vol
+            .lookup(dir, &entry.name)
+            .unwrap_or_else(|e| panic!("{}: lookup {:?}: {e}", rel.display(), entry.name));
+        assert_eq!(
+            found,
+            Some(entry.inum),
+            "{}: lookup {:?}",
+            rel.display(),
+            entry.name
+        );
         let rel = rel.join(&entry.name);
         let path = tree.join(&rel);
         let meta = fs::symlink_metadata(&path).unwrap();
