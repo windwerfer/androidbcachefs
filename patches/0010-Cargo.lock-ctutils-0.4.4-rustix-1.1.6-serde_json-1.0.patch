@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Mon, 21 Dec 2026 16:27:35 +0100
+Subject: [PATCH] Cargo.lock: ctutils 0.4.4, rustix 1.1.6, serde_json 1.0.157
+
+The lockfile pinned crates with RustSec advisories: ctutils 0.4.2
+(RUSTSEC-2026-0385, non-constant-time mask generation), rustix 1.1.4
+(RUSTSEC-2026-0486, unsound) and serde_json 1.0.150 (RUSTSEC-2026-0649,
+-0650, -0659). Each moves to the first release with the fix, a patch
+release within the same requirement. Only these three entries change;
+no manifest changes and no other package moves.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ Cargo.lock | 24 ++++++++++++------------
+ 1 file changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 7e0965f77de0f20abb5501eb228d417097c513ba..97a6f0588ccdbe82a6c628a77967837b65af7143 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -155,7 +155,7 @@ name = "bcachefs-errno"
+ version = "0.1.0"
+ dependencies = [
+  "linux-raw-sys 0.12.1",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+ ]
+ 
+ [[package]]
+@@ -164,7 +164,7 @@ version = "0.1.0"
+ dependencies = [
+  "bcachefs-errno",
+  "libc",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+ ]
+ 
+ [[package]]
+@@ -197,7 +197,7 @@ dependencies = [
+  "pin-init",
+  "poly1305",
+  "rustc-demangle",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "scrypt",
+  "sha2",
+  "sum-refinements",
+@@ -238,7 +238,7 @@ dependencies = [
+  "owo-colors",
+  "pin-init",
+  "rsblkid",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "rustyline",
+  "serde",
+  "serde_json",
+@@ -543,7 +543,7 @@ dependencies = [
+  "document-features",
+  "mio",
+  "parking_lot",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "signal-hook",
+  "signal-hook-mio",
+ ]
+@@ -559,9 +559,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "ctutils"
+-version = "0.4.2"
++version = "0.4.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7d5515a3834141de9eafb9717ad39eea8247b5674e6066c404e8c4b365d2a29e"
++checksum = "12218662ccac37d9714f2191252553d67585b97df8c839cbe49e0bde278dc865"
+ dependencies = [
+  "cmov",
+ ]
+@@ -1405,9 +1405,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustix"
+-version = "1.1.4"
++version = "1.1.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
++checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+ dependencies = [
+  "bitflags",
+  "errno",
+@@ -1518,9 +1518,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "serde_json"
+-version = "1.0.150"
++version = "1.0.157"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
++checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+ dependencies = [
+  "itoa",
+  "memchr",
+@@ -1645,7 +1645,7 @@ version = "0.4.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
+ dependencies = [
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "windows-sys 0.61.2",
+ ]
+ 

@@ -80,7 +80,9 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 1. Set `sha`, `short` and `date` in `UPSTREAM` to the new commit.
 2. In `bcachefs-tools/`: fetch that commit, `git checkout -B android SHA`, then
    `git am -3 ../patches/*.patch`; resolve a conflict inside the patch's own subject, never by
-   widening it (AGENTS.md section 1.4).
+   widening it (AGENTS.md section 1.4). The lock patch (0010: ctutils, rustix, serde_json past
+   their advisories, G34) is redone on the new `Cargo.lock` with `cargo update -p NAME --precise`,
+   or dropped once upstream's lock is at or past those versions.
 3. `scripts/export-patches.sh`, and read `git diff patches/`.
 4. `tools/`: let cargo update `Cargo.lock` as little as it needs (`cargo metadata`), copy a changed
    `[patch.crates-io]` entry from upstream, until `scripts/tools-sync.sh` passes.
