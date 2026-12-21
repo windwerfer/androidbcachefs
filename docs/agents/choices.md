@@ -5,6 +5,17 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session g5-fix-errno-jni
+
+- **The kind of a bad Java string depends on where it comes from** (review-goal5 finding 12): a
+  document id (from the client's URI) stays `NotFound`, so the provider still answers
+  `FileNotFoundException` as before; the app's own Java arguments (USB device name, root id, files
+  directory, image name) are `Internal`, as our Java never passes null; the mode and a projection
+  column (the client's) are `Unsupported`, a request this version does not take.
+- **A failed throw is logged, not matched** (finding 11): clippy refuses a `match` with two empty
+  arms, so an `if let Err(Pending)` with the reason in a comment, which also leaves a line in
+  logcat.
+
 ## 2026-12-21: taken by session g5-fix-usb
 
 - **A device of more than one configuration is refused in `find_bot`** (review-goal5 finding 5,

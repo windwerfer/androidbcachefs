@@ -110,7 +110,8 @@ owner: 1, 2 and the alternative of 5.
    engine's `Errno` is linked and `block-source` and `bot.rs` use it. The `EIO => Kind::Io` arm
    repeats the default arm. Fix: match on `Errno::X.get()` values; `EIO` for `ErrnoException`
    from the same place. Test: the existing `errnos_and_source_errors_have_their_kinds`, extended to
-   every arm. (E)
+   every arm. (E) **Fixed** in b245a7d: `errno_kind` and `ErrnoException`'s errno from
+   `Errno::X.get()`, the `EIO` arm gone, the test over every arm and every `SourceError`.
 
 ## Findings: nits, fix when the area is touched
 
@@ -136,17 +137,21 @@ owner: 1, 2 and the alternative of 5.
     open).
 11. **nit** · `jni.rs:121` · rule 1 (ignored errors). `let _ = self.try_throw(...)`: an `Err` means
     an exception is pending already, which is the right outcome, but nothing says so. Fix: a
-    `match` with that reason, or a line. (E)
+    `match` with that reason, or a line. (E) **Fixed** in de664a0: an `if let` that logs, with
+   the reason.
 12. **nit** · `jni.rs:146-149` · rule 5. `rust_string` makes every string failure `NotFound`; a null
     device name in `UsbVolumes.open` is thrown as "NotFound: no USB device name (null)". Fix: the
-    caller passes the kind (`Internal` for a null Java should not pass). (E)
+    caller passes the kind (`Internal` for a null Java should not pass). (E) **Fixed** in
+    5766245: document ids `NotFound`, the app's own arguments `Internal`, mode and projection
+    `Unsupported`.
 13. **nit** · `jni.rs:1-14` · rules 1 and 4. The module doc repeats jni-boundary's *The calls* table
     (a second copy to keep in step) and its line 6 runs past the width of the rest. Fix: point to
-    the contract and keep only what the contract does not say. (E)
+    the contract and keep only what the contract does not say. (E) **Fixed** in 30369cd.
 14. **nit** · `api.rs:57-92` · tests for tricky branches. `open_usb`'s mapping of `OpenError` and
     `InitError` to kinds has no host test. On Linux it can be tested with a descriptor that is not
     usbfs (a regular file: `Descriptors` or `Interface`), as `usbfs/tests.rs`
-    `usb_usbfs_open_not_usbfs` does one layer down. (E)
+    `usb_usbfs_open_not_usbfs` does one layer down. (E) **Fixed** in eed0b92: `usbfs_kind` and
+    `init_kind`, every arm tested; `open_usb` on regular files and a directory.
 
 ### tools/fs-read
 
@@ -250,7 +255,7 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 |---|---|---|---|---|
 | C | `g5-fix-fs-read`: key decision, lookup, registry nits | 3, 4, 7, 8, 10, 15; 9, 16, 17 recorded | no | **Done** 2026-12-21: `read_super` and `key_for` share one predicate; `Volume::lookup`; fs-read and app tests |
 | D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | **Done** 2026-12-21: more than one configuration refused in `find_bot`; 22 recorded in probes/usb.md |
-| E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | `open_usb` kind test on a non-usbfs fd |
+| E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | **Done** 2026-12-21: `Errno` from the engine; `open_usb` kind tests on regular files and a directory |
 | A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | contract lines in documents-provider and jni-boundary; image test reopens |
 | B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | a symlink to a directory in a test tree; closes G33 |
 | F | `g5-fix-java-docs` | 24-26 | no | Android lint in android-build.sh; documents-provider *Checks* line |
