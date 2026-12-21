@@ -89,6 +89,10 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   (`tools/android-smoke/rust`). A thread that ends must call `linux_thread_exit()` first, as
   upstream's `fusemount.rs` does for fuser's workers. The script now also fails when the app is
   gone a few seconds after its result.
+- **Seen again:** 2026-12-21, session g5-fix-fs-read: fs-read's unit test binary (4e8684d's
+  `a_device_without_a_superblock_is_refused_before_the_open` calls `init` on a test-harness
+  thread) crashed with SIGSEGV in 19 of 60 runs once an unrelated test was added, 0 of 60 before.
+  Fix: the test drops a guard that calls `linux_thread_exit()` (0 of 200 runs after).
 
 ## `adb exec-in` ends before the remote command finishes
 - **Seen:** 2026-12-15 (UTC), the first `scripts/android-smoke.sh` run on the tablet (adb 37.0.3).

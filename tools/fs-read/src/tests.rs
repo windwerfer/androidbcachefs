@@ -208,9 +208,21 @@ fn zeros(name: &str, bytes: u64) -> NamedSource {
     }
 }
 
+/// Unregisters the test thread from RCU when dropped, also on a panic: [`init`] registered it,
+/// and a thread that exits registered crashes the process (docs/pitfalls.md). Only for the one
+/// test that calls [`init`]: the thread that calls it first is the one registered.
+struct RcuThread;
+
+impl Drop for RcuThread {
+    fn drop(&mut self) {
+        bcachefs_kernel::os::sched::linux_thread_exit();
+    }
+}
+
 #[test]
 fn a_device_without_a_superblock_is_refused_before_the_open() {
     init();
+    let _rcu = RcuThread;
     let err = open_engine(&[zeros("zeros", 1 << 20)], None)
         .err()
         .expect("no superblock opens nothing");
