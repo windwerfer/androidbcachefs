@@ -155,12 +155,17 @@ final class UsbVolumes {
             if (connection == null) {
                 return;
             }
+            boolean stored = false;
             try {
                 OPEN.put(name, new Opened(connection, open(connection.getFileDescriptor(), name)));
+                stored = true;
                 notifyRoots(app);
             } catch (IOException e) {
                 // The library logged it and shows it in the status text.
-                connection.close();
+            } finally {
+                if (!stored) {
+                    connection.close();
+                }
             }
         });
     }
