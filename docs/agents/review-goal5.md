@@ -249,7 +249,7 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 | # | Session | Findings | Owner first | Notes |
 |---|---|---|---|---|
 | C | `g5-fix-fs-read`: key decision, lookup, registry nits | 3, 4, 7, 8, 10, 15; 9, 16, 17 recorded | no | **Done** 2026-12-21: `read_super` and `key_for` share one predicate; `Volume::lookup`; fs-read and app tests |
-| D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | descriptor tests for two configurations |
+| D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | **Done** 2026-12-21: more than one configuration refused in `find_bot`; 22 recorded in probes/usb.md |
 | E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | `open_usb` kind test on a non-usbfs fd |
 | A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | contract lines in documents-provider and jni-boundary; image test reopens |
 | B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | a symlink to a directory in a test tree; closes G33 |

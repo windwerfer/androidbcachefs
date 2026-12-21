@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session g5-fix-usb
+
+- **A device of more than one configuration is refused in `find_bot`** (review-goal5 finding 5,
+  the brief's default), not in `Usbfs::open`: the descriptors are where the count is, the check is
+  pure and tested there, and the walk over several configurations goes. This replaces the
+  2026-12-19 g5-s4-usbfs line "the active configuration is not checked". `DescriptorError::
+  Configurations` reaches the app as `OpenError::Interface`, kind `Unsupported`.
+- **A deferred sense is acted on as this command's** (finding 19), as before: for a read-only
+  disk a deferred error can only be about an earlier read, which failed or will be retried the
+  same way. Only the log says "deferred" (`Sense`'s `Display`); `IoCause` is the engine's and
+  carries no such field.
+
 ## 2026-12-21: taken by session g5-fix-fs-read
 
 - **The key-in-the-clear test image is a by-product of `--kind encrypted`**, `clear-key.img`
