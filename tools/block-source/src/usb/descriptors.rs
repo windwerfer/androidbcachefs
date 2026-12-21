@@ -191,8 +191,7 @@ pub fn find_bot(raw: &[u8]) -> Result<BotInterface, DescriptorError> {
     let at = device.len();
     let total = configuration(raw, at)?;
     let mut other = None;
-    scan(raw, at, total, &mut other)?
-        .ok_or_else(|| other.unwrap_or(DescriptorError::NoMassStorage))
+    scan(raw, at, total, &mut other)?.ok_or_else(|| other.unwrap_or(DescriptorError::NoMassStorage))
 }
 
 /// The descriptor that starts at byte @at of @raw, by its `bLength`: at least its head, and
