@@ -395,3 +395,12 @@ Withdrawn: it concerned tooling outside this repository.
   first lookup that fails, so a directory with one bad dirent cannot be opened at all, and the
   provider shows none of its entries. Skipping and logging the bad entry instead would be a
   partial listing; whether the app may show one is the owner's call.
+
+## G36: `known` map in `registry.rs` grows unbounded while a volume stays open
+- **Status:** open (review-goal5 finding 9; tracked as a gap per owner decision 2026-12-22; not
+  measured yet).
+- `Open::known` (`tools/app/rust/src/registry.rs`) keeps every entry listed during a volume's open
+  lifetime so lookups and `isChildDocument` stay fast, and frees them only when the volume closes.
+  Browsing a very large filesystem could use noticeable RAM on Android. Measure memory use on a
+  large tree (e.g., 10k–100k entries) before deciding whether to bound or evict entries without
+  breaking `isChildDocument`.

@@ -23,17 +23,16 @@ green). Then goal 6 planning: a plan for the minimal GUI (ROADMAP goal 6), with 
 commands and the owner's questions, before any code.
 
 ## For the owner
-- shellcheck now enforces `[[ ]]` in the lint gate (`require-double-brackets`), and
-  code-quality rule 7 says so (revision row 2026-12-21, citing your decision). Say if you want
-  only the conversion without the enforcement.
+- shellcheck enforces `[[ ]]` in the lint gate (`require-double-brackets`), confirmed by owner
+  on 2026-12-22.
 - G34: the lock patch is 0010, the hosted audit ignores nothing now. A pin move must redo or drop
   0010 (android-build.md, *Moving the upstream pin*, step 2).
 - Java growth (no new file, E8, session A): `ProxyRead` keeps a handle, `onRelease` calls a new
   native `Provider.release`; `Provider.open` returns `long[]`; `openDocument` releases on failure.
 - Java growth (no new file, session F): `UsbVolumes.openDevice` +5 lines (a `finally`),
   debug-only `ProviderCheck` +14 (`remove`).
-- Goal 5 was checked counting finding 9 (`known` keeps every listed entry) as settled without a
-  gap, as the review said. Say if you want a gap for it.
+- Review-goal5 finding 9 (`known` keeps every listed entry) is now tracked as G36 in
+  `docs/gaps.md` (owner decision 2026-12-22).
 - A tree URI rooted at a directory holding a symlink to a directory elsewhere does not hold the
   target (Q2 = a): tapping the link inside such a tree gets `SecurityException`.
 - **Two suppression reasons differ from the brief** (choices.md 2026-12-20, session g5-s10); the

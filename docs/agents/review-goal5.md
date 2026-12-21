@@ -134,8 +134,7 @@ owner: 1, 2 and the alternative of 5.
    tests of `on` with a source that counts its reads).
 9. **nit** · `registry.rs:91` (`known`) · not measured. Every entry ever listed stays in memory for
    the life of the open; a fully browsed large tree keeps every name. Record as a gap if a
-   measurement shows it matters; no fix now. (C, defer) **Deferred** by session C: still not
-   measured, so no gap.
+   measurement shows it matters; no fix now. (C, defer) **Tracked as [G36](../gaps.md#g36-known-map-in-registryrs-grows-unbounded-while-a-volume-stays-open)** (owner decision 2026-12-22): not measured yet.
 10. **nit** · `api.rs:26-42` · rule 5. `LAST_ERROR` is set by a failed open and never cleared, so
     the status text shows "Last failure" of a stick that since opened. Fix: clear it on a
     successful open, or say when it happened. (C) **Fixed** in 7143b75 (cleared by a successful
