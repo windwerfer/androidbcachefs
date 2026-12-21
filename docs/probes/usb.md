@@ -103,4 +103,8 @@ on this tablet.
   the owner's observation, not a log line.
 - The time from the pull to the error, and the read speed against usb-storage's 240-sector limit, were not measured.
   Only the four walk times above were.
+- The kernel driver the app unbinds (`USBDEVFS_DISCONNECT`) is never bound again: not when the claim then fails, not
+  when the app releases the interface. The stick has no kernel driver until it is plugged in again (no
+  `USBDEVFS_CONNECT`: choices.md, g5-s4-usbfs; review-goal5 finding 22). For a read-only app that is harmless, and it
+  keeps the disk from the system (G30). What the system does with a stick left without a driver was not looked at.
 - Done through the smoke app, not the DocumentsProvider app (`tools/app`). That one has not run on the tablet (S9).

@@ -184,6 +184,7 @@ owner: 1, 2 and the alternative of 5.
     `USBDEVFS_DISCONNECT` is never bound again: not when the claim then fails, not on drop. The
     stick has no kernel driver until it is plugged in again (probes/usb.md saw vold's "disk with no
     volume"). Harmless for read-only; record the behaviour in probes/usb.md or G30. (D)
+    **Recorded** by session D in probes/usb.md *Limits*.
 23. **nit** · `tools/block-source/Cargo.toml:7`, `src/lib.rs:4-5` · rule 4. The description says
     "FileSource, a regular file read-only" and the crate doc calls `usb` "the start of the USB
     source"; the USB source is complete. (D)
