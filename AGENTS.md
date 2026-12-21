@@ -136,7 +136,8 @@ green, say so in your final message, and stop.
 Ask before: any write to a real device; a change to a contract or to decisions.md beyond what the
 brief asks; a new dependency or licence question; contacting upstream; any release; spending money;
 destructive git; anything the standing rules of [decisions.md](docs/agents/decisions.md)
-(2026-12-21) defer to the owner's go, such as moving the upstream pin. Everything else: decide, record the choice in HANDOFF.md, keep going.
+(2026-12-21) defer to the owner's go, such as moving the upstream pin. Everything else: decide,
+record the choice in HANDOFF.md, keep going.
 
 ## 6. Definition of done (one session)
 
