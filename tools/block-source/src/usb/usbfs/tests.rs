@@ -33,6 +33,17 @@ fn usb_usbfs_timeout_never_zero() {
     assert_eq!(timeout_ms(Duration::from_secs(u64::MAX)), u32::MAX);
 }
 
+#[test]
+fn usb_usbfs_control_length() {
+    assert_eq!(control_length(0), Ok(0));
+    assert_eq!(control_length(1), Ok(1));
+    assert_eq!(control_length(usize::from(u16::MAX)), Ok(u16::MAX));
+    assert_eq!(
+        control_length(usize::from(u16::MAX) + 1),
+        Err(TransferError::Os(Errno::INVAL.raw_os_error()))
+    );
+}
+
 /// A clock for `chunked` that moves only when a piece takes time.
 struct Clock(std::cell::Cell<Instant>);
 

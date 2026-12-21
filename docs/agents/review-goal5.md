@@ -176,7 +176,7 @@ owner: 1, 2 and the alternative of 5.
     lines of `Bot::command`.
 20. **nit** · `usbfs.rs:318` · rule 1 (casts). `length: data.len() as u16` truncates silently; the
     comment says BOT's requests carry at most one byte. Fix: `u16::try_from`, an `Os(EINVAL)` error.
-    (D)
+    (D) **Fixed** by session D: `control_length`, tested.
 21. **nit** · `usbfs.rs:272-275` · rule 1 (*Overly broad `unsafe`*). One `unsafe` block holds the
     pointer arithmetic (`add(offset)`) and the call of `bulk_piece`. Fix: two blocks, each with its
     `SAFETY` line. (D)

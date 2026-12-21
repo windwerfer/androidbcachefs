@@ -151,6 +151,11 @@ fn timeout_ms(timeout: Duration) -> u32 {
         .max(1)
 }
 
+/// @len as a control request's `wLength`; one that does not fit is `EINVAL`, never sent.
+fn control_length(len: usize) -> Result<u16, TransferError> {
+    u16::try_from(len).map_err(|_| TransferError::Os(Errno::INVAL.raw_os_error()))
+}
+
 /// Why a USB device could not be used through usbfs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
@@ -314,8 +319,7 @@ impl Usbfs {
             request,
             value: 0,
             index: u16::from(self.interface),
-            // BOT's requests carry no data or one byte
-            length: data.len() as u16,
+            length: control_length(data.len())?,
             timeout: timeout_ms(timeout),
             data: if data.is_empty() {
                 ptr::null_mut()
