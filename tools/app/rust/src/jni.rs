@@ -107,7 +107,14 @@ impl Env {
         if self.check().is_err() {
             return;
         }
-        let _ = self.try_throw(t, &e.to_string());
+        // Err: building the exception threw one of its own (an `OutOfMemoryError`, a missing
+        // class). That one is pending and is what Java sees: a failure too, so nothing is lost.
+        if let Err(Pending) = self.try_throw(t, &e.to_string()) {
+            log(
+                Priority::Error,
+                "the exception above could not be built; Java gets the one pending instead",
+            );
+        }
     }
 
     fn try_throw(&self, t: Throw, msg: &str) -> Jni<()> {
