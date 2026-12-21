@@ -36,11 +36,17 @@ public final class Provider extends DocumentsProvider {
     private static native Cursor children(String id, String[] projection)
             throws FileNotFoundException;
 
-    /** The regular file id's size; any mode but "r" throws UnsupportedOperationException. */
-    private static native long open(String id, String mode) throws FileNotFoundException;
+    /**
+     * The regular file id opened: {handle, size}, the handle valid while this open of its volume
+     * lasts; any mode but "r" throws UnsupportedOperationException.
+     */
+    private static native long[] open(String id, String mode) throws FileNotFoundException;
 
-    /** Up to size bytes of the regular file id from offset into data; the number read. */
-    static native int read(String id, long offset, int size, byte[] data) throws ErrnoException;
+    /** Up to size bytes from offset of the document open as handle into data; the number read. */
+    static native int read(long handle, long offset, int size, byte[] data) throws ErrnoException;
+
+    /** The handle of open freed; never throws. */
+    static native void release(long handle);
 
     /** Whether id is parentId or below it; false for anything else, never throws. */
     private static native boolean isChild(String parentId, String id);
@@ -84,17 +90,18 @@ public final class Provider extends DocumentsProvider {
             String documentId, String mode, CancellationSignal signal)
             throws FileNotFoundException {
         UsbVolumes.load();
-        long size = open(documentId, mode);
         StorageManager storage = context().getSystemService(StorageManager.class);
         if (storage == null) {
             throw new FileNotFoundException("no StorageManager");
         }
+        long[] opened = open(documentId, mode);
         try {
             return storage.openProxyFileDescriptor(
                     ParcelFileDescriptor.MODE_READ_ONLY,
-                    new ProxyRead(documentId, size),
+                    new ProxyRead(opened[0], opened[1]),
                     proxyReads);
         } catch (IOException e) {
+            release(opened[0]);
             FileNotFoundException thrown = new FileNotFoundException(e.getMessage());
             thrown.initCause(e);
             throw thrown;

@@ -35,7 +35,7 @@ APP_EXPORTS=(Java_org_androidbcachefs_UsbVolumes_open Java_org_androidbcachefs_U
   Java_org_androidbcachefs_MainActivity_status Java_org_androidbcachefs_Provider_roots
   Java_org_androidbcachefs_Provider_document Java_org_androidbcachefs_Provider_children
   Java_org_androidbcachefs_Provider_open Java_org_androidbcachefs_Provider_read
-  Java_org_androidbcachefs_Provider_isChild)
+  Java_org_androidbcachefs_Provider_isChild Java_org_androidbcachefs_Provider_release)
 # The debug APK's one more (jni-boundary.md, *Debug-only*): never in the release library.
 DEBUG_EXPORT=Java_org_androidbcachefs_DebugImageActivity_openImage
 DEBUG_CLASS=org.androidbcachefs.DebugImageActivity

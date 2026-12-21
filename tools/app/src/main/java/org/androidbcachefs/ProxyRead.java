@@ -6,14 +6,15 @@ import android.system.ErrnoException;
 
 /**
  * The reads of one open document's proxy descriptor (decision E5), each one call into the native
- * library; a failure is EIO to the reading app. Called on the provider's handler thread.
+ * library by the handle of this open; a failure is EIO to the reading app, as is every read once
+ * the volume has closed. Called on the provider's handler thread.
  */
 final class ProxyRead extends ProxyFileDescriptorCallback {
-    private final String id;
+    private final long handle;
     private final long size;
 
-    ProxyRead(String id, long size) {
-        this.id = id;
+    ProxyRead(long handle, long size) {
+        this.handle = handle;
         this.size = size;
     }
 
@@ -24,9 +25,11 @@ final class ProxyRead extends ProxyFileDescriptorCallback {
 
     @Override
     public int onRead(long offset, int size, byte[] data) throws ErrnoException {
-        return Provider.read(id, offset, size, data);
+        return Provider.read(handle, offset, size, data);
     }
 
     @Override
-    public void onRelease() {}
+    public void onRelease() {
+        Provider.release(handle);
+    }
 }
