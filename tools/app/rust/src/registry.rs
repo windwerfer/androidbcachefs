@@ -362,9 +362,10 @@ impl Registry {
             .collect()
     }
 
-    /// @f on the volume of the document @id. After an IO error or a timeout the source is read
-    /// once more ([`PROBE_BYTES`] at 0): a source that says `Gone` (sticky, block-source.md)
-    /// marks the volume gone and makes the error `Gone`.
+    /// @f on the volume of the document @id. After an IO error the source is read once more
+    /// ([`PROBE_BYTES`] at 0): a source that says `Gone` (sticky, block-source.md) marks the
+    /// volume gone and makes the error `Gone`. A timeout is not probed: a device that timed out
+    /// and is not gone would answer the probe only after more timeouts and a reset.
     fn on<T>(&mut self, id: &str, f: impl FnOnce(&mut Open, SubvolInum) -> Result<T>) -> Result<T> {
         let doc = DocId::parse(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
@@ -375,7 +376,7 @@ impl Registry {
         }
         let mut result = f(open, doc.inum);
         if let Err(e) = &mut result {
-            if matches!(e.kind, Kind::Io | Kind::Timeout)
+            if e.kind == Kind::Io
                 && open.source.read_at(0, &mut [0; PROBE_BYTES]) == Err(SourceError::Gone)
             {
                 e.kind = Kind::Gone;
@@ -452,6 +453,8 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn ino(inum: u64) -> SubvolInum {
@@ -501,6 +504,102 @@ mod tests {
         assert!(below(&known, ino(5), ino(4)));
         assert_eq!(known[&ino(4)].parents, [ino(2), ino(5)]);
         assert_eq!(known[&ino(4)].name, b"n4");
+    }
+
+    /// A source that answers every read with @gone's answer, and counts the reads.
+    struct Probed {
+        gone: bool,
+        reads: AtomicUsize,
+    }
+
+    impl BlockSource for Probed {
+        fn size(&self) -> u64 {
+            1 << 20
+        }
+
+        fn logical_block_size(&self) -> u32 {
+            512
+        }
+
+        fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> std::result::Result<(), SourceError> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            if self.gone {
+                Err(SourceError::Gone)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// A registry of one locked volume on a source that is @gone or not, and its root's id.
+    fn one_volume(gone: bool) -> (Registry, Arc<Probed>, String) {
+        let source = Arc::new(Probed {
+            gone,
+            reads: AtomicUsize::new(0),
+        });
+        let open = Open {
+            uuid: [7; 16],
+            title: "t".into(),
+            device: "d".into(),
+            source: source.clone(),
+            vol: None,
+            gone: None,
+            known: HashMap::new(),
+            links: HashMap::new(),
+        };
+        let id = open.doc_id(ROOT);
+        let registry = Registry {
+            volumes: vec![open],
+        };
+        (registry, source, id)
+    }
+
+    /// The kind of @kind's error after `on`, and the number of probes.
+    fn after(gone: bool, kind: Kind) -> (Kind, usize, Registry, String) {
+        let (mut r, source, id) = one_volume(gone);
+        let e = r
+            .on(&id, |_, _| Err::<(), _>(AppError::new(kind, "failed")))
+            .unwrap_err();
+        (e.kind, source.reads.load(Ordering::Relaxed), r, id)
+    }
+
+    #[test]
+    fn an_io_error_on_a_gone_source_makes_the_volume_gone() {
+        let (kind, probes, mut r, id) = after(true, Kind::Io);
+        assert_eq!((kind, probes), (Kind::Gone, 1));
+        assert!(r.roots().is_empty(), "a gone volume has no root");
+        assert_eq!(r.document(&id).unwrap_err().kind, Kind::Gone);
+    }
+
+    #[test]
+    fn an_io_error_on_a_source_that_answers_stays_io() {
+        let (kind, probes, r, _) = after(false, Kind::Io);
+        assert_eq!((kind, probes), (Kind::Io, 1));
+        assert_eq!(r.roots().len(), 1);
+    }
+
+    #[test]
+    fn a_timeout_is_not_probed() {
+        let (kind, probes, r, _) = after(true, Kind::Timeout);
+        assert_eq!((kind, probes), (Kind::Timeout, 0));
+        assert_eq!(r.roots().len(), 1);
+    }
+
+    #[test]
+    fn gone_without_a_probe_marks_the_volume_gone() {
+        let (kind, probes, r, _) = after(false, Kind::Gone);
+        assert_eq!((kind, probes), (Kind::Gone, 0));
+        assert!(r.roots().is_empty());
+    }
+
+    #[test]
+    fn a_locked_volume_needs_a_key() {
+        let (mut r, source, id) = one_volume(false);
+        let inside = id.replace(":4096", ":4097");
+        assert_eq!(r.document(&inside).unwrap_err().kind, Kind::KeyNeeded);
+        assert_eq!(r.size(&inside).unwrap_err().kind, Kind::KeyNeeded);
+        assert!(r.children(&id).unwrap().is_empty());
+        assert_eq!(source.reads.load(Ordering::Relaxed), 0, "not probed");
     }
 
     #[test]
