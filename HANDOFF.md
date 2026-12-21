@@ -3,34 +3,38 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: session g5-fix-g33 done (review-goal5 session B, finding 2, G33 closed)
-Owner Q2 = (a) and Q3 (2026-12-21), recorded in decisions.md. The row of a symlink to a directory
-carries the target directory's id (`UUID:subvol:target_inum`) under the link's name with
-`MIME_TYPE_DIR`, so it opens and lists; `isChild` answers by the target's own directories. A
-symlink to a regular file keeps its own id (choices.md). Broken, escaping, absolute and looping
-symlinks stay left out.
+## State: session g5-fix-java-docs done; goal 5 checked, G26 closed
+Review-goal5 session F: findings 24-26 fixed. All 27 findings settled (fixed; 16 and 17 as G35
+and G20; 9 and 22 as the findings asked), so ROADMAP goal 5 is checked with its evidence and G26
+is closed.
 
-- **Commits:** 9a559b2 (`registry.rs` row, `resolve.rs` unit tests), 8b8f26a (decisions Q2/Q3,
-  documents-provider, gaps G33 closed, review finding 2, choices), 70646fa (`make-test-image.sh
-  --kind links`, host-smoke `kind links`, image test `check_links`), then works/HANDOFF/devlog.
-- **Gates (dev container, 2026-12-21, code at 9a559b2 with the test of 70646fa):** lint.sh exit 0;
-  `cargo test --workspace` in tools/ 158 passed, 2 ignored; host-smoke.sh exit 0 (`app: links: ok:
-  19 documents`, the links walk 24 entries by file and USB 512/4096); android-check.sh exit 0;
-  android-build.sh exit 0 (Android lint no issues); docs-check ok. The image test fails with G33's
-  `NotADirectory` when the row fix is reverted (checked, then restored). `cargo llvm-cov` not run:
-  the one changed line of `registry.rs` runs in the image test. Nothing on the tablet.
-- The tablet's trees (smoke image root, the owner's stick) have no symlink to a directory;
-  `usb-provider-smoke.sh`'s `provider_view` and `ProviderCheck` do not expand one (choices.md).
+- **Commits:** 47baa1d (24: `UsbVolumes.openDevice` closes the connection in a `finally` unless
+  stored in `OPEN`), f1ec4de (25: `ProviderCheck` fails with "removing the last result" when an
+  old manifest or result cannot be deleted), dda1933 (26: documents-provider *Checks* says root
+  flags 18, revision row), 20f3a72 (review), c6dadb3 (ROADMAP goal 5, G26).
+- **Gates (dev container, 2026-12-21, code at dda1933):** android-build.sh exit 0 (Android lint
+  no issues, both APKs checked); lint.sh exit 0; `cargo test --workspace` in tools/ 158 passed,
+  2 ignored; android-check.sh exit 0; host-smoke.sh exit 0; docs-check ok. `scripts/ci.sh` not
+  run as a whole. Nothing on the tablet.
+- **Coverage:** the changes are Java (no Java unit tests in this project; SonarCloud's coverage is
+  `tools/` lcov only) and a document; no Rust changed, so no new Rust lines to cover.
+- The fixes of sessions A (`Provider.release`) and B (symlinks to directories) have run on the
+  host only; the tablet's last provider runs (2026-12-20) predate them.
 
 ## Exact next step
-Session F, `g5-fix-java-docs` (review-goal5 findings 24-26). Then the goal 5 checkmark and G26
-closure, then the G34 lock patch (approved: ctutils 0.4.4, rustix 1.1.6, serde_json 1.0.157 in
-`patches/`). Worth a `usb-provider-smoke.sh --phase image` run on the tablet if a brief says so
-(the `Provider.release` path of session A runs only there).
+The G34 lock patch (owner approved): ctutils 0.4.4, rustix 1.1.6, serde_json 1.0.157 in
+`bcachefs-tools/Cargo.lock` as a patch in `patches/` and the same in `tools/Cargo.lock`; then
+remove the temporary ignores (`tools/deny.toml` `ignore`, `.github/workflows/audit.yml`
+`--ignore RUSTSEC-2026-0385/-0486/-0649/-0650/-0659`) and close G34. Worth a
+`usb-provider-smoke.sh --phase image` run on the tablet if a brief says so.
 
 ## For the owner
 - Java growth (no new file, E8, session A): `ProxyRead` keeps a handle, `onRelease` calls a new
   native `Provider.release`; `Provider.open` returns `long[]`; `openDocument` releases on failure.
+- Java growth (no new file, session F): `UsbVolumes.openDevice` +5 lines (a `finally`),
+  debug-only `ProviderCheck` +14 (`remove`).
+- Goal 5 checked counting finding 9 (`known` keeps every listed entry) as settled without a gap,
+  as the review itself said (gap only once measured). Say if you want a gap for it.
 - A tree URI rooted at a directory holding a symlink to a directory elsewhere does not hold the
   target (Q2 = a, as review-goal5 said): tapping the link inside such a tree gets
   `SecurityException`. From the volume's root it opens.
