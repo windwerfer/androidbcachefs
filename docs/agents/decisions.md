@@ -6,6 +6,29 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-21: standing rules, written down so any session or CLI has them
+
+Owner rules (Thomas, given in the brief of session docs-cli-ready), with the date the owner gave
+where the brief gives one. Rules already in this file are not repeated: only real goals, nothing
+with root, no long shots (2026-12-15, *the founding decisions*, Scope); every contract change and
+every case where code cannot meet a contract is reported to the owner (2026-12-16, *decisions and
+contracts*). Reason: the repository alone must carry every rule a human or any CLI agent needs.
+
+- **Pushing (2026-12-20).** The owner pushes; an agent never runs `git push`. Sharpens "the owner
+  pushes" of the founding decisions.
+- **The tablet.** Tests on the owner's tablet run only with the owner's knowledge, and no
+  emulator is used. Adds "with the owner's knowledge" to 2026-12-15 *device tests on the owner's
+  tablet*.
+- **Upstream.** Nothing goes upstream, and nobody contacts upstream (Kent Overstreet, or a crate's
+  maintainers), without the owner's go.
+- **Deferred until the owner's go:** moving the upstream pin and running the canary against a new
+  pin; review-goal4 finding 45; offering patches upstream; G2 (the linux-keyutils fix); the
+  pitfall *`bcachefs format` with a passphrase ignores `--source`*; the licence questions of G15
+  and G17, decided before any publication (as 2026-12-16 *licences*).
+- **Small steps (2026-12-18).** Changes to upstream code stay small, traceable integration points
+  (the series in `patches/`). Work is done in small steps, each with its own commit and its own
+  check.
+
 ## 2026-12-21: the scripts use `[[ ]]`; shell:S7688 is no longer suppressed
 
 Owner decision (Thomas, given in the brief of session sh-double-bracket): the bash scripts
@@ -53,6 +76,27 @@ every handle of that open fails for good, also after the same stick is plugged i
 and [documents-provider.md](../contracts/documents-provider.md) change to match. Reason: apps such
 as Total Commander store a root or document id as a saved location, and that location must still
 work after the stick is unplugged and plugged in again, and after the app restarts.
+
+## 2026-12-20: after goal 5: goal 6, G27, G30, shared test images, the stick's size
+
+Owner decisions (Thomas, 2026-12-20; recorded 2026-12-21 from the brief of session
+docs-cli-ready), carried into [ROADMAP.md](../../ROADMAP.md).
+
+- **Goal 6, a minimal GUI:** the filesystem's status (clean or damaged); detection of NTFS, exFAT
+  and a partition table if it is small, otherwise a roadmap item of its own (detection names
+  what is on the stick; reading other filesystems stays no goal); export of the log and the
+  errors; a settings gear at the top right; a button that opens the volume in the system file
+  picker.
+- **G27:** the MVP reads whole-disk sticks only (E6); partition tables are a roadmap item.
+- **G30:** the app takes over the stick and detaches the kernel's usb-storage driver from it; no
+  NotificationListenerService in the MVP.
+- **Shared test images:** the shared repository `windwerfer/bcachefs-test-images` (made by the
+  winbcachefs project) will hold the image generator. The kinds of `scripts/make-test-image.sh`
+  map to its rows: smoke to `smoke`, compressed to `smoke-zstd`, encrypted to `smoke-encrypted`,
+  many to `smoke-many`, usb-stick to `usb-stick`. This repository adopts it later.
+- **The test stick:** if it is formatted again, it is made 5 GB. The owner formats it (AGENTS 1.2).
+
+Reason: the brief gives none beyond the goals themselves.
 
 ## 2026-12-20: hosted CI on GitHub, SonarCloud, README badges (G9)
 
