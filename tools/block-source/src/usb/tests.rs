@@ -943,3 +943,27 @@ fn usb_errors_say_what_failed() {
         ]
     );
 }
+
+#[test]
+fn usb_transfer_errors_as_errnos() {
+    let n = |e: Errno| i32::from(e.get());
+    let kinds = [
+        (TransferError::Stall, n(Errno::EPIPE)),
+        (TransferError::Timeout, n(Errno::ETIMEDOUT)),
+        (TransferError::Gone, n(Errno::ENODEV)),
+        (TransferError::Refused, n(Errno::EACCES)),
+        (TransferError::Os(n(Errno::EPROTO)), n(Errno::EPROTO)),
+    ];
+    for (kind, errno) in kinds {
+        assert_eq!(kind.errno(), errno, "{kind:?}");
+        assert_eq!(
+            kind.os_error(),
+            SourceError::Io(IoCause::Os(errno)),
+            "{kind:?}"
+        );
+    }
+    assert_eq!(
+        os_error(Errno::EINVAL),
+        SourceError::Io(IoCause::Os(n(Errno::EINVAL)))
+    );
+}
