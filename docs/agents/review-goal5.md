@@ -101,7 +101,9 @@ owner: 1, 2 and the alternative of 5.
    with the count in the message; G31 lists what is not read). Asking the active configuration
    (`GET_CONFIGURATION`, a standard IN request) adds a control request to the contract's list:
    owner. Test: a descriptor set of two configurations in `descriptors/tests.rs` (or a check in
-   `Usbfs::open` on `find_bot`'s result, tested on its pure part). (D)
+   `Usbfs::open` on `find_bot`'s result, tested on its pure part). (D) **Fixed** by session D:
+   `find_bot` refuses a device of more than one configuration (`DescriptorError::Configurations`,
+   mapped to `Unsupported`); G31 lists it.
 6. **should** · `tools/app/rust/src/error.rs:73-96`, `jni.rs:36-37` · rule 1 (duplicated
    logic, magic numbers): review-goal4 finding 17 again, in a new crate. `errno_kind` defines ten
    errno values by hand (`ENOENT = 2` ... `ENOKEY = 126`) and `jni.rs` `EIO = 5`, though the

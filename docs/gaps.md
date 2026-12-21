@@ -346,7 +346,10 @@ Withdrawn: it concerned tooling outside this repository.
 ## G31: USB storage that is not BOT with SCSI transparent
 - **Status:** open (plan-goal5 2.1, 2.2).
 - Refused as unsupported in the MVP: UAS-only devices, CBI and UFI, RBC, a device that needs START
-  STOP UNIT to spin up, a block size that is not a power of two of at least 512.
+  STOP UNIT to spin up, a block size that is not a power of two of at least 512, a device of
+  more than one configuration (usbfs claims an interface of the active one, which is not asked;
+  `GET_CONFIGURATION` would add a control request to block-source layer 5; review-goal5
+  finding 5).
 
 ## G32: a filesystem over several USB devices
 - **Status:** open.

@@ -81,6 +81,8 @@ pub enum DescriptorError {
     Type { at: usize, expected: u8, found: u8 },
     /// The device has no configuration.
     NoConfiguration,
+    /// The device has @count configurations; one is read (G31).
+    Configurations { count: u8 },
     /// The configuration at byte @at says it covers @total bytes: less than its own descriptor.
     TotalLength { at: usize, total: u16 },
     /// An endpoint descriptor at byte @at before any interface descriptor.
@@ -127,6 +129,10 @@ impl fmt::Display for DescriptorError {
                 "USB descriptors: type {found:#04x} at byte {at}, {expected:#04x} expected"
             ),
             DescriptorError::NoConfiguration => write!(f, "USB descriptors: no configuration"),
+            DescriptorError::Configurations { count } => write!(
+                f,
+                "USB device of {count} configurations: only a device of one configuration is read"
+            ),
             DescriptorError::TotalLength { at, total } => write!(
                 f,
                 "USB descriptors: configuration at byte {at} covers {total} bytes, \
@@ -172,24 +178,21 @@ impl fmt::Display for DescriptorError {
 impl std::error::Error for DescriptorError {}
 
 /// The first Bulk-Only SCSI mass-storage interface in @raw (the device descriptor followed by
-/// its configurations), in the order the device lists them.
+/// its configuration), in the order the device lists them. A device of several configurations
+/// is refused: usbfs claims an interface of the active one, which is not known here.
 pub fn find_bot(raw: &[u8]) -> Result<BotInterface, DescriptorError> {
     let device = descriptor(raw, 0)?;
     expect(device, 0, TYPE_DEVICE, "device", DEVICE_LEN)?;
-    let configurations = device[DEVICE_NUM_CONFIGURATIONS];
-    if configurations == 0 {
-        return Err(DescriptorError::NoConfiguration);
+    match device[DEVICE_NUM_CONFIGURATIONS] {
+        0 => return Err(DescriptorError::NoConfiguration),
+        1 => {}
+        count => return Err(DescriptorError::Configurations { count }),
     }
-    let mut at = device.len();
+    let at = device.len();
+    let total = configuration(raw, at)?;
     let mut other = None;
-    for _ in 0..configurations {
-        let total = configuration(raw, at)?;
-        if let Some(bot) = scan(raw, at, total, &mut other)? {
-            return Ok(bot);
-        }
-        at += total;
-    }
-    Err(other.unwrap_or(DescriptorError::NoMassStorage))
+    scan(raw, at, total, &mut other)?
+        .ok_or_else(|| other.unwrap_or(DescriptorError::NoMassStorage))
 }
 
 /// The descriptor that starts at byte @at of @raw, by its `bLength`: at least its head, and
@@ -275,7 +278,7 @@ struct Interface {
 
 /// The configuration of @total bytes at byte @at of @raw, walked descriptor by descriptor: its
 /// first BOT interface, if it has one. The first other mass-storage interface seen goes to
-/// @other, for the error if no configuration has a BOT one.
+/// @other, for the error if it has no BOT one.
 fn scan(
     raw: &[u8],
     at: usize,

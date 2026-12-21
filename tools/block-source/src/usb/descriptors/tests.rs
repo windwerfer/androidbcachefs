@@ -127,15 +127,35 @@ fn usb_descriptors_bot_next_to_uas() {
     assert_eq!(find_bot(&raw), Ok(found(0, 1, 1)));
 }
 
+/// A BOT interface in a second configuration, or in the first of two: refused, as usbfs claims
+/// an interface of the active configuration (review-goal5 finding 5).
 #[test]
-fn usb_descriptors_second_configuration() {
-    let raw = [
+fn usb_descriptors_several_configurations() {
+    let second = [
         device(2),
         config(1, &interface(0, 0, 0, [HID, 0, 0])),
         config(2, &bot_interface(0, 0)),
     ]
     .concat();
-    assert_eq!(find_bot(&raw), Ok(found(0, 0, 2)));
+    assert_eq!(
+        find_bot(&second),
+        Err(DescriptorError::Configurations { count: 2 })
+    );
+    let first = [
+        device(2),
+        config(1, &bot_interface(0, 0)),
+        config(2, &interface(0, 0, 0, [HID, 0, 0])),
+    ]
+    .concat();
+    assert_eq!(
+        find_bot(&first),
+        Err(DescriptorError::Configurations { count: 2 })
+    );
+    let mut raw = stick();
+    raw[17] = u8::MAX;
+    let e = find_bot(&raw).unwrap_err();
+    assert_eq!(e, DescriptorError::Configurations { count: u8::MAX });
+    assert!(e.to_string().contains("255 configurations"), "{e}");
 }
 
 #[test]
@@ -158,12 +178,12 @@ fn usb_descriptors_not_bot() {
             protocol: UAS
         })
     );
-    let raw = [
-        device(2),
-        config(1, &interface(0, 0, 0, [CLASS_MASS_STORAGE, 0x04, 0x00])),
-        config(2, &interface(0, 0, 0, [CLASS_MASS_STORAGE, 0x01, 0x50])),
+    let body = [
+        interface(0, 0, 0, [CLASS_MASS_STORAGE, 0x04, 0x00]),
+        interface(1, 0, 0, [CLASS_MASS_STORAGE, 0x01, 0x50]),
     ]
     .concat();
+    let raw = [device(1), config(1, &body)].concat();
     assert_eq!(
         find_bot(&raw),
         Err(DescriptorError::Unsupported {
@@ -220,12 +240,12 @@ fn usb_descriptors_heads() {
     let mut raw = stick();
     raw[17] = 0;
     assert_eq!(find_bot(&raw), Err(DescriptorError::NoConfiguration));
-    // a second configuration declared and missing, the first without BOT
-    let raw = [device(2), config(1, &interface(0, 0, 0, [HID, 0, 0]))].concat();
+    // the one configuration declared and missing
+    let raw = device(1);
     assert_eq!(
         find_bot(&raw),
         Err(DescriptorError::Truncated {
-            at: 36,
+            at: 18,
             needed: 2,
             got: 0
         })
