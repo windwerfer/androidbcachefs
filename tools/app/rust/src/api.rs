@@ -59,8 +59,8 @@ pub fn open_source(dev: NamedSource, device: String) -> Result<String> {
 /// descriptors, LUN 0 read as a disk, its filesystem opened and registered; its root id.
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
-    use abfs_block_source::usb::disk::{InitError, UsbDisk};
-    use abfs_block_source::usb::usbfs::{OpenError, Usbfs};
+    use abfs_block_source::usb::disk::UsbDisk;
+    use abfs_block_source::usb::usbfs::Usbfs;
     use bcachefs_kernel::os::block_source::Aligned;
 
     use crate::error::source_kind;
@@ -68,23 +68,8 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
     let name = format!("usb:{device}");
     let at = |kind, e: &dyn std::fmt::Display| AppError::new(kind, format!("{name}: {e}"));
     let disk = Usbfs::open(fd, &name)
-        .map_err(|e| {
-            let kind = match e {
-                OpenError::Dup(_) | OpenError::Descriptors(_) => Kind::Io,
-                OpenError::Interface(_) | OpenError::AltSetting { .. } => Kind::Unsupported,
-                OpenError::Disconnect { .. } | OpenError::Claim { .. } => Kind::Refused,
-            };
-            at(kind, &e)
-        })
-        .and_then(|transport| {
-            UsbDisk::open(transport, &name).map_err(|e| {
-                let kind = match &e {
-                    InitError::Command { error, .. } => source_kind(error),
-                    InitError::Answer { .. } => Kind::Unsupported,
-                };
-                at(kind, &e)
-            })
-        })
+        .map_err(|e| at(usbfs_kind(&e), &e))
+        .and_then(|transport| UsbDisk::open(transport, &name).map_err(|e| at(init_kind(&e), &e)))
         .and_then(|disk| Aligned::new(disk).map_err(|e| at(source_kind(&e), &e)));
     let source = remembered(disk)?;
     let dev = NamedSource {
@@ -93,6 +78,27 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
         source: Arc::new(source),
     };
     open_source(dev, name)
+}
+
+/// The kind of a failure to open a USB connection as a mass-storage transport.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn usbfs_kind(e: &abfs_block_source::usb::usbfs::OpenError) -> Kind {
+    use abfs_block_source::usb::usbfs::OpenError;
+    match e {
+        OpenError::Dup(_) | OpenError::Descriptors(_) => Kind::Io,
+        OpenError::Interface(_) | OpenError::AltSetting { .. } => Kind::Unsupported,
+        OpenError::Disconnect { .. } | OpenError::Claim { .. } => Kind::Refused,
+    }
+}
+
+/// The kind of a failure to open a mass-storage transport as a disk.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn init_kind(e: &abfs_block_source::usb::disk::InitError) -> Kind {
+    use abfs_block_source::usb::disk::InitError;
+    match e {
+        InitError::Command { error, .. } => crate::error::source_kind(error),
+        InitError::Answer { .. } => Kind::Unsupported,
+    }
 }
 
 /// The image file @name in the directory @dir (the app's files directory) opened read-only and its
@@ -223,6 +229,139 @@ mod tests {
         assert_eq!(slot.lock().unwrap().as_deref(), Some("Io: first"));
         assert_eq!(noted(&slot, Ok(3)).unwrap(), 3);
         assert_eq!(*slot.lock().unwrap(), None);
+    }
+
+    /// A scratch file of @bytes, removed on drop.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    struct Scratch(std::path::PathBuf);
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    impl Scratch {
+        fn new(test: &str, bytes: &[u8]) -> Scratch {
+            let path = std::env::temp_dir().join(format!("abfs-app-{}-{test}", std::process::id()));
+            std::fs::write(&path, bytes).expect("writing a scratch file");
+            Scratch(path)
+        }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if let Err(e) = std::fs::remove_file(&self.0) {
+                eprintln!("removing {}: {e}", self.0.display());
+            }
+        }
+    }
+
+    /// `open_usb` on a regular file of @bytes: its error.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    fn open_usb_file(test: &str, bytes: &[u8]) -> AppError {
+        use std::os::fd::AsFd;
+        let scratch = Scratch::new(test, bytes);
+        let file = std::fs::File::open(&scratch.0).expect("the scratch file");
+        open_usb(file.as_fd(), "/dev/bus/usb/001/002").unwrap_err()
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    #[test]
+    fn open_usb_on_what_is_not_usbfs_fails_with_its_kind() {
+        let usb = "usb:/dev/bus/usb/001/002: ";
+        // No descriptors at all: no mass-storage interface.
+        let e = open_usb_file("empty", &[]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.msg.starts_with(usb), "{e}");
+        // A stick's descriptors, its interface as alternate setting 1 only.
+        let mut alt = abfs_usb_sim::descriptors();
+        alt[18 + 9 + 3] = 1;
+        let e = open_usb_file("alt", &alt);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.msg.contains("alternate setting 1"), "{e}");
+        // A stick's descriptors: found, but a regular file takes no usbfs ioctl.
+        let e = open_usb_file("stick", &abfs_usb_sim::descriptors());
+        assert_eq!(e.kind, Kind::Refused, "{e}");
+        assert!(e.msg.starts_with(usb), "{e}");
+        // A directory cannot be read.
+        let dir = std::fs::File::open(std::env::temp_dir()).expect("the temporary directory");
+        let e = open_usb(std::os::fd::AsFd::as_fd(&dir), "dir").unwrap_err();
+        assert_eq!(e.kind, Kind::Io, "{e}");
+        assert!(e.msg.starts_with("usb:dir: "), "{e}");
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    #[test]
+    fn usb_open_errors_have_their_kinds() {
+        use abfs_block_source::usb::CodecError;
+        use abfs_block_source::usb::descriptors::DescriptorError;
+        use abfs_block_source::usb::disk::InitError;
+        use abfs_block_source::usb::usbfs::OpenError;
+        use bcachefs_kernel::os::block_source::SourceError;
+
+        let opens = [
+            (OpenError::Dup(24), Kind::Io),
+            (OpenError::Descriptors(5), Kind::Io),
+            (
+                OpenError::Interface(DescriptorError::Truncated {
+                    at: 0,
+                    needed: 18,
+                    got: 0,
+                }),
+                Kind::Unsupported,
+            ),
+            (
+                OpenError::AltSetting {
+                    interface: 0,
+                    alt: 1,
+                },
+                Kind::Unsupported,
+            ),
+            (
+                OpenError::Disconnect {
+                    interface: 0,
+                    errno: 25,
+                },
+                Kind::Refused,
+            ),
+            (
+                OpenError::Claim {
+                    interface: 0,
+                    errno: 16,
+                },
+                Kind::Refused,
+            ),
+        ];
+        for (e, kind) in opens {
+            assert_eq!(usbfs_kind(&e), kind, "{e}");
+        }
+        let inits = [
+            (
+                InitError::Command {
+                    command: "INQUIRY",
+                    error: SourceError::Gone,
+                },
+                Kind::Gone,
+            ),
+            (
+                InitError::Command {
+                    command: "INQUIRY",
+                    error: SourceError::Timeout,
+                },
+                Kind::Timeout,
+            ),
+            (
+                InitError::Answer {
+                    command: "INQUIRY",
+                    error: CodecError::Short {
+                        what: "INQUIRY data",
+                        needed: 36,
+                        got: 5,
+                    },
+                },
+                Kind::Unsupported,
+            ),
+        ];
+        for (e, kind) in inits {
+            assert_eq!(init_kind(&e), kind, "{e}");
+        }
     }
 
     #[test]
