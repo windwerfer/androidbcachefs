@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session g5-fix-fs-read
+
+- **The key-in-the-clear test image is a by-product of `--kind encrypted`**, `clear-key.img`
+  beside `encrypted.img`: the copy made before `set-passphrase`, the same tree and manifest. No
+  new kind and no second format run; `host-smoke.sh` already makes that kind.
+- **Every step of an open leaves its outcome in the status's "Last failure"** (review-goal5
+  finding 10), not only the last step: a successful early step clears an old failure and a later
+  failure sets it again, so the open's last step decides.
+- **fs-read's one unit test that calls `init` unregisters its thread from RCU** with a drop guard
+  (as upstream's `fusemount.rs`), not by moving the test into a `harness = false` binary: one
+  line of set-up, and the guard also runs on a panic.
+
 ## 2026-12-20: taken by session g5-s10-cleanup
 
 - **`--proto '=https'` in lib.sh `fetch` too**, not only in keyutils-check.sh (the one SonarCloud

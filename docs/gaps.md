@@ -243,6 +243,9 @@ Withdrawn: it concerned tooling outside this repository.
 - Proposed fix (not built): a patch in `patches/` that moves `read()` and `MAX_IO_SIZE` into
   `bcachefs-kernel`, the CLI calling it from there, offered upstream with the block-source series
   (G10); then `read.rs` goes and fs-read calls the engine's.
+- `read.rs` turns the engine's error into text, so the app calls every failed data read `Io` and
+  learns of a gone device only by reading it again (review-goal5 finding 17); with the move, keep
+  the engine's `BchError` and its errno.
 
 ## G21: the smoke app's activity is no model for the real app's
 - **Status:** fix in place for the app (session g5-s8-provider), not run on the tablet: in
@@ -371,3 +374,11 @@ Withdrawn: it concerned tooling outside this repository.
   versions. The way out: a lock patch in `patches/` that bumps the three in upstream's
   `Cargo.lock` (as winbcachefs did), `tools/Cargo.lock` the same, then the ignores in
   `.github/workflows/audit.yml` and `tools/deny.toml` dropped; or a pin move past them.
+
+## G35: one damaged directory entry fails its whole listing
+- **Status:** open (review-goal5 finding 16, found by reading the code; recorded by session
+  g5-fix-fs-read, 2026-12-21; no damaged image tried).
+- `Volume::read_dir` (`tools/fs-read/src/lib.rs`) looks each name up and fails the listing on the
+  first lookup that fails, so a directory with one bad dirent cannot be opened at all, and the
+  provider shows none of its entries. Skipping and logging the bad entry instead would be a
+  partial listing; whether the app may show one is the owner's call.

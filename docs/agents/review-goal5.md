@@ -74,7 +74,9 @@ owner: 1, 2 and the alternative of 5.
    (`crypt` present and `key().is_encrypted()`), used by `read_super` and `key_for`; rename the field
    (`needs_passphrase`) or fix its doc. Test: `read_super`'s answer for the two crypt fields
    `tests.rs` already builds in memory (`crypt_sb(true|false, ...)`), and a registry test or image
-   test that a key-in-the-clear volume opens. (C)
+   test that a key-in-the-clear volume opens. (C) **Fixed** in c1986f6: `needs_passphrase`, the
+   field renamed; `make-test-image.sh --kind encrypted` keeps `clear-key.img`, which the app's
+   image test opens unlocked and reads whole.
 4. **should** · `registry.rs:111-127` (`VolTree::lookup`), `fs-read/src/lib.rs:394-417`
    (`read_dir`) · rule 1 ("no shortcuts"; a cost nobody weighed), plan-goal5 1.5. Resolving one
    path component reads the whole directory, and `read_dir` itself looks every name up: a lookup
@@ -84,7 +86,7 @@ owner: 1, 2 and the alternative of 5.
    measured on the tablet; the test trees have one symlink. Fix: `Volume::lookup(dir, name)` in
    fs-read (`dirent::lookup`, which `read_dir` already calls), used by `VolTree::lookup`, remembering
    only the entry found. Test: a fs-read image test of `lookup` (found, missing), and the resolve
-   tests unchanged. (C)
+   tests unchanged. (C) **Fixed** in 9311b3d.
 5. **should** · `tools/block-source/src/usb/usbfs.rs:218-228` (the found `configuration` is
    dropped), `descriptors.rs:176-193` (every configuration scanned) · block-source *Read-only*
    layer 5 (only allow-listed commands, to the mass-storage interface). `find_bot` takes the first
@@ -115,18 +117,21 @@ owner: 1, 2 and the alternative of 5.
 7. **nit** · `registry.rs:175` · contract "no panics across the boundary". `self.vol.as_mut()
    .expect("checked above")` holds (the `vol()` call above returned `Ok`), but is a panic site
    reachable from every query; restructure (`let Some(vol) = self.vol.as_mut() else { .. }` once at
-   the top) and drop it. (C)
+   the top) and drop it. (C) **Fixed** in 95cf115.
 8. **nit** · `registry.rs:378-386` · plan-goal5 1.5. After any `Io` or `Timeout`, `on` reads 512
    bytes once more to learn whether the device is gone. On a device that times out but is not gone,
    that probe can take up to two command timeouts and a reset more (30 + 5 + 30 s, `Timing::LINUX`)
    on the engine thread. Fix: probe only on `Io` (a timed-out device answers `Timeout` again), or
-   ask the source's sticky state without IO. (C)
+   ask the source's sticky state without IO. (C) **Fixed** in 738327d (probe only on `Io`; unit
+   tests of `on` with a source that counts its reads).
 9. **nit** · `registry.rs:91` (`known`) · not measured. Every entry ever listed stays in memory for
    the life of the open; a fully browsed large tree keeps every name. Record as a gap if a
-   measurement shows it matters; no fix now. (C, defer)
+   measurement shows it matters; no fix now. (C, defer) **Deferred** by session C: still not
+   measured, so no gap.
 10. **nit** · `api.rs:26-42` · rule 5. `LAST_ERROR` is set by a failed open and never cleared, so
     the status text shows "Last failure" of a stick that since opened. Fix: clear it on a
-    successful open, or say when it happened. (C)
+    successful open, or say when it happened. (C) **Fixed** in 7143b75 (cleared by a successful
+    open).
 11. **nit** · `jni.rs:121` · rule 1 (ignored errors). `let _ = self.try_throw(...)`: an `Err` means
     an exception is pending already, which is the right outcome, but nothing says so. Fix: a
     `match` with that reason, or a line. (E)
@@ -146,13 +151,15 @@ owner: 1, 2 and the alternative of 5.
 15. **nit** · `fs-read/src/lib.rs:275` · block-source *Rules* ("arithmetic on offsets is checked").
     `start + MAX_IO_SIZE as u64` can overflow when `bi_size` (from the disk) and `offset` are both
     near `u64::MAX`. The JNI caller passes an offset of at most `i64::MAX`, so the app cannot reach
-    it; `read_at` is public with a `u64`. Fix: `saturating_add`. (C)
+    it; `read_at` is public with a `u64`. Fix: `saturating_add`. (C) **Fixed** in 5af9834.
 16. **nit** · `fs-read/src/lib.rs:410-416` · rule 5, hostile disks. One entry whose lookup fails
     (a damaged dirent) fails the whole listing: the directory cannot be opened at all. Fix, if the
     owner wants partial listings: skip and log the entry; else record in gaps. (C, defer)
+    **Recorded** as G35 by session C.
 17. **nit** · `fs-read/src/read.rs:41, 54, 56` · rule 5. The engine's `BchError` is turned into a
     `String`, so `AppError::fs` gives every failed data read `Io`; a gone device is recovered only
     by finding 8's probe. Fix with G20 (the read moved into the engine): keep the `BchError`. (C)
+    **Recorded** in G20 by session C.
 
 ### tools/block-source (USB)
 
@@ -195,7 +202,8 @@ owner: 1, 2 and the alternative of 5.
 
 27. **nit** · `tools/app/rust/tests/image.rs` · test coverage. No test opens the same filesystem
     twice in one process (finding 1) or a filesystem with its key in the clear (finding 3); both
-    belong to those fixes. (A, C)
+    belong to those fixes. (A, C) The key-in-the-clear half **Fixed** in c1986f6
+    (`check_clear_key`); the reopen half is session A's.
 
 ## Not findings
 
@@ -234,7 +242,7 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 
 | # | Session | Findings | Owner first | Notes |
 |---|---|---|---|---|
-| C | `g5-fix-fs-read`: key decision, lookup, registry nits | 3, 4, 7, 8, 10, 15; 9, 16, 17 recorded | no | `read_super` and `key_for` share one predicate; `Volume::lookup`; fs-read and app tests |
+| C | `g5-fix-fs-read`: key decision, lookup, registry nits | 3, 4, 7, 8, 10, 15; 9, 16, 17 recorded | no | **Done** 2026-12-21: `read_super` and `key_for` share one predicate; `Volume::lookup`; fs-read and app tests |
 | D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | descriptor tests for two configurations |
 | E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | `open_usb` kind test on a non-usbfs fd |
 | A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | contract lines in documents-provider and jni-boundary; image test reopens |
