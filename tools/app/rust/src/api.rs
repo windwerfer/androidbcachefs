@@ -14,6 +14,7 @@ use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::NamedSource;
 
 use crate::error::{AppError, Kind, Result};
+pub use crate::registry::Opened;
 use crate::registry::Registry;
 use crate::rows::{Table, doc_table, root_table};
 
@@ -176,15 +177,22 @@ pub fn check_mode(mode: &str) -> Result<()> {
     }
 }
 
-/// The regular file @id opened in @mode: its size.
-pub fn open(id: String, mode: &str) -> Result<u64> {
+/// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
+/// and [`release`], and its size.
+pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
-    on_engine(move |r| r.size(&id))
+    on_engine(move |r| r.open_document(&id))
 }
 
-/// Up to @len bytes of the regular file @id from @offset; fewer only at its end.
-pub fn read(id: String, offset: u64, len: usize) -> Result<Vec<u8>> {
-    on_engine(move |r| r.read(&id, offset, len))
+/// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
+/// once the volume it was opened on has closed, also after the same filesystem opens again.
+pub fn read(handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
+    on_engine(move |r| r.read(handle, offset, len))
+}
+
+/// The handle @handle freed; `NotFound` if it is not open.
+pub fn release(handle: u64) -> Result<()> {
+    on_engine(move |r| r.release(handle))
 }
 
 /// The text for the app's screen: every volume, and the last failure to open one.

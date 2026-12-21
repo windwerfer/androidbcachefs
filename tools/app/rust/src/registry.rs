@@ -79,6 +79,8 @@ fn below(known: &HashMap<SubvolInum, Known>, ancestor: SubvolInum, inum: SubvolI
 
 /// One open filesystem.
 struct Open {
+    /// This open's number in the process, never reused: the handles of its documents name it.
+    serial: u64,
     uuid: [u8; 16],
     title: String,
     device: String,
@@ -128,6 +130,14 @@ impl Tree for VolTree<'_> {
             .map(std::ffi::OsString::into_encoded_bytes)
             .map_err(|e| AppError::fs(&e, Kind::Io))
     }
+}
+
+/// The error of a call on the handle @handle that is not open.
+fn not_open(handle: u64) -> AppError {
+    AppError::new(
+        Kind::NotFound,
+        format!("handle {handle}: not open (released, or never opened)"),
+    )
 }
 
 /// The error of a call that needs the locked volume @title open.
@@ -277,10 +287,31 @@ impl Open {
     }
 }
 
-/// Every open volume.
+/// An open document (`Provider.open`): the regular file @inum of the volume open @serial. It
+/// reads only while that open lasts: after the volume closes it fails for good, also when the
+/// same filesystem opens again (jni-boundary.md, *Ownership*).
+#[derive(Debug, Clone, Copy)]
+struct Handle {
+    serial: u64,
+    inum: SubvolInum,
+}
+
+/// A document opened: its handle for `read` and `release`, and its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened {
+    pub handle: u64,
+    pub size: u64,
+}
+
+/// Every open volume, and every open document's handle.
 #[derive(Default)]
 pub struct Registry {
     volumes: Vec<Open>,
+    /// The last serial given to a volume open; 0 before the first.
+    opens: u64,
+    handles: HashMap<u64, Handle>,
+    /// The last handle given; 0 before the first, so 0 is never a handle.
+    last_handle: u64,
 }
 
 impl Registry {
@@ -306,7 +337,9 @@ impl Registry {
             [] => root_id.clone(),
             label => String::from_utf8_lossy(label).into_owned(),
         };
+        self.opens += 1;
         self.volumes.push(Open {
+            serial: self.opens,
             uuid: sb.uuid,
             title,
             device: device.to_string(),
@@ -370,11 +403,21 @@ impl Registry {
         let doc = DocId::parse(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
         let i = self.index(&doc.uuid)?;
+        self.on_volume(i, doc.inum, f)
+    }
+
+    /// @f on the document @inum of the volume `volumes[i]`, as [`Self::on`].
+    fn on_volume<T>(
+        &mut self,
+        i: usize,
+        inum: SubvolInum,
+        f: impl FnOnce(&mut Open, SubvolInum) -> Result<T>,
+    ) -> Result<T> {
         let open = &mut self.volumes[i];
         if let Some(why) = &open.gone {
             return Err(AppError::new(Kind::Gone, why.clone()));
         }
-        let mut result = f(open, doc.inum);
+        let mut result = f(open, inum);
         if let Err(e) = &mut result {
             if e.kind == Kind::Io
                 && open.source.read_at(0, &mut [0; PROBE_BYTES]) == Err(SourceError::Gone)
@@ -411,14 +454,41 @@ impl Registry {
             .is_some_and(|v| parent.uuid == doc.uuid && below(&v.known, parent.inum, doc.inum))
     }
 
-    /// The size of the regular file @id.
-    pub fn size(&mut self, id: &str) -> Result<u64> {
-        self.on(id, |open, inum| open.file(inum).map(|(_, size)| size))
+    /// The regular file @id opened: a new handle, bound to this open of its volume, and its size.
+    pub fn open_document(&mut self, id: &str) -> Result<Opened> {
+        let (serial, inum, size) = self.on(id, |open, inum| {
+            open.file(inum).map(|(_, size)| (open.serial, inum, size))
+        })?;
+        self.last_handle += 1;
+        let handle = self.last_handle;
+        self.handles.insert(handle, Handle { serial, inum });
+        Ok(Opened { handle, size })
     }
 
-    /// Up to @len bytes of the regular file @id from @offset: fewer only at its end.
-    pub fn read(&mut self, id: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
-        self.on(id, |open, inum| {
+    /// The handle @handle, freed (`ProxyRead.onRelease`); `NotFound` if it is not open.
+    pub fn release(&mut self, handle: u64) -> Result<()> {
+        self.handles
+            .remove(&handle)
+            .map(|_| ())
+            .ok_or_else(|| not_open(handle))
+    }
+
+    /// Up to @len bytes from @offset of the document open as @handle: fewer only at its end.
+    /// `NotFound` for a handle not open; `Gone` once the volume it was opened on has closed,
+    /// whatever has been opened since.
+    pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
+        let h = *self.handles.get(&handle).ok_or_else(|| not_open(handle))?;
+        let i = self
+            .volumes
+            .iter()
+            .position(|v| v.serial == h.serial)
+            .ok_or_else(|| {
+                AppError::new(
+                    Kind::Gone,
+                    format!("handle {handle}: its volume was closed; open the document again"),
+                )
+            })?;
+        self.on_volume(i, h.inum, |open, inum| {
             let (file, _) = open.file(inum)?;
             let mut buf = vec![0; len];
             let n = open
@@ -542,6 +612,7 @@ mod tests {
         });
         check_geometry(source.size(), source.logical_block_size()).expect("a valid source");
         let open = Open {
+            serial: 1,
             uuid: [7; 16],
             title: "t".into(),
             device: "d".into(),
@@ -554,6 +625,8 @@ mod tests {
         let id = open.doc_id(ROOT);
         let registry = Registry {
             volumes: vec![open],
+            opens: 1,
+            ..Registry::default()
         };
         (registry, source, id)
     }
@@ -601,9 +674,51 @@ mod tests {
         let (mut r, source, id) = one_volume(false);
         let inside = id.replace(":4096", ":4097");
         assert_eq!(r.document(&inside).unwrap_err().kind, Kind::KeyNeeded);
-        assert_eq!(r.size(&inside).unwrap_err().kind, Kind::KeyNeeded);
+        assert_eq!(r.open_document(&inside).unwrap_err().kind, Kind::KeyNeeded);
+        assert!(r.handles.is_empty(), "no handle for a failed open");
         assert!(r.children(&id).unwrap().is_empty());
         assert_eq!(source.reads.load(Ordering::Relaxed), 0, "not probed");
+    }
+
+    #[test]
+    fn a_handle_not_open_is_refused() {
+        let (mut r, _, _) = one_volume(false);
+        for handle in [0, 1, u64::MAX] {
+            assert_eq!(r.read(handle, 0, 1).unwrap_err().kind, Kind::NotFound);
+            let e = r.release(handle).unwrap_err();
+            assert_eq!(e.kind, Kind::NotFound, "{e}");
+            assert!(e.msg.contains("not open"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_handle_fails_for_good_once_its_volume_closed() {
+        let (mut r, source, root_doc) = one_volume(false);
+        let root = root_doc.split(':').next().unwrap();
+        // A handle as `open_document` makes it, on the locked volume's open 1.
+        r.last_handle = 1;
+        r.handles.insert(
+            1,
+            Handle {
+                serial: 1,
+                inum: ino(4097),
+            },
+        );
+        assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::KeyNeeded, "open");
+        r.close(root).unwrap();
+        let e = r.read(1, 0, 1).unwrap_err();
+        assert_eq!(e.kind, Kind::Gone, "{e}");
+        // The same filesystem open again: another open, the old handle still gone.
+        let (again, ..) = one_volume(false);
+        r.volumes = again.volumes;
+        r.volumes[0].serial = 2;
+        let e = r.read(1, 0, 1).unwrap_err();
+        assert_eq!(e.kind, Kind::Gone, "{e}");
+        assert!(e.msg.contains("open the document again"), "{e}");
+        assert_eq!(source.reads.load(Ordering::Relaxed), 0, "not probed");
+        r.release(1).unwrap();
+        assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::NotFound);
+        assert_eq!(r.release(1).unwrap_err().kind, Kind::NotFound);
     }
 
     #[test]

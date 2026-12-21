@@ -14,8 +14,8 @@ use abfs_android_glue::jni::{from_java, to_java};
 use abfs_android_glue::{Priority, log};
 use bcachefs_kernel::util::errno::Errno;
 use jni_sys::{
-    JNIEnv, jboolean, jbyte, jbyteArray, jclass, jint, jlong, jmethodID, jobject, jobjectArray,
-    jsize, jstring, jvalue,
+    JNIEnv, jboolean, jbyte, jbyteArray, jclass, jint, jlong, jlongArray, jmethodID, jobject,
+    jobjectArray, jsize, jstring, jvalue,
 };
 
 use crate::api;
@@ -93,6 +93,16 @@ impl Env {
             // SAFETY: @obj is a local reference of this call.
             unsafe { (self.f().DeleteLocalRef)(self.0, obj) };
         }
+    }
+
+    /// A new `long[]` of @values.
+    fn longs(&self, values: [jlong; 2]) -> Jni<jlongArray> {
+        // SAFETY: a valid env with no exception pending (callers check before).
+        let arr = self.non_null(unsafe { (self.f().NewLongArray)(self.0, 2) })?;
+        // SAFETY: @arr holds 2 longs, @values is 2 longs.
+        unsafe { (self.f().SetLongArrayRegion)(self.0, arr, 0, 2, values.as_ptr()) };
+        self.check()?;
+        Ok(arr)
     }
 
     /// @what thrown as an `IOException` from here, for a failure of the JNI calls themselves.
@@ -429,9 +439,10 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_children(
     query(&Env(env), id, projection, api::children)
 }
 
-/// `Provider.open(String id, String mode): long`: the regular file's size, for a proxy
-/// descriptor. Throws `UnsupportedOperationException` for any mode but `"r"`, else
-/// `FileNotFoundException`.
+/// `Provider.open(String id, String mode): long[]`: the regular file opened for a proxy
+/// descriptor, `{handle, size}`; the handle is bound to this open of the volume (jni-boundary.md,
+/// *Ownership*) and is freed by `Provider.release`. Throws `UnsupportedOperationException` for
+/// any mode but `"r"`, else `FileNotFoundException`.
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_Provider_document`]'s; @mode is null or a string.
@@ -441,7 +452,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
     _class: jclass,
     id: jstring,
     mode: jstring,
-) -> jlong {
+) -> jlongArray {
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let mode = env
@@ -449,19 +460,63 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
         .and_then(|m| api::check_mode(&m));
     if let Err(e) = mode {
         env.throw(Throw::Unsupported, &e);
-        return -1;
+        return ptr::null_mut();
     }
-    let size = env
+    let opened = env
         .rust_string(id, "document id", Kind::NotFound)
         .and_then(|id| {
-            let size = caught(|| api::open(id, "r"))?;
-            jlong::try_from(size)
-                .map_err(|_| AppError::new(Kind::Unsupported, format!("a size of {size} bytes")))
+            let opened = caught(|| api::open(id, "r"))?;
+            match (jlong::try_from(opened.handle), jlong::try_from(opened.size)) {
+                (Ok(handle), Ok(size)) => Ok((opened.handle, [handle, size])),
+                _ => {
+                    released(opened.handle);
+                    Err(AppError::new(
+                        Kind::Unsupported,
+                        format!("a size of {} bytes", opened.size),
+                    ))
+                }
+            }
         });
-    size.unwrap_or_else(|e| {
-        env.throw(Throw::FileNotFound, &e);
-        -1
-    })
+    match opened {
+        Ok((handle, pair)) => env.longs(pair).unwrap_or_else(|Pending| {
+            released(handle);
+            ptr::null_mut()
+        }),
+        Err(e) => {
+            env.throw(Throw::FileNotFound, &e);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// The handle @handle freed, a failure only logged: for `Provider.release`, and for an open whose
+/// handle cannot reach Java.
+fn released(handle: u64) {
+    if let Err(e) = caught(|| api::release(handle)) {
+        log(Priority::Error, &format!("release: {e}"));
+    }
+}
+
+/// `Provider.release(long handle)`: the handle of `Provider.open` freed
+/// (`ProxyFileDescriptorCallback.onRelease`). Throws nothing: `onRelease` may not, and nothing is
+/// left to do; a handle not open is logged.
+///
+/// # Safety
+/// @env is the calling thread's JNIEnv.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_release(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) {
+    abfs_android_glue::start(TAG);
+    match u64::try_from(handle) {
+        Ok(handle) => released(handle),
+        Err(_) => log(
+            Priority::Error,
+            &format!("release: handle {handle}: not open"),
+        ),
+    }
 }
 
 /// `Provider.isChild(String parentId, String id): boolean`: whether the document @id is the
@@ -492,9 +547,10 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_isChild(
     })
 }
 
-/// `Provider.read(String id, long offset, int size, byte[] data): int`: up to @size bytes of the
-/// regular file from @offset into @data; the number, fewer only at its end. Throws
-/// `ErrnoException(EIO)`.
+/// `Provider.read(long handle, long offset, int size, byte[] data): int`: up to @size bytes from
+/// @offset of the document open as @handle into @data; the number, fewer only at its end. Throws
+/// `ErrnoException(EIO)`, also for a handle whose volume has closed (jni-boundary.md,
+/// *Ownership*).
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_Provider_document`]'s; @data is null or a `byte[]`.
@@ -502,7 +558,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_isChild(
 pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_read(
     env: *mut JNIEnv,
     _class: jclass,
-    id: jstring,
+    handle: jlong,
     offset: jlong,
     size: jint,
     data: jbyteArray,
@@ -515,23 +571,27 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_read(
         // SAFETY: @data is a byte[] (the native method's signature).
         unsafe { (env.f().GetArrayLength)(env.0, data) }
     };
-    let read = env
-        .rust_string(id, "document id", Kind::NotFound)
-        .and_then(|id| {
-            let (Ok(at), Ok(len)) = (u64::try_from(offset), usize::try_from(size)) else {
-                return Err(AppError::new(
-                    Kind::OutOfRange,
-                    format!("{id}: {size} bytes at {offset}"),
-                ));
-            };
-            if size > room {
-                return Err(AppError::new(
-                    Kind::OutOfRange,
-                    format!("{id}: {size} bytes into a buffer of {room}"),
-                ));
-            }
-            caught(|| api::read(id, at, len))
-        });
+    let read = (|| {
+        let Ok(h) = u64::try_from(handle) else {
+            return Err(AppError::new(
+                Kind::NotFound,
+                format!("handle {handle}: not open"),
+            ));
+        };
+        let (Ok(at), Ok(len)) = (u64::try_from(offset), usize::try_from(size)) else {
+            return Err(AppError::new(
+                Kind::OutOfRange,
+                format!("handle {h}: {size} bytes at {offset}"),
+            ));
+        };
+        if size > room {
+            return Err(AppError::new(
+                Kind::OutOfRange,
+                format!("handle {h}: {size} bytes into a buffer of {room}"),
+            ));
+        }
+        caught(|| api::read(h, at, len))
+    })();
     match read {
         Ok(bytes) => {
             // At most @size bytes: it fits a jint and @data.

@@ -4,8 +4,10 @@
 //! entry of the tree the smoke image was made from by its rows and its bytes, the symlink shown as
 //! its target, a write mode refused, every document below each of its directories and nothing
 //! else (`is_child`), ids that are not ours not found, a USB device unplugged mid-
-//! read (the volume gone, its root removed), the encrypted image as a locked root, a closed
-//! volume's documents not found, the encrypted image with its key in the clear opened and read
+//! read (the volume gone, its root removed, its open handle failing for good), the smoke image
+//! closed and opened again as a replugged stick (a handle of the first open `Gone`, the same id
+//! opened and read anew, unknown and released handles refused), the encrypted image as a locked
+//! root, a closed volume's documents not found, the encrypted image with its key in the clear opened and read
 //! whole, and the debug build's image root (E11) opened by name. One test:
 //! the registry is the process's. Ignored unless run with `--ignored`, as it needs the images:
 //! scripts/host-smoke.sh makes them and runs this with `ABFS_APP_IMAGES` set to their directory.
@@ -66,19 +68,33 @@ fn text(row: &BTreeMap<String, Value>, column: &str) -> String {
     }
 }
 
-/// The file @id read whole through `open` and `read`.
-fn read_whole(id: &str) -> Vec<u8> {
-    let size = api::open(id.to_string(), "r").unwrap_or_else(|e| panic!("{id}: {e}"));
+/// The document open as @handle read whole, @size bytes long; a read past its end is empty.
+fn read_handle(id: &str, handle: u64, size: u64) -> Vec<u8> {
     let mut data = Vec::new();
     loop {
-        let piece = api::read(id.to_string(), data.len() as u64, READ_SIZE)
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
+        let piece =
+            api::read(handle, data.len() as u64, READ_SIZE).unwrap_or_else(|e| panic!("{id}: {e}"));
         if piece.is_empty() {
             break;
         }
         data.extend_from_slice(&piece);
     }
     assert_eq!(data.len() as u64, size, "{id}: size");
+    let past = api::read(handle, size + 10, 10).unwrap_or_else(|e| panic!("{id}: {e}"));
+    assert!(past.is_empty(), "{id}: read past the end");
+    data
+}
+
+/// The file @id read whole through `open`, `read` and `release`; its handle refused once
+/// released.
+fn read_whole(id: &str) -> Vec<u8> {
+    let opened = api::open(id.to_string(), "r").unwrap_or_else(|e| panic!("{id}: {e}"));
+    let data = read_handle(id, opened.handle, opened.size);
+    api::release(opened.handle).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let e = api::read(opened.handle, 0, 1).expect_err("a released handle");
+    assert_eq!(e.kind, Kind::NotFound, "{id}: {e}");
+    let e = api::release(opened.handle).expect_err("released twice");
+    assert_eq!(e.kind, Kind::NotFound, "{id}: {e}");
     data
 }
 
@@ -163,10 +179,8 @@ fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
             assert!(data == fs::read(dir.join(name)).unwrap(), "{name}: bytes");
             let e = api::open(child.clone(), "w").expect_err("mode w");
             assert_eq!(e.kind, Kind::Unsupported, "{name}: {e}");
-            let e = api::children(child.clone(), None).expect_err("children of a file");
+            let e = api::children(child, None).expect_err("children of a file");
             assert_eq!(e.kind, Kind::NotADirectory, "{name}: {e}");
-            let past = api::read(child, meta.len() + 10, 10).unwrap();
-            assert!(past.is_empty(), "{name}: read past the end");
         }
     }
     count
@@ -248,8 +262,9 @@ fn check_unplugged(image: &Path) {
         .find(|r| text(r, "_display_name") == "large-5m.bin")
         .map(|r| text(&r, "document_id"))
         .expect("large-5m.bin listed");
+    let opened = api::open(big.clone(), "r").unwrap_or_else(|e| panic!("{e}"));
     handle.schedule(When::Cbw(handle.commands().len() as u64), Fault::Gone);
-    let e = api::read(big.clone(), 3 << 20, 4096).expect_err("a read after the unplug");
+    let e = api::read(opened.handle, 3 << 20, 4096).expect_err("a read after the unplug");
     assert_eq!(e.kind, Kind::Gone, "{e}");
     assert!(handle.gone());
     assert!(
@@ -261,7 +276,56 @@ fn check_unplugged(image: &Path) {
     assert_eq!(e.kind, Kind::Gone, "{e}");
     assert!(api::status().contains("gone"), "{}", api::status());
     api::close(root).unwrap();
+    let e = api::read(opened.handle, 0, 4096).expect_err("a closed volume's handle");
+    assert_eq!(e.kind, Kind::Gone, "{e}");
+    api::release(opened.handle).unwrap();
     println!("image: unplugged: ok");
+}
+
+/// The smoke image of @smoke (its tree @tree) opened, closed and opened again, as a stick
+/// replugged: a handle of the first open fails for good with an IO error (`Gone`), the same
+/// document id opens again and reads the tree's bytes, and handles not open are refused.
+fn check_reopen(smoke: &Path, tree: &Path) {
+    let open = || {
+        api::open_source(
+            named("smoke.img", Arc::new(FileSource::open(smoke).unwrap())),
+            "smoke.img".into(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let root = open();
+    let root_doc = text(&rows(&api::roots(None).unwrap())[0], "document_id");
+    let (name, file) = rows(&api::children(root_doc.clone(), None).unwrap())
+        .into_iter()
+        .find(|r| text(r, "mime_type") != mime::DIR)
+        .map(|r| (text(&r, "_display_name"), text(&r, "document_id")))
+        .expect("a regular file in the root");
+    let bytes = fs::read(tree.join(&name)).unwrap();
+    let first = api::open(file.clone(), "r").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read_handle(&file, first.handle, first.size), bytes);
+    api::close(root).unwrap();
+
+    let again = open();
+    assert_eq!(again, SMOKE_ROOT, "the same root id");
+    let e = api::read(first.handle, 0, 1).expect_err("a handle of the first open");
+    assert_eq!(e.kind, Kind::Gone, "{e}");
+    assert!(e.msg.contains("open the document again"), "{e}");
+    let second = api::open(file.clone(), "r").unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(second.handle, first.handle, "a new handle");
+    assert_eq!(read_handle(&file, second.handle, second.size), bytes);
+    assert_eq!(read_whole(&file), bytes, "the same id, a third handle");
+    for unknown in [0, u64::MAX] {
+        let e = api::read(unknown, 0, 1).expect_err("a handle never opened");
+        assert_eq!(e.kind, Kind::NotFound, "{unknown}: {e}");
+        let e = api::release(unknown).expect_err("a handle never opened");
+        assert_eq!(e.kind, Kind::NotFound, "{unknown}: {e}");
+    }
+    api::release(first.handle).unwrap();
+    api::release(second.handle).unwrap();
+    let e = api::read(second.handle, 0, 1).expect_err("a released handle");
+    assert_eq!(e.kind, Kind::NotFound, "{e}");
+    api::close(again).unwrap();
+    println!("image: reopen: ok");
 }
 
 /// The encrypted image: a locked root with no children, nothing else.
@@ -341,6 +405,7 @@ fn image() {
         check_smoke(&format!("usb:sim-{block_size}"), dev, &tree);
     }
     check_unplugged(&smoke);
+    check_reopen(&smoke, &tree);
     check_locked(&encrypted);
     check_clear_key(&clear_key, &dir.join("encrypted/tree"));
     // The debug build's image root (decision E11): the smoke image by its name in its directory.
