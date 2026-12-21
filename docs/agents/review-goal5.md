@@ -167,7 +167,8 @@ owner: 1, 2 and the alternative of 5.
 
 18. **nit** · `disk.rs:159, 198`, `bot.rs:254, 391, 509, 532` · rule 1. `SourceError::Io(IoCause::Os(
     errno(..)))` is built in six places, two with their own `i32::from(Errno::X.get())`. Fix: one
-    helper next to `bot.rs`'s `errno`. (D)
+    helper next to `bot.rs`'s `errno`. (D) **Fixed** by session D: `usb::os_error` and
+    `TransferError::os_error`.
 19. **nit** · `scsi.rs:364-365`, `bot.rs:379-386` · rule 1. `Sense::deferred` is parsed and never
     read: a deferred error (about an earlier command) is acted on as if it were this command's.
     Fix: decide (fail, as now, with the word "deferred" in the message; or drop the field). (D)

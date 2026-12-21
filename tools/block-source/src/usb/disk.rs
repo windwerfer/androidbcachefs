@@ -13,7 +13,7 @@ use super::scsi::{
     CAPACITY_10_LEN, CAPACITY_16_LEN, Capacity, Capacity10, Command, INQUIRY_LEN, Inquiry,
     parse_capacity_10, parse_capacity_16,
 };
-use super::{CodecError, Transport};
+use super::{CodecError, Transport, os_error};
 
 /// The most bytes one READ asks for: Linux usb-storage's default `max_sectors`, 240 sectors of
 /// 512 bytes (`drivers/usb/storage/scsiglue.c`; docs/agents/choices.md, g5-s2-bot).
@@ -156,7 +156,7 @@ impl<T: Transport> UsbDisk<T> {
     fn lock(&self) -> Result<MutexGuard<'_, Bot<T>>, SourceError> {
         self.bot.lock().map_err(|_| {
             eprintln!("{}: an earlier read panicked; no more reads", self.name);
-            SourceError::Io(IoCause::Os(i32::from(Errno::EIO.get())))
+            os_error(Errno::EIO)
         })
     }
 
@@ -195,7 +195,7 @@ impl<T: Transport> BlockRead for UsbDisk<T> {
         let blocks = self.blocks_of(lba, buf)?;
         let command = Command::read(lba, blocks).map_err(|e| {
             eprintln!("{}: read at LBA {lba}: {e}", self.name);
-            SourceError::Io(IoCause::Os(i32::from(Errno::EINVAL.get())))
+            os_error(Errno::EINVAL)
         })?;
         let mut bot = self.lock()?;
         let done = bot.command(command, buf, SENSE_RETRIES)?;

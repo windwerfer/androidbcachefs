@@ -42,17 +42,31 @@ pub enum TransferError {
     Os(i32),
 }
 
+/// The OS error number of @e.
+fn errno(e: Errno) -> i32 {
+    i32::from(e.get())
+}
+
+/// An IO error caused by the OS error @e.
+pub(crate) fn os_error(e: Errno) -> SourceError {
+    SourceError::Io(IoCause::Os(errno(e)))
+}
+
 impl TransferError {
     /// The OS error number it stands for.
     pub fn errno(self) -> i32 {
-        let n = |e: Errno| i32::from(e.get());
         match self {
-            TransferError::Stall => n(Errno::EPIPE),
-            TransferError::Timeout => n(Errno::ETIMEDOUT),
-            TransferError::Gone => n(Errno::ENODEV),
-            TransferError::Refused => n(Errno::EACCES),
+            TransferError::Stall => errno(Errno::EPIPE),
+            TransferError::Timeout => errno(Errno::ETIMEDOUT),
+            TransferError::Gone => errno(Errno::ENODEV),
+            TransferError::Refused => errno(Errno::EACCES),
             TransferError::Os(e) => e,
         }
+    }
+
+    /// An IO error of the OS error number it stands for, whatever its kind.
+    pub(crate) fn os_error(self) -> SourceError {
+        SourceError::Io(IoCause::Os(self.errno()))
     }
 }
 
@@ -74,7 +88,7 @@ impl From<TransferError> for SourceError {
             TransferError::Timeout => SourceError::Timeout,
             TransferError::Gone => SourceError::Gone,
             TransferError::Refused => SourceError::Refused,
-            TransferError::Stall | TransferError::Os(_) => SourceError::Io(IoCause::Os(e.errno())),
+            TransferError::Stall | TransferError::Os(_) => e.os_error(),
         }
     }
 }

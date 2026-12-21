@@ -14,7 +14,7 @@ use super::scsi::{
     ASC_MEDIUM_MAY_HAVE_CHANGED, ASC_NOT_READY, ASCQ_BECOMING_READY, Command, KEY_NOT_READY,
     KEY_UNIT_ATTENTION, SENSE_LEN, Sense,
 };
-use super::{CodecError, Pipe, TransferError, Transport, exact, field};
+use super::{CodecError, Pipe, TransferError, Transport, exact, field, os_error};
 
 pub const CBW_LEN: usize = 31;
 pub const CSW_LEN: usize = 13;
@@ -251,12 +251,8 @@ impl Fault {
 
     /// A CBW or CSW that BOT does not allow: @why.
     fn protocol(why: String) -> Fault {
-        Fault::Lost(SourceError::Io(IoCause::Os(errno(Errno::EPROTO))), why)
+        Fault::Lost(os_error(Errno::EPROTO), why)
     }
-}
-
-fn errno(e: Errno) -> i32 {
-    i32::from(e.get())
 }
 
 /// What a sense answer asks of the command.
@@ -388,7 +384,7 @@ impl<T: Transport> Bot<T> {
     /// REQUEST SENSE after @command failed.
     fn request_sense(&mut self, command: Command) -> Result<Sense, SourceError> {
         let mut buf = [0; SENSE_LEN as usize];
-        let unknown = SourceError::Io(IoCause::Os(errno(Errno::EIO)));
+        let unknown = os_error(Errno::EIO);
         match self.transact(Command::RequestSense, &mut buf)? {
             Reply::Passed(n) => Sense::parse(&buf[..n]).map_err(|e| {
                 eprintln!("{}: {} failed: {e}", self.name, command.name());
@@ -505,10 +501,7 @@ impl<T: Transport> Bot<T> {
         match done {
             Ok(()) => Ok(()),
             Err(TransferError::Gone) => Err(self.fail(SourceError::Gone, "reset recovery")),
-            Err(e) => {
-                let err = SourceError::Io(IoCause::Os(e.errno()));
-                Err(self.fail(err, &format!("reset recovery failed: {e}")))
-            }
+            Err(e) => Err(self.fail(e.os_error(), &format!("reset recovery failed: {e}"))),
         }
     }
 
@@ -529,6 +522,6 @@ impl<T: Transport> Bot<T> {
     /// @command that cannot be sent as asked (@e): a caller's range, never the device's fault.
     fn refuse(&self, command: Command, e: &CodecError) -> SourceError {
         eprintln!("{}: {}: not sent: {e}", self.name, command.name());
-        SourceError::Io(IoCause::Os(errno(Errno::EINVAL)))
+        os_error(Errno::EINVAL)
     }
 }
