@@ -883,7 +883,22 @@ fn usb_sense_descriptor_and_hostile() {
             deferred: false
         })
     );
-    assert!(Sense::parse(&[0x73, 0x06, 0x29, 0x00]).is_ok_and(|s| s.deferred));
+    let deferred = Sense::parse(&[0x73, 0x06, 0x29, 0x00]).expect("sense");
+    assert!(deferred.deferred);
+    let said = deferred.to_string();
+    assert!(
+        said.starts_with(&IoCause::from(deferred).to_string()),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("(deferred: about an earlier command)"),
+        "{said}"
+    );
+    let current = Sense {
+        deferred: false,
+        ..deferred
+    };
+    assert_eq!(current.to_string(), IoCause::from(current).to_string());
     assert_eq!(
         Sense::parse(&b[..3]),
         Err(CodecError::Short {

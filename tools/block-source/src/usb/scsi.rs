@@ -3,6 +3,8 @@
 //! the seven of the allow-list, all data-in or no data, and the parsers of their answers. Layouts:
 //! SPC-4 (INQUIRY, REQUEST SENSE, TEST UNIT READY) and SBC-3 (READ CAPACITY, READ).
 
+use std::fmt;
+
 use bcachefs_kernel::os::block_source::{IoCause, check_geometry};
 
 use super::{CodecError, exact, field, first};
@@ -391,6 +393,18 @@ impl Sense {
             }
             _ => Err(CodecError::SenseFormat(code)),
         }
+    }
+}
+
+/// The cause, and "deferred" for one about an earlier command: acted on as this command's, the
+/// only one a read-only disk can fail with, but said.
+impl fmt::Display for Sense {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", IoCause::from(*self))?;
+        if self.deferred {
+            write!(f, " (deferred: about an earlier command)")?;
+        }
+        Ok(())
     }
 }
 

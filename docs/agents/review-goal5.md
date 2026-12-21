@@ -172,6 +172,8 @@ owner: 1, 2 and the alternative of 5.
 19. **nit** · `scsi.rs:364-365`, `bot.rs:379-386` · rule 1. `Sense::deferred` is parsed and never
     read: a deferred error (about an earlier command) is acted on as if it were this command's.
     Fix: decide (fail, as now, with the word "deferred" in the message; or drop the field). (D)
+    **Fixed** by session D: acted on as now; `Sense`'s `Display` says "deferred", in both log
+    lines of `Bot::command`.
 20. **nit** · `usbfs.rs:318` · rule 1 (casts). `length: data.len() as u16` truncates silently; the
     comment says BOT's requests carry at most one byte. Fix: `u16::try_from`, an `Os(EINVAL)` error.
     (D)

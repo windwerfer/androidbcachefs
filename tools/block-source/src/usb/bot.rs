@@ -7,7 +7,7 @@
 use std::thread;
 use std::time::Duration;
 
-use bcachefs_kernel::os::block_source::{IoCause, SourceError};
+use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
 
 use super::scsi::{
@@ -354,17 +354,15 @@ impl<T: Transport> Bot<T> {
                 }
                 SenseAction::Retry(wait) if left > 0 => wait,
                 SenseAction::Retry(_) | SenseAction::Fail => {
-                    let err = SourceError::Io(sense.into());
-                    eprintln!("{}: {}: {err}", self.name, command.name());
-                    return Err(err);
+                    eprintln!("{}: {}: {sense}", self.name, command.name());
+                    return Err(SourceError::Io(sense.into()));
                 }
             };
             left -= 1;
             eprintln!(
-                "{}: {}: {}, sent again ({left} more at most)",
+                "{}: {}: {sense}, sent again ({left} more at most)",
                 self.name,
-                command.name(),
-                IoCause::from(sense)
+                command.name()
             );
             if wait {
                 thread::sleep(self.timing.not_ready);
