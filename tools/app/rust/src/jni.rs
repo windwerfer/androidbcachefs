@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The hand-written JNI calls of the app (jni-boundary.md, decision E2): each is one call into
-//! [`api`] and back, and throws what Android expects at its entry, the error's kind in the
-//! message: `FileNotFoundException` from the provider's queries and its open,
-//! `UnsupportedOperationException` for a write mode, `ErrnoException(EIO)` from a proxy read,
-//! `IOException` from the USB calls; `isChild` throws nothing (false on a failure). A panic on the calling thread is caught here and poisons the
-//! engine (tools/android-glue). The Java side (plan-goal5 S8) declares them `static native`:
-//!
-//! | Class (`org.androidbcachefs.`) | Method |
-//! |---|---|
-//! | `UsbVolumes` | `String open(int fd, String device)`, `void close(String rootId)` |
-//! | `MainActivity` | `String status()` |
-//! | `Provider` | `Cursor roots(String[] projection)`, `Cursor document(String id, String[] projection)`, `Cursor children(String id, String[] projection)`, `long open(String id, String mode)`, `int read(String id, long offset, int size, byte[] data)`, `boolean isChild(String parentId, String id)` |
-//! | `DebugImageActivity` (debug builds only: the feature `debug-image`) | `String openImage(String filesDir, String name)` |
+//! The app's hand-written JNI calls: jni-boundary.md (*The calls*, decision E2) names each, what
+//! it does and what it throws. Each function here is one call into [`api`] and back; its doc gives
+//! the `static native` Java method it implements. A panic on the calling thread is caught here
+//! ([`caught`]) and poisons the engine (tools/android-glue).
 
 use std::ffi::CStr;
 #[cfg(any(target_os = "android", target_os = "linux"))]
