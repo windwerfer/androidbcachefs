@@ -187,7 +187,7 @@ owner: 1, 2 and the alternative of 5.
     **Recorded** by session D in probes/usb.md *Limits*.
 23. **nit** · `tools/block-source/Cargo.toml:7`, `src/lib.rs:4-5` · rule 4. The description says
     "FileSource, a regular file read-only" and the crate doc calls `usb` "the start of the USB
-    source"; the USB source is complete. (D)
+    source"; the USB source is complete. (D) **Fixed** by session D.
 
 ### Java (tools/app)
 
