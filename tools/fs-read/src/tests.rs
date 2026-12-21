@@ -97,6 +97,15 @@ fn pieces_cover_any_range() {
 }
 
 #[test]
+fn pieces_near_the_end_of_the_offsets_do_not_overflow() {
+    for block in [512, 4096] {
+        for len in [0, 1, 4096, MIB + 1] {
+            check_cover(u64::MAX - len, u64::MAX, block);
+        }
+    }
+}
+
+#[test]
 fn no_source_is_named_as_such() {
     let err = open_engine(&[], None)
         .err()

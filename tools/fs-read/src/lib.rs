@@ -280,7 +280,7 @@ fn pieces(offset: u64, end: u64, block: u64) -> impl Iterator<Item = Piece> {
             return None;
         }
         let start = pos - pos % block;
-        let stop = end.min(start + MAX_IO_SIZE as u64);
+        let stop = end.min(start.saturating_add(MAX_IO_SIZE as u64));
         let piece = Piece {
             start,
             len: (stop - start).next_multiple_of(block) as usize,
