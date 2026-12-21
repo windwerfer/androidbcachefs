@@ -76,16 +76,16 @@ use with the USB OTG MVP (roadmap goal 5).
 ## Checks
 
 On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`) lists the
-smoke image's root (`FLAG_LOCAL_ONLY` only) and every document (flags 0, MIME, size, bytes; the
-symlink shown as its target), refuses mode `"w"`, checks `isChildDocument`'s answer for every
-document against each directory above it, itself, its siblings and ids that are not ours, and
-checks the unplugged and the locked (encrypted) root and closed roots' documents, and the image
-closed and opened again: a read through a handle of the first open fails, the same id opens anew;
-on the links image (`make-test-image.sh --kind links`) each symlink to a directory (direct,
-chained, to the root) by its target's id and children, and the broken, escaping, absolute and
-looping ones left out. Unit tests in `registry.rs` cover hard links and a loop, in `resolve.rs`
-the symlink rules. `scripts/android-build.sh` checks that both APKs'
-manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
+smoke image's root (flags 18: `FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD`) and every document (flags
+0, MIME, size, bytes; the symlink shown as its target), refuses mode `"w"`, checks
+`isChildDocument`'s answer for every document against each directory above it, itself, its siblings
+and ids that are not ours, and checks the unplugged and the locked (encrypted) root and closed
+roots' documents, and the image closed and opened again: a read through a handle of the first open
+fails, the same id opens anew; on the links image (`make-test-image.sh --kind links`) each symlink
+to a directory (direct, chained, to the root) by its target's id and children, and the broken,
+escaping, absolute and looping ones left out. Unit tests in `registry.rs` cover hard links and a
+loop, in `resolve.rs` the symlink rules. `scripts/android-build.sh` checks that both APKs' manifests
+guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
 
 On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
 (owner decision 2026-12-20, option A): the root's flags, every document walked and read against
@@ -97,6 +97,7 @@ image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-21 | factual correction (review-goal5 26) | *Checks*: the image test lists the root with flags 18, as *Roots* says |
 | 2026-12-21 | "a symlink to a directory opens as its target" (owner, 2026-12-21, Q2 = a) | *Documents*: a symlink to a directory carries its target's id; *Trees*: below the target's directories; *Checks*: the links image |
 | 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *Documents*: ids stable across replug and app restart; *Failure*: descriptors of an earlier open fail after replug, a new open works; *Checks*: the reopen test |
 | 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | Root flags 18; *Trees* (new): what `isChildDocument` answers and how; *Checks*: the host test's tree checks and the tablet self-check |
