@@ -67,3 +67,28 @@ contacting upstream; the canary script is built now and runs locally.
   lint, `cargo test` in tools/ (158 passed, 2 ignored), android-check, android-build (Android lint
   no issues), host-smoke, docs-check all exit 0. The fixes of A and B have not run on the tablet
   (`Provider.release` runs only there); G26 closed.
+
+### 6. Minimal GUI
+Owner decision 2026-12-20 ([decisions](docs/agents/decisions.md), "after goal 5"). The gate
+commands are set by the goal 6 plan, not yet written.
+- [ ] The app shows each volume's filesystem status: clean or damaged.
+- [ ] It names an NTFS or exFAT filesystem or a partition table on the stick, if this is small;
+  otherwise this becomes a roadmap item of its own. Detection only: reading other filesystems is
+  no goal.
+- [ ] The log and the errors can be exported.
+- [ ] A settings gear at the top right.
+- [ ] A button opens the volume in the system file picker.
+
+### Beside goal 6
+- [ ] Partition tables ([gaps](docs/gaps.md) G27): the MVP reads whole-disk sticks only (E6);
+  read-only MBR and GPT parsing comes later.
+- The stick belongs to the app (G30): the app takes over the stick and detaches the kernel's
+  usb-storage driver from it; no NotificationListenerService in the MVP (owner decision
+  2026-12-20). `tools/block-source` unbinds the kernel's driver when it claims the interface
+  (`usbfs.rs`); no new work is planned for this.
+- [ ] Shared test images: the generator moves to the shared repository
+  `windwerfer/bcachefs-test-images` (made by the winbcachefs project). Our
+  `scripts/make-test-image.sh` kinds map to its rows: smoke to `smoke`, compressed to
+  `smoke-zstd`, encrypted to `smoke-encrypted`, many to `smoke-many`, usb-stick to `usb-stick`
+  (`links` has no row yet). Adopted later, by its own session.
+- If the owner formats the test stick again, it is made 5 GB ([usb-stick](docs/usb-stick.md)).

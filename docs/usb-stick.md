@@ -54,6 +54,8 @@ sudo ./bcachefs format --fs_label=abfs-usb-stick --source=tree /dev/sdX
 sync                                        # then unplug
 ```
 
+- If the stick is formatted again, it is made 5 GB (owner decision 2026-12-20); how is the
+  owner's call, and this procedure is updated with it.
 - The stick of E12 shows in `lsblk` as about 58.6G (62,914,560,000 bytes; `lsblk` counts GiB).
   Any other size means another disk: stop.
 - The whole disk, no partition table (decision E6); no mount is needed.

@@ -319,7 +319,8 @@ Withdrawn: it concerned tooling outside this repository.
   contract had no code and no check. Related: G21 (one owner of the work; protected entry points).
 
 ## G27: partition tables are not read
-- **Status:** open, needs owner (plan-goal5 E6).
+- **Status:** open, on the roadmap beside goal 6 (owner decision 2026-12-20: the MVP reads
+  whole-disk sticks only, E6).
 - A source is read from byte 0 as one filesystem. A stick with an MBR or GPT and bcachefs in a
   partition is not found. Needs read-only MBR and GPT parsing as a source over a byte range.
 
@@ -338,7 +339,8 @@ Withdrawn: it concerned tooling outside this repository.
   Vold lists the whole-disk bcachefs stick (`disk:8,48`) but makes no volume for it, and
   `UsbHostManager` logs its removal on unplug. The owner saw no setup or format notification
   when it was plugged in (observation, not a log line: the runs started with the stick in).
-  Other Android versions and vendors are not measured.
+  Other Android versions and vendors are not measured. Owner decision 2026-12-20: the app takes
+  over the stick and detaches usb-storage; no NotificationListenerService in the MVP.
 - The system's own handling of a mass-storage device (the kernel driver, vold, a "set up" or
   format notification) is outside our app. The owner's test stick must never be set up or formatted
   by the system; the procedure in plan-goal5 3.4 says so.
