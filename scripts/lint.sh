@@ -3,8 +3,8 @@
 # The lint gate: rustfmt (`cargo fmt --check`, tools/rustfmt.toml) and clippy on the tools/
 # workspace (every target, warnings are errors; abfs-app once more with its feature debug-image),
 # and shellcheck on scripts/*.sh (also its optional require-double-brackets: tests use [[ ]]).
-# shellcheck (GPL-3.0, a development tool, never shipped) is downloaded once at a pinned sha256
-# into $ABFS/toolchain, for Linux x86_64 only.
+# The shellcheck binary (GPL-3.0, a development tool, never shipped) is downloaded once at a
+# pinned sha256 into $ABFS/toolchain, for Linux x86_64 only.
 # usage: scripts/lint.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
