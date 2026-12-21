@@ -130,6 +130,11 @@ impl Tree for VolTree<'_> {
     }
 }
 
+/// The error of a call that needs the locked volume @title open.
+fn locked(title: &str) -> AppError {
+    AppError::new(Kind::KeyNeeded, format!("{title}: {LOCKED}"))
+}
+
 fn stat(vol: &Volume, inum: SubvolInum) -> Result<Stat> {
     vol.stat(inum).map_err(|e| AppError::fs(&e, Kind::Io))
 }
@@ -144,15 +149,14 @@ impl Open {
     }
 
     fn vol(&mut self) -> Result<&mut Volume> {
-        let title = &self.title;
-        self.vol
-            .as_mut()
-            .ok_or_else(|| AppError::new(Kind::KeyNeeded, format!("{title}: {LOCKED}")))
+        self.vol.as_mut().ok_or_else(|| locked(&self.title))
     }
 
     /// The inode @inum names on the way to its data: itself, or a symlink's target.
     fn shown(&mut self, inum: SubvolInum) -> Result<Option<(SubvolInum, Stat)>> {
-        let vol = self.vol()?;
+        let Some(vol) = self.vol.as_mut() else {
+            return Err(locked(&self.title));
+        };
         let st = stat(vol, inum)?;
         match st.kind {
             Ino::Dir | Ino::File => Ok(Some((inum, st))),
@@ -168,9 +172,8 @@ impl Open {
                         else {
                             return Ok(None);
                         };
-                        let vol = self.vol.as_mut().expect("checked above");
                         let mut tree = VolTree {
-                            vol,
+                            vol: &mut *vol,
                             known: &mut self.known,
                         };
                         let t = resolve::resolve(&mut tree, dir, inum)?;
@@ -179,7 +182,7 @@ impl Open {
                     }
                 };
                 match target {
-                    Some((t, _)) => Ok(Some((t, stat(self.vol()?, t)?))),
+                    Some((t, _)) => Ok(Some((t, stat(vol, t)?))),
                     None => Ok(None),
                 }
             }
