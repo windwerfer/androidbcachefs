@@ -14,11 +14,6 @@ all-features = true
 yanked = "warn"
 unmaintained = "none"
 unsound = "all"
-# Each one is in docs/gaps.md G34 with the way out; drop it when the lock moves past it.
-ignore = [
-    { id = "RUSTSEC-2026-0385", reason = "ctutils 0.4.2 is upstream's pin; tools-sync.sh keeps tools/ on it (G34)" },
-    { id = "RUSTSEC-2026-0486", reason = "rustix 1.1.4 is upstream's pin; tools-sync.sh keeps tools/ on it (G34)" },
-]
 
 [licenses]
 allow = [

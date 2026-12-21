@@ -1,9 +1,8 @@
 # Reusable supply-chain checks. Called from CI (every push and PR) and from
 # Build (artifacts are not produced unless this passes). Also runs weekly so
 # new advisories against existing pins are caught without a lockfile change.
-# The advisories ignored below are upstream's pins, which tools/ must repeat
-# (scripts/tools-sync.sh); each is in docs/gaps.md G34 with the way out. Any
-# other advisory fails.
+# No advisory is ignored: patch 0010 moves upstream's lockfile past the ones it
+# pinned (docs/gaps.md G34), and tools/ repeats it (scripts/tools-sync.sh).
 name: Audit
 
 on:
@@ -37,13 +36,11 @@ jobs:
       # Default cargo-audit: fail on vulnerabilities, warn (do not fail) on
       # yanked, unmaintained and unsound advisories.
       - name: cargo audit (tools/ lockfile)
-        run: cargo audit -f tools/Cargo.lock --ignore RUSTSEC-2026-0385
-      # Upstream's lockfile as the series leaves it (patches/). serde_json is
-      # upstream's CLI only, which host-smoke.sh builds to write test images.
+        run: cargo audit -f tools/Cargo.lock
+      # Upstream's lockfile as the series leaves it (patches/): it also holds
+      # upstream's CLI, which host-smoke.sh builds to write test images.
       - name: cargo audit (bcachefs-tools lockfile)
-        run: >
-          cargo audit -f bcachefs-tools/Cargo.lock --ignore RUSTSEC-2026-0385
-          --ignore RUSTSEC-2026-0649 --ignore RUSTSEC-2026-0650 --ignore RUSTSEC-2026-0659
+        run: cargo audit -f bcachefs-tools/Cargo.lock
 
   # tools/ links bcachefs-tools/fs by path, so its graph exists only once the
   # patch series is applied. Policy: tools/deny.toml.

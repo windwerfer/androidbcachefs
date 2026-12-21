@@ -65,7 +65,7 @@ Withdrawn: it concerned tooling outside this repository.
   `build.yml` (android-ndk.sh, android-check.sh, android-build.sh; the two APKs uploaded),
   `sonarcloud.yml` (`scripts/sonar-reports.sh`: clippy JSON and lcov of `tools/`), `codeql.yml`
   (Rust, Java, Python, Actions; `bcachefs-tools/` ignored), `audit.yml` (cargo audit on both
-  lockfiles, cargo deny on `tools/` by `tools/deny.toml`; ignores in G34),
+  lockfiles, cargo deny on `tools/` by `tools/deny.toml`; no advisory ignored since G34),
   `dependency-review.yml`; `sonar-project.properties`; badges in README.md. Checked locally only:
   actionlint 1.7.12 with shellcheck 0.10.0 (no errors), cargo audit and cargo deny as the
   workflows run them (exit 0), `sonar-reports.sh`. Not covered: the Android smoke tests (tablet
@@ -370,8 +370,11 @@ Withdrawn: it concerned tooling outside this repository.
   *Trees*: today the link's target's entries are below the target's directories only).
 
 ## G34: advisories in the engine's pinned crates
-- **Status:** open (found by `cargo audit` and `cargo deny` in session g9-ci-sonarcloud,
-  2026-12-20); the hosted audit ignores exactly these, each by id, and fails on any other.
+- **Status:** closed 2026-12-21 by 67459e6 (patch 0010 and `tools/Cargo.lock`: ctutils 0.4.4,
+  rustix 1.1.6, serde_json 1.0.157; owner decision that day) and the commit that dropped the
+  ignores from `tools/deny.toml` and `.github/workflows/audit.yml`. `cargo audit` on both
+  lockfiles and `cargo deny` on `tools/` pass with no ignore ([works](works.md#ci)). Found by
+  `cargo audit` and `cargo deny` in session g9-ci-sonarcloud, 2026-12-20. As it was:
 - `tools/Cargo.lock` and `bcachefs-tools/Cargo.lock` (upstream 66f0d49 plus `patches/`) pin
   ctutils 0.4.2 (`RUSTSEC-2026-0385`, non-constant-time mask generation; fixed in 0.4.4) and
   rustix 1.1.4 (`RUSTSEC-2026-0486`, unsound, a warning for cargo audit; fixed in 1.1.6).

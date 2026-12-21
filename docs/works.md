@@ -146,6 +146,7 @@ newer upstream. Not proved: a scheduled canary; it runs when a session runs it.
 | Fact | Command | Where, when |
 |---|---|---|
 | The local CI runner runs the 7 gates of [AGENTS.md](../AGENTS.md#3-gates) that need no device and stops at the first failure: "passed: 7 gates" | `scripts/ci.sh` (exit 0, log `/var/tmp/abfs/logs/ci-goal4-fix-e.log`) | dev container, 2026-12-19, at d76d41d |
+| No advisory is ignored: `cargo audit` on `tools/Cargo.lock` and on `bcachefs-tools/Cargo.lock` (patch 0010 applied) exits 0 with warnings only (unmaintained paste, chrono; yanked clipboard-win), and `cargo deny` 0.22.3 on `tools/` says "advisories ok, bans ok, licenses ok, sources ok" (G34) | `cargo audit -f tools/Cargo.lock`; `cargo audit -f bcachefs-tools/Cargo.lock`; `cd tools && cargo deny --all-features --locked check advisories bans licenses sources` (logs `/var/tmp/abfs/logs/g34-audit.log`, `g34-deny.log`) | dev container, 2026-12-21, at 67459e6 with the ignores removed |
 
 Hosted CI (GitHub Actions, `.github/workflows/`, owner decision 2026-12-20) is written but has
 not run on GitHub yet: nothing here is proved by it ([gaps](gaps.md) G9).
