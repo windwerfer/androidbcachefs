@@ -1,6 +1,6 @@
 # DocumentsProvider contract
 
-> **Status:** draft · **Last updated:** 2026-12-20
+> **Status:** draft · **Last updated:** 2026-12-21
 
 Other apps see a bcachefs disk only through our `DocumentsProvider`, in the system file picker and
 in any app that uses the Storage Access Framework. This contract fixes what they see. It comes into
@@ -18,8 +18,10 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Documents
 
-- A document id is stable while the filesystem is open: built from the root and the engine's own
-  identity of the file (subvolume and inode), not from a list position.
+- A document id is stable: built from the root and the engine's own identity of the file
+  (subvolume and inode), not from a list position, and the same after the disk is unplugged and
+  plugged in again and after the app restarts, so an app may keep it as a saved location (owner,
+  2026-12-21).
 - Columns: display name, MIME type (from the name's extension by a table in Rust, without regard to
   case, `application/octet-stream` if unknown; `Document.MIME_TYPE_DIR` for a directory), size, last
   modified (the file's mtime), flags.
@@ -59,7 +61,9 @@ use with the USB OTG MVP (roadmap goal 5).
 
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
 - After the disk is unplugged, open descriptors fail every further read with an IO error, the root
-  disappears, and queries on its documents throw `FileNotFoundException`.
+  disappears, and queries on its documents throw `FileNotFoundException`. A descriptor opened before
+  the unplug keeps failing after the same disk is plugged in again; `openDocument` of the same id
+  then returns a new descriptor that reads.
 - An encrypted filesystem whose key has not been given shows its root with no children until the
   user enters the key in our app; the provider never asks for a key itself.
 
@@ -69,7 +73,8 @@ On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-sm
 smoke image's root (`FLAG_LOCAL_ONLY` only) and every document (flags 0, MIME, size, bytes; the
 symlink shown as its target), refuses mode `"w"`, checks `isChildDocument`'s answer for every
 document against each directory above it, itself, its siblings and ids that are not ours, and
-checks the unplugged and the locked (encrypted) root and closed roots' documents. Unit tests in
+checks the unplugged and the locked (encrypted) root and closed roots' documents, and the image
+closed and opened again: a read through a handle of the first open fails, the same id opens anew. Unit tests in
 `registry.rs` cover hard links and a loop. `scripts/android-build.sh` checks that both APKs'
 manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
 
@@ -83,6 +88,7 @@ image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *Documents*: ids stable across replug and app restart; *Failure*: descriptors of an earlier open fail after replug, a new open works; *Checks*: the reopen test |
 | 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | Root flags 18; *Trees* (new): what `isChildDocument` answers and how; *Checks*: the host test's tree checks and the tablet self-check |
 | 2026-12-20 | E7 (owner, 2026-12-19); factual correction | Symlinks: "inside the same filesystem" made exact (relative, below the root, at most 40 links); MIME by a table in Rust; *Checks*: the host test and the build's checks, the tablet runs still to come |
 | 2026-12-15 | "the contracts, first version" | First version |

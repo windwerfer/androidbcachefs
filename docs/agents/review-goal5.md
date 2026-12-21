@@ -47,7 +47,9 @@ owner: 1, 2 and the alternative of 5.
    need a line); (b) `Provider.open` returns a handle that `Provider.read` takes and a new
    `release` call frees in `ProxyRead.onRelease` (jni-boundary change, more Java). Test: the image
    test closes the root, opens the image again, and checks that an id and a read of the first open
-   fail and the new ones work. (A)
+   fail and the new ones work. (A) **Fixed** in c23544b (owner: option (b), 2026-12-21): handles
+   bound to the volume's open (`Registry::open_document`, `read`, `release`), `Provider.release`
+   from `ProxyRead.onRelease`; ids unchanged.
 
 ## Findings: should fix
 
@@ -214,7 +216,7 @@ owner: 1, 2 and the alternative of 5.
 27. **nit** · `tools/app/rust/tests/image.rs` · test coverage. No test opens the same filesystem
     twice in one process (finding 1) or a filesystem with its key in the clear (finding 3); both
     belong to those fixes. (A, C) The key-in-the-clear half **Fixed** in c1986f6
-    (`check_clear_key`); the reopen half is session A's.
+    (`check_clear_key`); the reopen half **Fixed** in c23544b (`check_reopen`).
 
 ## Not findings
 
@@ -256,7 +258,7 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 | C | `g5-fix-fs-read`: key decision, lookup, registry nits | 3, 4, 7, 8, 10, 15; 9, 16, 17 recorded | no | **Done** 2026-12-21: `read_super` and `key_for` share one predicate; `Volume::lookup`; fs-read and app tests |
 | D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | **Done** 2026-12-21: more than one configuration refused in `find_bot`; 22 recorded in probes/usb.md |
 | E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | **Done** 2026-12-21: `Errno` from the engine; `open_usb` kind tests on regular files and a directory |
-| A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | contract lines in documents-provider and jni-boundary; image test reopens |
+| A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | **Done** 2026-12-21: option (b), handles bound to the volume's open; image test reopens |
 | B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | a symlink to a directory in a test tree; closes G33 |
 | F | `g5-fix-java-docs` | 24-26 | no | Android lint in android-build.sh; documents-provider *Checks* line |
 

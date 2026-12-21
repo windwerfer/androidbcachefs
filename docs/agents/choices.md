@@ -5,6 +5,17 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session g5-fix-replug
+
+- **A stale handle is `Gone`, an unknown one `NotFound`** (owner Q1 = b): a handle stays in the
+  registry until `release`, not dropped when its volume closes, so a read after the unplug says the
+  volume was closed ("open the document again") rather than "not open". Both reach the reading app
+  as EIO. A volume open carries a process-wide serial that is never reused, so the same UUID opened
+  again is another open.
+- **`Provider.open` returns `long[]` `{handle, size}`**: one call, no Java class for the pair; a
+  handle that cannot reach Java (array allocation fails) is released in Rust, and Java releases it
+  when `openProxyFileDescriptor` throws. `Provider.release` throws nothing (`onRelease` may not).
+
 ## 2026-12-21: taken by session g5-fix-errno-jni
 
 - **The kind of a bad Java string depends on where it comes from** (review-goal5 finding 12): a

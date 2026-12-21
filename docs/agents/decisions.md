@@ -6,6 +6,19 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-21: document handles bound to the volume's open (review-goal5 Q1 = b)
+
+Owner decision (Thomas, given in the brief of session g5-fix-replug), for review-goal5 finding 1
+(a descriptor of an unplugged stick read again after replug, possibly another file's bytes):
+option (b). Document ids stay stable (`UUID:subvol:inum`, no open generation). `Provider.open`
+returns a handle bound to the current open of the volume, `Provider.read` takes that handle, and a
+new `Provider.release` call frees it from `ProxyRead.onRelease`. When the volume closes (unplug),
+every handle of that open fails for good, also after the same stick is plugged in again; a new
+`openDocument` of the same id after replug works. [jni-boundary.md](../contracts/jni-boundary.md)
+and [documents-provider.md](../contracts/documents-provider.md) change to match. Reason: apps such
+as Total Commander store a root or document id as a saved location, and that location must still
+work after the stick is unplugged and plugged in again, and after the app restarts.
+
 ## 2026-12-20: hosted CI on GitHub, SonarCloud, README badges (G9)
 
 Owner decision (Thomas, given in the brief of session g9-ci-sonarcloud): the repository
