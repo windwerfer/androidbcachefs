@@ -275,8 +275,10 @@ impl Usbfs {
         timeout: Duration,
     ) -> Result<usize, TransferError> {
         chunked(len, timeout, Instant::now, |offset, n, left| {
-            // SAFETY: @offset + @n is within @len, so the piece is within @data.
-            unsafe { self.bulk_piece(ep, data.cast::<u8>().add(offset).cast(), n, left) }
+            // SAFETY: @offset is at most @len (`chunked`): inside @data or one past its end.
+            let piece = unsafe { data.cast::<u8>().add(offset) }.cast();
+            // SAFETY: @offset + @n is within @len, so the piece's @n bytes are inside @data.
+            unsafe { self.bulk_piece(ep, piece, n, left) }
         })
     }
 

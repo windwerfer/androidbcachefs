@@ -179,7 +179,7 @@ owner: 1, 2 and the alternative of 5.
     (D) **Fixed** by session D: `control_length`, tested.
 21. **nit** · `usbfs.rs:272-275` · rule 1 (*Overly broad `unsafe`*). One `unsafe` block holds the
     pointer arithmetic (`add(offset)`) and the call of `bulk_piece`. Fix: two blocks, each with its
-    `SAFETY` line. (D)
+    `SAFETY` line. (D) **Fixed** by session D.
 22. **nit** · `usbfs.rs:235-246, 424-438` · not measured. The kernel's driver unbound by
     `USBDEVFS_DISCONNECT` is never bound again: not when the claim then fails, not on drop. The
     stick has no kernel driver until it is plugged in again (probes/usb.md saw vold's "disk with no
