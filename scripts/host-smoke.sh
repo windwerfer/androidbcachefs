@@ -293,8 +293,9 @@ kind usb-stick
 # The app's calls (tools/app/rust, plan-goal5 S7) on the smoke image through a FileSource and a
 # USB stick of 512- and 4096-byte blocks: roots, documents and children in their projection,
 # every file read through open and read, the symlink shown as its target, a write mode refused,
-# an unplugged stick gone, the encrypted image as a locked root, and its copy with the key in the
-# clear opened and read (tools/app/rust/tests/image.rs).
+# an unplugged stick gone, the image closed and opened again (an old handle gone, the same id read
+# anew), the encrypted image as a locked root, and its copy with the key in the clear opened and
+# read (tools/app/rust/tests/image.rs).
 APP_LOG=$ABFS/images/app.log
 if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
     cargo test --locked --release --quiet -p abfs-app --test image -- --ignored --nocapture) \
