@@ -2,6 +2,13 @@
 
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
+## A comment line starting with `# shellcheck` is a directive
+- **Seen:** 2026-12-21, `scripts/ci.sh` at bedc9f4: lint failed with SC1073 "Couldn't parse this
+  shellcheck directive" on `scripts/lint.sh` line 6, a rewrapped prose comment.
+- **Cause:** shellcheck reads any comment line whose first word is `shellcheck` as a directive.
+- **Fix:** start such a line with another word ("The shellcheck binary ...", c.f. the lint.sh
+  header); run shellcheck after the last edit to a script, not before it.
+
 ## Gradle refuses the runner's SDK beside ours
 - **Seen:** 2026-12-20, hosted Build at 10cde70: `:app:compileDebugJavaWithJavac` failed with
   "Several environment variables and/or system properties contain different paths to the SDK"
