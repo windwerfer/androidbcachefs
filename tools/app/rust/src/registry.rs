@@ -455,6 +455,8 @@ impl Registry {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use bcachefs_kernel::os::block_source::{check_geometry, check_range};
+
     use super::*;
 
     fn ino(inum: u64) -> SubvolInum {
@@ -521,8 +523,9 @@ mod tests {
             512
         }
 
-        fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> std::result::Result<(), SourceError> {
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::result::Result<(), SourceError> {
             self.reads.fetch_add(1, Ordering::Relaxed);
+            check_range(self.size(), offset, buf.len())?;
             if self.gone {
                 Err(SourceError::Gone)
             } else {
@@ -537,6 +540,7 @@ mod tests {
             gone,
             reads: AtomicUsize::new(0),
         });
+        check_geometry(source.size(), source.logical_block_size()).expect("a valid source");
         let open = Open {
             uuid: [7; 16],
             title: "t".into(),

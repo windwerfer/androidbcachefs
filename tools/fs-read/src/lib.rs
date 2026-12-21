@@ -292,6 +292,24 @@ fn pieces(offset: u64, end: u64, block: u64) -> impl Iterator<Item = Piece> {
     })
 }
 
+/// The engine's answer @looked to a lookup of @name in the directory @dir: the inode, None if
+/// the directory has no such entry (`ENOENT_str_hash_lookup`), or the error. Any other error,
+/// another ENOENT among them (an entry whose inode is missing), is an error.
+fn found(
+    looked: std::result::Result<SubvolInum, BchError>,
+    dir: SubvolInum,
+    name: &OsStr,
+) -> Result<Option<SubvolInum>> {
+    match looked {
+        Ok(inum) => Ok(Some(inum)),
+        Err(e) if e.matches(Errcode::ENOENT_str_hash_lookup) => Ok(None),
+        Err(e) => Err(Error::engine(
+            format!("lookup of {name:?} in {}:{}", dir.subvol, dir.inum),
+            e,
+        )),
+    }
+}
+
 /// A filesystem opened read-only through the engine, and its one read buffer.
 pub struct Volume {
     fs: OpenFs,
@@ -438,14 +456,7 @@ impl Volume {
     /// name's hash, without reading the directory.
     pub fn lookup(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<SubvolInum>> {
         let hash = self.dir_hash(dir)?;
-        match dirent::lookup(self.engine(), dir, &hash, name) {
-            Ok(inum) => Ok(Some(inum)),
-            Err(e) if e.matches(Errcode::ENOENT_str_hash_lookup) => Ok(None),
-            Err(e) => Err(Error::engine(
-                format!("lookup of {name:?} in {}:{}", dir.subvol, dir.inum),
-                e,
-            )),
-        }
+        found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)
     }
 
     /// @buf filled from the bytes @offset.. of @inum, whose inode is @bi, up to @end; the number
