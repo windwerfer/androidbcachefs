@@ -22,7 +22,7 @@ thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
 }
 
-/// The last failure of an open, for the status text.
+/// The failure of the last open, for the status text: none once an open succeeds.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// @f on the registry, on the engine thread; a panic there is `Internal` and poisons the engine.
@@ -33,11 +33,15 @@ fn on_engine<T: Send + 'static>(
         .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
 }
 
-/// @result, its error remembered for the status text.
+/// @result of a step of an open, its outcome remembered for the status text: see [`noted`].
 fn remembered<T>(result: Result<T>) -> Result<T> {
-    if let Err(e) = &result {
-        *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
-    }
+    noted(&LAST_ERROR, result)
+}
+
+/// @result, its error kept in @slot, or @slot emptied if it is Ok: a step that succeeds clears
+/// an earlier open's failure, and the open's last step leaves its own outcome.
+fn noted<T>(slot: &Mutex<Option<String>>, result: Result<T>) -> Result<T> {
+    *slot.lock().unwrap_or_else(|p| p.into_inner()) = result.as_ref().err().map(|e| e.to_string());
     result
 }
 
@@ -209,6 +213,16 @@ mod tests {
         for good in ["smoke.img", "..img", "a b.img"] {
             check_image_name(good).unwrap();
         }
+    }
+
+    #[test]
+    fn a_failure_is_kept_until_a_success() {
+        let slot = Mutex::new(None);
+        let e = noted::<()>(&slot, Err(AppError::new(Kind::Io, "first"))).unwrap_err();
+        assert_eq!(e.kind, Kind::Io);
+        assert_eq!(slot.lock().unwrap().as_deref(), Some("Io: first"));
+        assert_eq!(noted(&slot, Ok(3)).unwrap(), 3);
+        assert_eq!(*slot.lock().unwrap(), None);
     }
 
     #[test]

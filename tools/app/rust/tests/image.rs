@@ -176,6 +176,8 @@ fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
 fn check_smoke(device: &str, dev: NamedSource, tree: &Path) {
     let root = api::open_source(dev, device.to_string()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(root, SMOKE_ROOT);
+    // The open before this one failed (below, on the second and later calls): an open clears it.
+    assert!(!api::status().contains("Last failure"), "{}", api::status());
     let roots = rows(&api::roots(None).unwrap());
     assert_eq!(roots.len(), 1, "{device}: one root");
     assert_eq!(text(&roots[0], "title"), SMOKE_LABEL);
@@ -222,6 +224,7 @@ fn check_smoke(device: &str, dev: NamedSource, tree: &Path) {
     )
     .expect_err("the same filesystem twice");
     assert_eq!(e.kind, Kind::Unsupported, "{e}");
+    assert!(api::status().contains("Last failure"), "{}", api::status());
 
     api::close(root.clone()).unwrap();
     assert!(api::roots(None).unwrap().rows.is_empty(), "closed");
