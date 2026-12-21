@@ -53,6 +53,17 @@ contacting upstream; the canary script is built now and runs locally.
   ([works](docs/works.md#upstream-canary)).
 
 ### 5. USB OTG read-only MVP
-- [ ] A normal app reads a bcachefs USB OTG disk through the Android USB host API (SCSI over USB
+- [x] A normal app reads a bcachefs USB OTG disk through the Android USB host API (SCSI over USB
   bulk, in Rust) and shows it to other apps through the
-  [DocumentsProvider](docs/contracts/documents-provider.md), read-only.
+  [DocumentsProvider](docs/contracts/documents-provider.md), read-only. On the owner's tablet
+  ([works](docs/works.md#usb-smoke-test)): `usb-smoke.sh` walk and unplug passed 2026-12-20
+  09:36Z and 09:38Z (15 entries equal to the stick's manifest, the pull a clean error);
+  `usb-provider-smoke.sh --phase image` exit 0 12:03Z and `--phase both` exit 0 12:27Z on the
+  owner's stick ([works](docs/works.md#provider-smoke-test): root flags 18, 15 entries walked and
+  read through the provider equal, every write mode refused, the root gone after the unplug).
+  Review S10 (E13) in [review-goal5](docs/agents/review-goal5.md), 27 findings settled by
+  2026-12-21: fixed (A c23544b, B 9a559b2, C, D, E, F dda1933), 16 and 17 as gaps G35 and G20, 9
+  and 22 as the findings asked. After the fixes, in the dev container on 2026-12-21 at dda1933:
+  lint, `cargo test` in tools/ (158 passed, 2 ignored), android-check, android-build (Android lint
+  no issues), host-smoke, docs-check all exit 0. The fixes of A and B have not run on the tablet
+  (`Provider.release` runs only there); G26 closed.

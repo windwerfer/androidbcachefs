@@ -310,13 +310,13 @@ Withdrawn: it concerned tooling outside this repository.
   only the root subvolume's tree is tested (G19).
 
 ## G26: no app and no DocumentsProvider
-- **Status:** fix in progress (goal 5): the Rust side is built (plan-goal5 S7, `tools/app/rust`,
-  tested on the host below JNI); the Java side and both APKs are built (S8, `tools/app`); on the
-  tablet (S9) the provider passed on the debug image root and on the owner's stick
-  (`usb-provider-smoke.sh --phase both` exit 0, 2026-12-20, [works](works.md#provider-smoke-test)).
-  Closing it is for the S10 review.
-- Only the smoke app exists. The [documents-provider](contracts/documents-provider.md) contract
-  has no code and no check. Related: G21 (one owner of the work; protected entry points).
+- **Status:** closed (session g5-fix-java-docs, 2026-12-21, goal 5 checked): the app
+  (`tools/app`, Rust in `tools/app/rust`, minimal Java) shows a USB stick through the
+  DocumentsProvider; on the tablet `usb-provider-smoke.sh --phase both` exit 0, 2026-12-20
+  ([works](works.md#provider-smoke-test)); review-goal5's 27 findings settled. The fixes of
+  review-goal5 A (document handles) and B (symlinks to directories) are proved on the host only.
+- Was: only the smoke app existed; the [documents-provider](contracts/documents-provider.md)
+  contract had no code and no check. Related: G21 (one owner of the work; protected entry points).
 
 ## G27: partition tables are not read
 - **Status:** open, needs owner (plan-goal5 E6).
