@@ -16,6 +16,18 @@ over USB bulk) and the app's logic, with egui for the real UI; no Kotlin; minima
 Android requires it (Activity, USB permission, DocumentsProvider entry points), joined over JNI
 (uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [README.md](README.md).
 
+## Start here (a fresh session, any CLI)
+
+1. Read this file, then [HANDOFF.md](HANDOFF.md), [ROADMAP.md](ROADMAP.md),
+   [decisions.md](docs/agents/decisions.md) (its *standing rules* entry of 2026-12-21: push,
+   tablet, upstream, what waits for the owner's go) and the [contracts](docs/contracts/README.md).
+2. Work on what the brief names, else on what HANDOFF's next step says (section 8).
+3. End every session by updating HANDOFF.md (done, state, exact next step) and, for an owner
+   decision the brief gives, decisions.md.
+
+The repository carries every plan, decision and rule. Material for one particular bot or
+launcher (quota rules, launchers, session transcripts) stays out of it.
+
 ## Orientation, in this order
 
 | Read | Why |
@@ -123,7 +135,8 @@ green, say so in your final message, and stop.
 
 Ask before: any write to a real device; a change to a contract or to decisions.md beyond what the
 brief asks; a new dependency or licence question; contacting upstream; any release; spending money;
-destructive git. Everything else: decide, record the choice in HANDOFF.md, keep going.
+destructive git; anything the standing rules of [decisions.md](docs/agents/decisions.md)
+(2026-12-21) defer to the owner's go, such as moving the upstream pin. Everything else: decide, record the choice in HANDOFF.md, keep going.
 
 ## 6. Definition of done (one session)
 
