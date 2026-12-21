@@ -21,6 +21,7 @@ use std::ptr;
 
 use abfs_android_glue::jni::{from_java, to_java};
 use abfs_android_glue::{Priority, log};
+use bcachefs_kernel::util::errno::Errno;
 use jni_sys::{
     JNIEnv, jboolean, jbyte, jbyteArray, jclass, jint, jlong, jmethodID, jobject, jobjectArray,
     jsize, jstring, jvalue,
@@ -32,9 +33,6 @@ use crate::rows::{Table, Value};
 
 /// The library's logcat tag.
 const TAG: &CStr = c"abfs";
-
-/// `OsConstants.EIO`: Linux's errno 5.
-const EIO: jint = 5;
 
 /// What a call throws.
 #[derive(Clone, Copy)]
@@ -134,7 +132,9 @@ impl Env {
         let class = self.class(name)?;
         let ctor = self.method(class, c"<init>", sig)?;
         let text = self.string(msg)?;
-        let args = [jvalue { l: text }, jvalue { i: EIO }];
+        // `ErrnoException`'s errno: `OsConstants.EIO`, Linux's, from the engine.
+        let eio = jint::from(Errno::EIO.get());
+        let args = [jvalue { l: text }, jvalue { i: eio }];
         let n = if matches!(t, Throw::Errno) { 2 } else { 1 };
         let exception = self.new_object(class, ctor, &args[..n])?;
         // SAFETY: @exception is a Throwable.

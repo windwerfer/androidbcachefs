@@ -4,6 +4,7 @@
 use std::fmt;
 
 use bcachefs_kernel::os::block_source::SourceError;
+use bcachefs_kernel::util::errno::Errno;
 
 /// What kind of failure: block-source.md's kinds, then the app's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,26 +72,16 @@ pub fn source_kind(e: &SourceError) -> Kind {
 /// The kind of an errno the engine returned: the engine sees only the block source's errno
 /// (block-source.md), so `ENODEV` is `Gone` and `EACCES` is `Refused`; any other is `Io`.
 pub fn errno_kind(errno: i32) -> Kind {
-    const ENOENT: i32 = 2;
-    const EIO: i32 = 5;
-    const ENXIO: i32 = 6;
-    const ENOMEM: i32 = 12;
-    const EACCES: i32 = 13;
-    const ENODEV: i32 = 19;
-    const ENOTDIR: i32 = 20;
-    const EOPNOTSUPP: i32 = 95;
-    const ETIMEDOUT: i32 = 110;
-    const ENOKEY: i32 = 126;
+    let is = |e: Errno| errno == i32::from(e.get());
     match errno {
-        ENOENT => Kind::NotFound,
-        ENOTDIR => Kind::NotADirectory,
-        ENODEV | ENXIO => Kind::Gone,
-        EACCES => Kind::Refused,
-        ETIMEDOUT => Kind::Timeout,
-        ENOKEY => Kind::KeyNeeded,
-        EOPNOTSUPP => Kind::Unsupported,
-        ENOMEM => Kind::Internal,
-        EIO => Kind::Io,
+        _ if is(Errno::ENOENT) => Kind::NotFound,
+        _ if is(Errno::ENOTDIR) => Kind::NotADirectory,
+        _ if is(Errno::ENODEV) || is(Errno::ENXIO) => Kind::Gone,
+        _ if is(Errno::EACCES) => Kind::Refused,
+        _ if is(Errno::ETIMEDOUT) => Kind::Timeout,
+        _ if is(Errno::ENOKEY) => Kind::KeyNeeded,
+        _ if is(Errno::EOPNOTSUPP) => Kind::Unsupported,
+        _ if is(Errno::ENOMEM) => Kind::Internal,
         _ => Kind::Io,
     }
 }
@@ -98,15 +89,55 @@ pub fn errno_kind(errno: i32) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bcachefs_kernel::os::block_source::IoCause;
 
     #[test]
     fn errnos_and_source_errors_have_their_kinds() {
-        assert_eq!(errno_kind(2), Kind::NotFound);
-        assert_eq!(errno_kind(19), Kind::Gone);
-        assert_eq!(errno_kind(13), Kind::Refused);
-        assert_eq!(errno_kind(22), Kind::Io);
-        assert_eq!(source_kind(&SourceError::Gone), Kind::Gone);
-        assert_eq!(source_kind(&SourceError::Timeout), Kind::Timeout);
+        let errnos = [
+            (Errno::ENOENT, Kind::NotFound),
+            (Errno::ENOTDIR, Kind::NotADirectory),
+            (Errno::ENODEV, Kind::Gone),
+            (Errno::ENXIO, Kind::Gone),
+            (Errno::EACCES, Kind::Refused),
+            (Errno::ETIMEDOUT, Kind::Timeout),
+            (Errno::ENOKEY, Kind::KeyNeeded),
+            (Errno::EOPNOTSUPP, Kind::Unsupported),
+            (Errno::ENOMEM, Kind::Internal),
+            (Errno::EIO, Kind::Io),
+            (Errno::EINVAL, Kind::Io),
+        ];
+        for (errno, kind) in errnos {
+            assert_eq!(
+                errno_kind(i32::from(errno.get())),
+                kind,
+                "{:?}",
+                errno.name()
+            );
+        }
+        let sources = [
+            (
+                SourceError::OutOfRange {
+                    offset: 0,
+                    len: 1,
+                    size: 0,
+                },
+                Kind::OutOfRange,
+            ),
+            (
+                SourceError::Geometry {
+                    size: 1,
+                    block_size: 512,
+                },
+                Kind::Geometry,
+            ),
+            (SourceError::Io(IoCause::Os(5)), Kind::Io),
+            (SourceError::Gone, Kind::Gone),
+            (SourceError::Timeout, Kind::Timeout),
+            (SourceError::Refused, Kind::Refused),
+        ];
+        for (error, kind) in sources {
+            assert_eq!(source_kind(&error), kind, "{error:?}");
+        }
         assert_eq!(
             AppError::new(Kind::Gone, "usb:1-1: unplugged").to_string(),
             "Gone: usb:1-1: unplugged"
