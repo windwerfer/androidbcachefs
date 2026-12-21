@@ -199,15 +199,17 @@ impl Open {
         }
     }
 
-    /// @inum's row under @name, or None if it is left out (documents-provider.md, *Documents*).
+    /// @inum's row under @name, or None if it is left out (documents-provider.md, *Documents*). A
+    /// symlink to a directory carries the directory's id, so its children list (owner, Q2 = a); a
+    /// symlink to a regular file keeps its own id.
     fn row(&mut self, inum: SubvolInum, name: &[u8]) -> Result<Option<DocRow>> {
-        let Some((_, st)) = self.shown(inum)? else {
+        let Some((target, st)) = self.shown(inum)? else {
             return Ok(None);
         };
         let name = String::from_utf8_lossy(name).into_owned();
         let dir = st.kind == Ino::Dir;
         Ok(Some(DocRow {
-            document_id: self.doc_id(inum),
+            document_id: self.doc_id(if dir { target } else { inum }),
             mime: if dir { mime::DIR } else { mime::of_name(&name) },
             name,
             size: (!dir).then_some(st.size),

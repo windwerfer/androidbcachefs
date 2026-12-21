@@ -164,6 +164,54 @@ mod tests {
     }
 
     #[test]
+    fn symlinks_to_directories_resolve_to_the_directory() {
+        let dir = |links: &[(u64, u64, &str, &str)], at: u64, link: u64| {
+            resolve(&mut tree(links), ino(at), ino(link)).expect("no read fails")
+        };
+        assert_eq!(dir(&[(1, 10, "d", "a")], 1, 10), Some((ino(2), Kind::Dir)));
+        assert_eq!(
+            dir(&[(4, 10, "d", "../sub/.")], 4, 10),
+            Some((ino(4), Kind::Dir))
+        );
+        // To the directory that holds it, and to the root.
+        assert_eq!(dir(&[(2, 10, "d", ".")], 2, 10), Some((ino(2), Kind::Dir)));
+        assert_eq!(dir(&[(2, 10, "d", "..")], 2, 10), Some((ino(1), Kind::Dir)));
+        // A chain of symlinks to directories: c -> b -> d/sub, d -> a.
+        let chain = [(1, 10, "c", "b"), (1, 11, "b", "d/sub"), (1, 12, "d", "a")];
+        assert_eq!(dir(&chain, 1, 10), Some((ino(4), Kind::Dir)));
+        // A file through a symlink to a directory: d/f, d -> a.
+        assert_eq!(
+            dir(&[(1, 10, "l", "d/f"), (1, 11, "d", "a")], 1, 10),
+            Some((ino(3), Kind::File))
+        );
+        // A symlink to a directory's .. goes up from the directory it reached, not the link's.
+        assert_eq!(
+            dir(&[(1, 10, "l", "s/.."), (1, 11, "s", "a/sub")], 1, 10),
+            Some((ino(2), Kind::Dir))
+        );
+    }
+
+    #[test]
+    fn broken_escaping_and_looping_symlinks_to_directories_are_left_out() {
+        for (links, dir, link) in [
+            // Broken: the directory is not there, or a name below it is not.
+            (vec![(1, 10, "d", "gone/")], 1, 10),
+            (vec![(1, 10, "d", "a/nothing/sub")], 1, 10),
+            // Escaping: above the root, directly or through another link.
+            (vec![(2, 10, "d", "../..")], 2, 10),
+            (vec![(1, 10, "d", "e/a"), (1, 11, "e", "..")], 1, 10),
+            (vec![(1, 10, "d", "/")], 1, 10),
+            // Loops: two links naming each other, and a link through itself.
+            (vec![(1, 10, "d", "e/"), (1, 11, "e", "d/")], 1, 10),
+            (vec![(1, 10, "d", "d/sub")], 1, 10),
+            // A directory link below a file.
+            (vec![(1, 10, "d", "top/a")], 1, 10),
+        ] {
+            assert_eq!(shown(&links, dir, link), None, "{links:?}");
+        }
+    }
+
+    #[test]
     fn everything_else_is_left_out() {
         for (links, dir, link) in [
             (vec![(1, 10, "l", "/etc/passwd")], 1, 10),
