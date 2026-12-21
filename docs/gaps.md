@@ -357,7 +357,12 @@ Withdrawn: it concerned tooling outside this repository.
   volume. A multi-device bcachefs over a hub is not read.
 
 ## G33: a symlink to a directory is listed but does not open
-- **Status:** open (found by reading the code in session g5-s9c-finish, 2026-12-20; not run).
+- **Status:** closed (session g5-fix-g33, 2026-12-21, owner Q2 = a): the row of a symlink to a
+  directory carries the target directory's id under the link's name, so it lists; `isChild`
+  answers by the target's own directories. Proved by the app's image test on
+  `make-test-image.sh --kind links` ([works](works.md)). The tablet's trees still have none
+  (`usb-provider-smoke.sh`'s `provider_view` refuses one).
+- Was: found by reading the code in session g5-s9c-finish, 2026-12-20; not run.
 - `registry.rs`: `Open::row` shows such a symlink with `MIME_TYPE_DIR` under the symlink's own
   id, but `Open::children` stats that id without following it and answers `NotADirectory`. No
   test tree has one (`tests/image.rs`, `usb-provider-smoke.sh`'s `provider_view` fails on one).

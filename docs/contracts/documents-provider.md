@@ -33,6 +33,10 @@ use with the USB OTG MVP (roadmap goal 5).
   absolute target (the mount point is unknown), one that leaves the root, a dangling one, a longer
   chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and
   sockets are left out.
+- A symlink to a directory is listed under the link's name with `MIME_TYPE_DIR` and the target
+  directory's document id, so it opens as that directory: one directory under two names, as a
+  regular file with hard links (owner, 2026-12-21, Q2 = a); the id's own row keeps the target's
+  name. A symlink to a regular file keeps its own id and reads the target's bytes.
 
 ## Trees
 
@@ -42,8 +46,10 @@ use with the USB OTG MVP (roadmap goal 5).
   the request with `SecurityException` when it is false.
 - It is answered from the directories each document was listed in since its volume opened (by a
   listing, a lookup, or a symlink's resolution), without reading the disk; a regular file with hard
-  links is below each directory it was listed in. A symlink is below the directory that holds the
-  link, not its target's. The walk visits each directory once, so it ends on any input.
+  links is below each directory it was listed in. A symlink to a regular file is below the
+  directory that holds the link, not its target's; a symlink to a directory is its target, below
+  the target's directories only, so a tree rooted at the link's directory does not hold a target
+  that lies elsewhere. The walk visits each directory once, so it ends on any input.
 - The same id twice is true on any volume open and not gone, locked or not. Otherwise it is
   false, and never throws, for an id that is not ours, two ids of different volumes, a volume
   closed, gone or locked, a document not listed since the open, and a failure of the call (logged).
@@ -74,8 +80,11 @@ smoke image's root (`FLAG_LOCAL_ONLY` only) and every document (flags 0, MIME, s
 symlink shown as its target), refuses mode `"w"`, checks `isChildDocument`'s answer for every
 document against each directory above it, itself, its siblings and ids that are not ours, and
 checks the unplugged and the locked (encrypted) root and closed roots' documents, and the image
-closed and opened again: a read through a handle of the first open fails, the same id opens anew. Unit tests in
-`registry.rs` cover hard links and a loop. `scripts/android-build.sh` checks that both APKs'
+closed and opened again: a read through a handle of the first open fails, the same id opens anew;
+on the links image (`make-test-image.sh --kind links`) each symlink to a directory (direct,
+chained, to the root) by its target's id and children, and the broken, escaping, absolute and
+looping ones left out. Unit tests in `registry.rs` cover hard links and a loop, in `resolve.rs`
+the symlink rules. `scripts/android-build.sh` checks that both APKs'
 manifests guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
 
 On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
@@ -88,6 +97,7 @@ image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-21 | "a symlink to a directory opens as its target" (owner, 2026-12-21, Q2 = a) | *Documents*: a symlink to a directory carries its target's id; *Trees*: below the target's directories; *Checks*: the links image |
 | 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *Documents*: ids stable across replug and app restart; *Failure*: descriptors of an earlier open fail after replug, a new open works; *Checks*: the reopen test |
 | 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | Root flags 18; *Trees* (new): what `isChildDocument` answers and how; *Checks*: the host test's tree checks and the tablet self-check |
 | 2026-12-20 | E7 (owner, 2026-12-19); factual correction | Symlinks: "inside the same filesystem" made exact (relative, below the root, at most 40 links); MIME by a table in Rust; *Checks*: the host test and the build's checks, the tablet runs still to come |

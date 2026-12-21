@@ -65,7 +65,10 @@ owner: 1, 2 and the alternative of 5.
    `isChild` follow the link, the link's id standing for the target (more code in `Registry`);
    (c) leave symlinks to directories out (a contract change of E7). Test: a symlink to a directory
    in a test tree (the image test, `make-test-image.sh` and its manifest; `usb-provider-smoke.sh`'s
-   `provider_view` refuses one today, G33). (B)
+   `provider_view` refuses one today, G33). (B) **Fixed** in 9a559b2, owner Q2 = (a): the row
+   carries the target directory's id under the link's name; `make-test-image.sh --kind links`
+   (symlinks to directories, chained, to the root; broken, escaping, absolute, loops), which the
+   app's image test checks by id and children.
 3. **should** · `tools/fs-read/src/lib.rs:171-172, 192` (`Super::encrypted = crypt().is_some()`)
    against `:114` (`key_for` opens a superblock whose key is stored in the clear without a
    passphrase); `registry.rs:299` · rule 1 (one job, one place), rule 5. Two answers to "does this
@@ -259,7 +262,7 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 | D | `g5-fix-usb`: one configuration, USB nits | 5, 18-23 | no (the refusal); yes for `GET_CONFIGURATION` | **Done** 2026-12-21: more than one configuration refused in `find_bot`; 22 recorded in probes/usb.md |
 | E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | **Done** 2026-12-21: `Errno` from the engine; `open_usb` kind tests on regular files and a directory |
 | A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | **Done** 2026-12-21: option (b), handles bound to the volume's open; image test reopens |
-| B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | a symlink to a directory in a test tree; closes G33 |
+| B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | **Done** 2026-12-21: option (a), the target's id under the link's name; the links image; G33 closed |
 | F | `g5-fix-java-docs` | 24-26 | no | Android lint in android-build.sh; documents-provider *Checks* line |
 
 Goal 5's checkmark and G26's closure (E13): after A (the must). B, the open G33, is the owner's call:

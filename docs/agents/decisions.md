@@ -6,6 +6,24 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-21: a symlink to a directory opens as its target (review-goal5 Q2 = a)
+
+Owner decision (Thomas, given in the brief of session g5-fix-g33), for review-goal5 finding 2
+(G33: a symlink to a directory is listed as a folder that does not open): option (a), best
+practice, done before the goal 5 checkmark. The row of a symlink to a directory in
+`queryChildDocuments` carries the target directory's document id (`UUID:subvol:target_inum`) under
+the link's display name and `MIME_TYPE_DIR`, so tapping it in Files or Total Commander opens the
+target directory. The symlink rules stay as they are (relative, below the root, at most 40
+symlinks); a broken, escaping or looping symlink stays left out, without a panic.
+`isChildDocument` answers by the target's own directories. Reason: what a user taps must open.
+
+## 2026-12-21: multi-configuration USB devices stay refused (review-goal5 Q3)
+
+Owner decision (Thomas, given in the brief of session g5-fix-g33), for review-goal5 finding 5: a
+USB device with more than one configuration stays refused, as session g5-fix-usb implemented
+(`find_bot`, G31). No `GET_CONFIGURATION` request. Reason: the MVP reads ordinary sticks, which
+have one configuration; refusing is the safe answer for the rest.
+
 ## 2026-12-21: document handles bound to the volume's open (review-goal5 Q1 = b)
 
 Owner decision (Thomas, given in the brief of session g5-fix-replug), for review-goal5 finding 1

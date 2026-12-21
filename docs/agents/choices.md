@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session g5-fix-g33
+
+- **The symlinks to directories are in a new image kind, `links`, not in the smoke tree**: the
+  smoke tree is also the usb-stick tree (the owner's stick, docs/usb-stick.md) and the tablet's
+  image root, whose checks (`provider_view`, `ProviderCheck`) do not expand a symlink to a
+  directory; changing it would break the owner's stick run and touch the Java. The `links` kind is
+  the smoke tree plus `links/`, read by host-smoke's walk and the app's image test.
+- **A symlink to a regular file keeps its own id** (owner Q2 = a names directories only): its
+  open already follows the link, and its row stays below the link's directory as before.
+
 ## 2026-12-21: taken by session g5-fix-replug
 
 - **A stale handle is `Gone`, an unknown one `NotFound`** (owner Q1 = b): a handle stays in the
