@@ -84,8 +84,14 @@ final class ProviderCheck {
 
     private String run() {
         String done;
-        new File(dir, MANIFEST).delete();
-        new File(dir, RESULT).delete();
+        try {
+            remove(MANIFEST);
+            remove(RESULT);
+        } catch (IOException e) {
+            done = "selfcheck " + rootId + ": failed: removing the last result: " + e;
+            Log.e(TAG, done, e);
+            return done;
+        }
         try {
             check();
             done = "selfcheck " + rootId + ": done: ok, " + entries.size() + " entries";
@@ -297,6 +303,14 @@ final class ProviderCheck {
             }
         }
         return a.length - b.length;
+    }
+
+    /** name in dir removed, if it is there. */
+    private void remove(String name) throws IOException {
+        File file = new File(dir, name);
+        if (file.exists() && !file.delete()) {
+            throw new IOException(file + ": delete failed");
+        }
     }
 
     /** text written whole to name in dir: a temporary file, then renamed. */
