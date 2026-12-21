@@ -267,8 +267,7 @@ fn a_lookup_that_finds_no_entry_is_none_and_other_failures_errors() {
     let none = Errcode::ENOENT_str_hash_lookup.into();
     assert_eq!(found(Err(none), dir, name).unwrap(), None);
     let err = found(Err(Errcode::ENOENT_dirent_target.into()), dir, name)
-        .err()
-        .expect("an entry whose target is missing");
+        .expect_err("an entry whose target is missing");
     let shown = err.to_string();
     assert!(shown.starts_with("lookup of \"x\" in 1:4096: "), "{shown}");
     assert!(err.engine_error().is_some());
