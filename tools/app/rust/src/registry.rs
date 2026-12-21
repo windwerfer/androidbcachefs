@@ -296,7 +296,7 @@ impl Registry {
                 format!("{root_id}: a filesystem of this UUID is open already"),
             ));
         }
-        let vol = if sb.encrypted {
+        let vol = if sb.needs_passphrase {
             None
         } else {
             let fs = abfs_fs_read::open_engine(std::slice::from_ref(&dev), None)

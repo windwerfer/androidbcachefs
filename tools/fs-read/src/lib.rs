@@ -92,6 +92,13 @@ fn user_key(
     key_for(label, sb.sb().crypt(), passphrase)
 }
 
+/// Whether a filesystem whose superblock has @crypt needs a passphrase to open: it is encrypted
+/// and its key is wrapped under one. A key stored in the clear (`format --encrypted
+/// --no_passphrase`) opens without one, as the engine reads it from the superblock.
+fn needs_passphrase(crypt: Option<&SbFieldCrypt<Validated>>) -> bool {
+    crypt.is_some_and(|c| c.key().is_encrypted())
+}
+
 /// The key that unlocks the filesystem @label whose superblock has @crypt: derived from
 /// @passphrase with the scrypt parameters there, as `bcachefs unlock` derives it; none when it is
 /// not encrypted, or its key is stored in the clear. Encrypted under a passphrase and none given
@@ -111,7 +118,7 @@ fn key_for(
             "{}: a passphrase was given, but the image is not encrypted",
             label.display()
         ))),
-        (Some(crypt), None) if crypt.key().is_encrypted() => Err(Error::engine(
+        (crypt, None) if needs_passphrase(crypt) => Err(Error::engine(
             format!(
                 "opening {}: encrypted, and no passphrase was given",
                 label.display()
@@ -168,13 +175,14 @@ pub struct Super {
     pub label: Vec<u8>,
     /// As [`Volume::uuid`].
     pub uuid: [u8; 16],
-    /// Whether it is encrypted: its open needs a passphrase.
-    pub encrypted: bool,
+    /// Whether its open needs a passphrase: encrypted, the key wrapped under one. One encrypted
+    /// with its key in the clear does not.
+    pub needs_passphrase: bool,
 }
 
 /// The superblock of the block source @dev, read with the options of [`open_devs`]: the label,
-/// UUID and encryption of a filesystem that may not open without a key (the superblock is not
-/// encrypted). Call [`init`] first.
+/// UUID and whether a passphrase is needed, of a filesystem that may not open without one (the
+/// superblock is not encrypted). Call [`init`] first.
 pub fn read_super(dev: &NamedSource) -> Result<Super> {
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
@@ -189,7 +197,7 @@ pub fn read_super(dev: &NamedSource) -> Result<Super> {
     Ok(Super {
         label: sb.label().to_vec(),
         uuid: sb.uuid().into_bytes(),
-        encrypted: sb.crypt().is_some(),
+        needs_passphrase: needs_passphrase(sb.crypt()),
     })
 }
 

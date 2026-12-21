@@ -193,6 +193,15 @@ fn no_key_is_needed_unencrypted_or_in_the_clear() {
     assert!(key_of(Some(&clear), None).unwrap().is_none());
 }
 
+#[test]
+fn a_passphrase_is_needed_only_for_a_wrapped_key() {
+    let wrapped = crypt_sb(true, 1, 0, 0);
+    let clear = crypt_sb(false, 0, 0, 0);
+    assert!(needs_passphrase(wrapped.sb().crypt()));
+    assert!(!needs_passphrase(clear.sb().crypt()));
+    assert!(!needs_passphrase(None));
+}
+
 /// A source of @bytes zero bytes, in a file of its own under the temporary directory.
 fn zeros(name: &str, bytes: u64) -> NamedSource {
     let path = std::env::temp_dir().join(format!("abfs-fs-read-{}-{name}", std::process::id()));

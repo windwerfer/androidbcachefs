@@ -170,7 +170,7 @@ fn check_dir(vol: &mut Volume, dir: SubvolInum, tree: &Path, rel: &Path) -> usiz
 fn check_volume(name: &str, dev: NamedSource, tree: &Path) {
     let sb = abfs_fs_read::read_super(&dev).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert_eq!(
-        (sb.label.as_slice(), sb.uuid, sb.encrypted),
+        (sb.label.as_slice(), sb.uuid, sb.needs_passphrase),
         (LABEL, UUID, false),
         "{name}: superblock"
     );

@@ -7,7 +7,9 @@
 #   smoke       the smoke tree, default options
 #   compressed  the smoke tree and compressible files, zstd compression
 #   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
-#               OUTDIR/passphrase, a fixed test passphrase that protects nothing
+#               OUTDIR/passphrase, a fixed test passphrase that protects nothing; and
+#               OUTDIR/clear-key.img, the same filesystem before the passphrase was set: encrypted,
+#               its key stored in the clear (opens without a passphrase)
 #   many        the smoke tree and 10 000 small files in one directory
 #   usb-stick   the smoke tree and a large file: OUTDIR/tree and usb-stick.manifest are what the
 #               owner puts on the test stick (docs/usb-stick.md); this script writes only files
@@ -94,6 +96,7 @@ IMG=$OUT/$KIND.img
 truncate -s "${IMAGE_MIB}M" "$IMG"
 "$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" "${FORMAT_OPTS[@]}" --source="$TREE" "$IMG"
 if [ "$KIND" = encrypted ]; then
+  cp "$IMG" "$OUT/clear-key.img"
   echo "androidbcachefs test passphrase" > "$OUT/passphrase"
   # set-passphrase reads the new passphrase twice from stdin.
   cat "$OUT/passphrase" "$OUT/passphrase" | "$BCACHEFS" set-passphrase "$IMG" > /dev/null

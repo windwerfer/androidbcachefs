@@ -5,7 +5,8 @@
 //! its target, a write mode refused, every document below each of its directories and nothing
 //! else (`is_child`), ids that are not ours not found, a USB device unplugged mid-
 //! read (the volume gone, its root removed), the encrypted image as a locked root, a closed
-//! volume's documents not found, and the debug build's image root (E11) opened by name. One test:
+//! volume's documents not found, the encrypted image with its key in the clear opened and read
+//! whole, and the debug build's image root (E11) opened by name. One test:
 //! the registry is the process's. Ignored unless run with `--ignored`, as it needs the images:
 //! scripts/host-smoke.sh makes them and runs this with `ABFS_APP_IMAGES` set to their directory.
 
@@ -290,6 +291,21 @@ fn check_locked(image: &Path) {
     println!("image: locked: ok");
 }
 
+/// The encrypted image before its passphrase was set, its key in the clear: opened, not locked,
+/// and every entry of @tree read as on the smoke image.
+fn check_clear_key(image: &Path, tree: &Path) {
+    let root = api::open_source(
+        named("clear-key.img", Arc::new(FileSource::open(image).unwrap())),
+        "clear-key".into(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let roots = rows(&api::roots(None).unwrap());
+    assert_eq!(text(&roots[0], "summary"), "clear-key", "not locked");
+    let docs = check_dir(&text(&roots[0], "document_id"), &[], tree, tree);
+    api::close(root).unwrap();
+    println!("image: clear-key: ok: {docs} documents");
+}
+
 fn images() -> PathBuf {
     if let Some(dir) = std::env::var_os("ABFS_APP_IMAGES") {
         return dir.into();
@@ -305,10 +321,11 @@ fn image() {
     let smoke = dir.join("smoke/smoke.img");
     let tree = dir.join("smoke/tree");
     let encrypted = dir.join("encrypted/encrypted.img");
+    let clear_key = dir.join("encrypted/clear-key.img");
     assert!(
-        smoke.is_file() && tree.is_dir() && encrypted.is_file(),
-        "{} has no smoke/smoke.img, smoke/tree/ and encrypted/encrypted.img: run \
-         scripts/make-test-image.sh first",
+        smoke.is_file() && tree.is_dir() && encrypted.is_file() && clear_key.is_file(),
+        "{} has no smoke/smoke.img, smoke/tree/, encrypted/encrypted.img and \
+         encrypted/clear-key.img: run scripts/make-test-image.sh first",
         dir.display()
     );
     check_smoke(
@@ -322,6 +339,7 @@ fn image() {
     }
     check_unplugged(&smoke);
     check_locked(&encrypted);
+    check_clear_key(&clear_key, &dir.join("encrypted/tree"));
     // The debug build's image root (decision E11): the smoke image by its name in its directory.
     let root = api::open_image(smoke.parent().unwrap(), "smoke.img").unwrap();
     assert_eq!(root, SMOKE_ROOT);
