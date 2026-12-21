@@ -14,7 +14,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 
-[ $# -eq 1 ] || { echo "usage: scripts/sonar-reports.sh OUTDIR" >&2; exit 2; }
+[[ $# -eq 1 ]] || { echo "usage: scripts/sonar-reports.sh OUTDIR" >&2; exit 2; }
 OUT=$(realpath -m -- "$1")
 case "$OUT" in
   "$ROOT"|"$ROOT"/*) ;;

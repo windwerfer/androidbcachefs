@@ -59,12 +59,12 @@ usage() {
   echo "usage: scripts/usb-smoke.sh [--phase walk|unplug|both] [--serial ID] [--walks N] [--expect MANIFEST] [--keep] [--no-install]" >&2
   exit 2
 }
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
-    --phase) [ $# -ge 2 ] || usage; PHASE=$2; shift 2 ;;
-    --serial) [ $# -ge 2 ] || usage; SERIAL=$2; shift 2 ;;
-    --walks) [ $# -ge 2 ] || usage; WALKS=$2; shift 2 ;;
-    --expect) [ $# -ge 2 ] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
+    --phase) [[ $# -ge 2 ]] || usage; PHASE=$2; shift 2 ;;
+    --serial) [[ $# -ge 2 ]] || usage; SERIAL=$2; shift 2 ;;
+    --walks) [[ $# -ge 2 ]] || usage; WALKS=$2; shift 2 ;;
+    --expect) [[ $# -ge 2 ]] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
     --keep) KEEP=1; shift ;;
     --no-install) INSTALL=0; shift ;;
     *) usage ;;
@@ -73,14 +73,14 @@ done
 case $PHASE in walk|unplug|both) ;; *) usage ;; esac
 [[ $WALKS =~ ^[1-9][0-9]{0,5}$ ]] || { echo "usb-smoke: --walks takes 1 to 999999, not $WALKS" >&2; exit 2; }
 EXPECT=${EXPECT:-$STICK_MANIFEST}
-[ -f "$EXPECT" ] || {
+[[ -f "$EXPECT" ]] || {
   echo "usb-smoke: no $EXPECT: run scripts/make-test-image.sh --kind usb-stick (docs/usb-stick.md)" >&2
   exit 1
 }
 
-if [ -z "${ADB-}" ] && ! command -v adb > /dev/null; then
+if [[ -z "${ADB-}" ]] && ! command -v adb > /dev/null; then
   ADB=$HOME/.local/android/platform-tools/adb
-  [ -x "$ADB" ] || { echo "usb-smoke: no adb on PATH and none at $ADB" >&2; exit 1; }
+  [[ -x "$ADB" ]] || { echo "usb-smoke: no adb on PATH and none at $ADB" >&2; exit 1; }
 fi
 need_adb
 mkdir -p "$(dirname "$LOG")" "$OUT"
@@ -89,17 +89,17 @@ echo "usb-smoke: $(date -u +%FT%TZ), $(git -C "$ROOT" rev-parse --short HEAD), p
 
 # A terminal to ask the owner on; without one, the prompts are only printed.
 TTY=0
-if [ -t 0 ] && [ -r /dev/tty ]; then TTY=1; fi
+if [[ -t 0 ]] && [[ -r /dev/tty ]]; then TTY=1; fi
 say() { echo "usb-smoke: >>> OWNER: $*"; }
 ask() {
   say "$*"
-  if [ "$TTY" -eq 1 ]; then read -r -p "usb-smoke: press Enter to go on " < /dev/tty; fi
+  if [[ "$TTY" -eq 1 ]]; then read -r -p "usb-smoke: press Enter to go on " < /dev/tty; fi
 }
 
 # The device: the one asked for, or exactly one authorized one.
-if [ -z "$SERIAL" ]; then
+if [[ -z "$SERIAL" ]]; then
   devices=$("$ADB" devices | sed '1d;/^$/d')
-  if [ "$(grep -c . <<<"$devices")" -ne 1 ] || ! grep -q $'\tdevice$' <<<"$devices"; then
+  if [[ "$(grep -c . <<<"$devices")" -ne 1 ]] || ! grep -q $'\tdevice$' <<<"$devices"; then
     printf '%s\n' "$devices"
     echo "usb-smoke: FAIL: need exactly one authorized device on adb, or --serial; have the above" >&2
     exit 1
@@ -115,8 +115,8 @@ echo "usb-smoke: device $SERIAL: $("$ADB" shell getprop ro.product.model)," \
 as_app() { "$ADB" shell run-as "$PKG" "$@"; }
 
 cleanup() {
-  if [ "$INSTALL" -eq 0 ]; then
-    if [ "$KEEP" -eq 1 ]; then
+  if [[ "$INSTALL" -eq 0 ]]; then
+    if [[ "$KEEP" -eq 1 ]]; then
       echo "usb-smoke: $PKG and its results left on the tablet (--no-install --keep)"
     elif as_app rm -f files/result.manifest files/result.error; then
       echo "usb-smoke: $PKG left installed (--no-install), its results removed"
@@ -124,7 +124,7 @@ cleanup() {
       echo "usb-smoke: FAIL: could not remove the results of $PKG"
       exit 1
     fi
-  elif [ "$KEEP" -eq 1 ]; then
+  elif [[ "$KEEP" -eq 1 ]]; then
     echo "usb-smoke: $PKG left installed (--keep); remove it with: adb uninstall $PKG"
   elif "$ADB" uninstall "$PKG" > /dev/null; then
     echo "usb-smoke: $PKG uninstalled, with its results"
@@ -133,7 +133,7 @@ cleanup() {
     exit 1
   fi
 }
-if [ "$INSTALL" -eq 1 ]; then
+if [[ "$INSTALL" -eq 1 ]]; then
   "$ROOT/scripts/android-build.sh"
   trap cleanup EXIT
   "$ADB" install -r "$ANDROID_SMOKE_APK" > /dev/null
@@ -185,26 +185,26 @@ wait_result() {
     listing=$(as_app ls files)
     if grep -qx 'result.manifest' <<<"$listing"; then result=result.manifest; return; fi
     if grep -qx 'result.error' <<<"$listing"; then result=result.error; return; fi
-    if [ -z "$(app_pid)" ]; then return; fi
+    if [[ -z "$(app_pid)" ]]; then return; fi
     sleep 1
   done
 }
 
 # After a result: the app still alive SETTLE_S later, no crash since $since; its log printed.
 check_alive() {
-  if [ -n "$result" ]; then
+  if [[ -n "$result" ]]; then
     sleep "$SETTLE_S"
-    [ "$(app_pid)" = "$pid" ] ||
+    [[ "$(app_pid)" = "$pid" ]] ||
       problem "the app is gone ${SETTLE_S} s after its result (pid ${pid:-unknown})"
   fi
   local crashes
-  if [ -n "$pid" ]; then
+  if [[ -n "$pid" ]]; then
     crashes=$("$ADB" logcat -d -b crash -T "$since" --pid="$pid")
   else
     crashes=$("$ADB" logcat -d -b crash -T "$since" | grep -F "$PKG" || true)
   fi
   crashes=$(sed '/^-----/d' <<<"$crashes")
-  if [ -n "$crashes" ]; then
+  if [[ -n "$crashes" ]]; then
     printf '%s\n' "$crashes" | sed 's/^/  crash: /'
     problem "the app crashed (pid ${pid:-unknown})"
   fi
@@ -226,7 +226,7 @@ phase_walk() {
   echo "usb-smoke: == phase walk =="
   local plugged
   plugged=$(device_now)
-  if [ "$TTY" -eq 1 ]; then
+  if [[ "$TTY" -eq 1 ]]; then
     ask "unplug the stick if it is in, then plug it in (OTG adapter). If Android offers to set up" \
       "or format it, dismiss it, never accept (G30); note what the screen shows."
   else
@@ -253,7 +253,7 @@ phase_walk() {
 
 phase_unplug() {
   echo "usb-smoke: == phase unplug =="
-  [ "$PHASE" = both ] || say "the stick must be plugged in"
+  [[ "$PHASE" = both ]] || say "the stick must be plugged in"
   start_usb "$UNPLUG_WALKS"
   say "tap \"Allow\" if the permission dialog shows"
   local opened=0
@@ -263,7 +263,7 @@ phase_unplug() {
     if grep -qx 'result.error' <<<"$(as_app ls files)"; then break; fi
     sleep 1
   done
-  if [ "$opened" -ne 1 ]; then
+  if [[ "$opened" -ne 1 ]]; then
     problem "the stick was not opened within $OPEN_TIMEOUT_S s"
     { as_app cat files/result.error 2>/dev/null || true; } | sed 's/^/  result.error: /'
     app_log | sed 's/^/  logcat: /'
@@ -300,13 +300,13 @@ case $PHASE in
   unplug) phase_unplug ;;
   both)
     phase_walk
-    if [ "$fail" -eq 0 ]; then
-      [ "$TTY" -eq 0 ] || ask "the unplug phase is next: keep the stick plugged in"
+    if [[ "$fail" -eq 0 ]]; then
+      [[ "$TTY" -eq 0 ]] || ask "the unplug phase is next: keep the stick plugged in"
       phase_unplug
     fi ;;
 esac
 
-if [ "$fail" -ne 0 ]; then
+if [[ "$fail" -ne 0 ]]; then
   echo "usb-smoke: FAILED (log $LOG)"
   exit 1
 fi

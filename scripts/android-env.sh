@@ -6,7 +6,7 @@
 
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-[ -f "$ABFS/env.sh" ] ||
+[[ -f "$ABFS/env.sh" ]] ||
   { echo "$(basename "$0"): no $ABFS/env.sh: run scripts/android-ndk.sh (docs/android-build.md)" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$ABFS/env.sh"

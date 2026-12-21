@@ -10,7 +10,7 @@
 # usage: scripts/ci.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -eq 0 ] || { echo "usage: scripts/ci.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/ci.sh" >&2; exit 2; }
 "$ROOT/scripts/android-ndk.sh"
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
@@ -42,7 +42,7 @@ for gate in "${GATES[@]}"; do
   status=0
   # shellcheck disable=SC2086 # cmd is a word list on purpose
   ( $cmd ) > "$log" 2>&1 || status=$?
-  if [ "$status" -ne 0 ]; then
+  if [[ "$status" -ne 0 ]]; then
     tail -n "$TAIL_LINES" "$log" | sed 's/^/  /'
     echo "ci: FAIL: $name: exit $status after $((SECONDS - start)) s (log $log)"
     exit "$status"

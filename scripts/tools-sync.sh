@@ -16,9 +16,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 
-[ $# -eq 0 ] || { echo "usage: scripts/tools-sync.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/tools-sync.sh" >&2; exit 2; }
 UP=$ROOT/bcachefs-tools
-[ -f "$UP/Cargo.toml" ] || { echo "tools-sync: no $UP; run scripts/apply-patches.sh" >&2; exit 1; }
+[[ -f "$UP/Cargo.toml" ]] || { echo "tools-sync: no $UP; run scripts/apply-patches.sh" >&2; exit 1; }
 
 # engine_tree DIR: "name version source" of each package of the engine's tree in DIR's workspace.
 engine_tree() {

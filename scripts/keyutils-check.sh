@@ -5,7 +5,7 @@
 # usage: scripts/keyutils-check.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -eq 0 ] || { echo "usage: scripts/keyutils-check.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/keyutils-check.sh" >&2; exit 2; }
 COPY=$ROOT/third_party/linux-keyutils
 VERSION=0.2.6
 URL=https://static.crates.io/crates/linux-keyutils/linux-keyutils-$VERSION.crate
@@ -24,7 +24,7 @@ rm -rf "$crate/.cargo_vcs_info.json" "$crate/.github" "$crate/.gitignore" "$crat
 
 differ=$(diff -rq -x PROVENANCE "$crate" "$COPY" || true)
 expected="Files $crate/src/errors.rs and $COPY/src/errors.rs differ"
-if [ "$differ" != "$expected" ]; then
+if [[ "$differ" != "$expected" ]]; then
   echo "keyutils-check: the copy differs from the crate in more than src/errors.rs:" >&2
   printf '%s\n' "$differ" >&2
   exit 1
@@ -45,7 +45,7 @@ expected_change=$(cat <<'EOF'
 >         match unsafe { *errno_location() } {
 EOF
 )
-if [ "$change" != "$expected_change" ]; then
+if [[ "$change" != "$expected_change" ]]; then
   echo "keyutils-check: src/errors.rs differs from the crate by more than bionic's errno:" >&2
   printf '%s\n' "$change" >&2
   exit 1

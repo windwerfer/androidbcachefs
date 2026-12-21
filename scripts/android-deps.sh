@@ -6,7 +6,7 @@
 # usage: scripts/android-deps.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -eq 0 ] || { echo "usage: scripts/android-deps.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/android-deps.sh" >&2; exit 2; }
 # shellcheck source=scripts/android-env.sh
 . "$ROOT/scripts/android-env.sh"
 
@@ -20,7 +20,7 @@ RANLIB=$NDK_BIN/llvm-ranlib
 mkdir -p "$BUILD" "$SYSROOT/lib/pkgconfig" "$SYSROOT/include"
 
 have() {
-  [ "$(PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig pkg-config --modversion "$1" 2>/dev/null)" = "$2" ]
+  [[ "$(PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig pkg-config --modversion "$1" 2>/dev/null)" = "$2" ]]
 }
 
 # unpack URL SHA256: a fresh copy of the source tarball at URL, checked, in SRC.
@@ -59,7 +59,7 @@ fi
 
 ZLIB_H=$NDK_SYSROOT/usr/include/zlib.h
 ZLIB=$(sed -n 's/^#define ZLIB_VERSION "\([0-9.]*\).*/\1/p' "$ZLIB_H")
-[ -n "$ZLIB" ] || { echo "android-deps: no ZLIB_VERSION found in $ZLIB_H" >&2; exit 1; }
+[[ -n "$ZLIB" ]] || { echo "android-deps: no ZLIB_VERSION found in $ZLIB_H" >&2; exit 1; }
 cat >"$SYSROOT/lib/pkgconfig/zlib.pc" <<EOF
 Name: zlib
 Description: the NDK's zlib

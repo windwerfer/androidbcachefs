@@ -106,7 +106,7 @@ cp "$SO" "$ANDROID_SMOKE_OUT/jniLibs/arm64-v8a/"
   -PabfsMinSdk="$ANDROID_MIN_SDK" -PabfsCompileSdk="$ANDROID_COMPILE_SDK" \
   -PabfsBuildTools="$ANDROID_BUILD_TOOLS" \
   "${GRADLE_LOCKS[@]}" assembleDebug
-[ -f "$ANDROID_SMOKE_APK" ] || { echo "android-build: FAIL: no APK at $ANDROID_SMOKE_APK" >&2; exit 1; }
+[[ -f "$ANDROID_SMOKE_APK" ]] || { echo "android-build: FAIL: no APK at $ANDROID_SMOKE_APK" >&2; exit 1; }
 echo "android-build: $ANDROID_SMOKE_APK ($(stat -c %s "$ANDROID_SMOKE_APK") bytes)"
 
 # The app: both APKs, then Android lint with Gradle offline: every file lint needs is locked and
@@ -131,7 +131,7 @@ AAPT2=$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt2
 # DEBUG is yes, and the APK is debuggable exactly then.
 check_apk() {
   local apk=$1 so=$2 debug=$3 manifest dex check what has
-  [ -f "$apk" ] || { echo "android-build: FAIL: no APK at $apk" >&2; exit 1; }
+  [[ -f "$apk" ]] || { echo "android-build: FAIL: no APK at $apk" >&2; exit 1; }
   unzip -p "$apk" lib/arm64-v8a/libabfs_app.so | cmp -s - "$so" ||
     { echo "android-build: FAIL: $apk does not carry $so" >&2; exit 1; }
   manifest=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$apk")
@@ -142,8 +142,8 @@ check_apk() {
   for what in "manifest:$(grep -c "\"$DEBUG_CLASS\"" <<< "$manifest" || true)" "code:$dex" \
     "self-check code:$check" \
     "debuggable:$(grep -c 'debuggable(0x0101000f)=true' <<< "$manifest" || true)"; do
-    has=no; [ "${what#*:}" -eq 0 ] || has=yes
-    [ "$has" = "$debug" ] ||
+    has=no; [[ "${what#*:}" -eq 0 ]] || has=yes
+    [[ "$has" = "$debug" ]] ||
       { echo "android-build: FAIL: $apk: ${what%%:*} of the debug build: $has, wanted $debug" >&2; exit 1; }
   done
   echo "android-build: $apk ($(stat -c %s "$apk") bytes): its library, the provider guarded, debug-only parts: $debug"

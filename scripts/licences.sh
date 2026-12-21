@@ -14,7 +14,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 
-[ $# -eq 0 ] || { echo "usage: scripts/licences.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/licences.sh" >&2; exit 2; }
 
 APP_CRATE=abfs-app
 SMOKE_CRATE=abfs-android-smoke
@@ -73,7 +73,7 @@ for lockfile in "${LOCKFILES[@]}"; do
     echo
     echo "## Java libraries in the APK ($classpath, ${lockfile#"$ROOT"/})"
     mapfile -t libs < <(grep -E "(^|[=,])$classpath(,|\$)" "$lockfile" | cut -d= -f1 | grep -vx empty || true)
-    if [ "${#libs[@]}" -eq 0 ]; then echo "- none"; else printf -- '- %s\n' "${libs[@]}"; fi
+    if [[ "${#libs[@]}" -eq 0 ]]; then echo "- none"; else printf -- '- %s\n' "${libs[@]}"; fi
   done
 done
 
@@ -83,11 +83,11 @@ total=0
 for src in "${JAVA_SRCS[@]}"; do
   mapfile -t java < <(find "$src" -name '*.java' | sort)
   lines=0
-  [ "${#java[@]}" -eq 0 ] || lines=$(cat "${java[@]}" | wc -l)
+  [[ "${#java[@]}" -eq 0 ]] || lines=$(cat "${java[@]}" | wc -l)
   total=$((total + lines))
   echo "${src#"$ROOT"/}: ${#java[@]} Java files, $lines lines: ${java[*]##*/}"
 done
 echo "$total lines of Java in all"
 mapfile -t kotlin < <(git -C "$ROOT" ls-files -co --exclude-standard -- '*.kt')
 echo "${#kotlin[@]} Kotlin files"
-[ "${#kotlin[@]}" -eq 0 ] || { echo "licences: FAIL: Kotlin in the repository: ${kotlin[*]}" >&2; exit 1; }
+[[ "${#kotlin[@]}" -eq 0 ]] || { echo "licences: FAIL: Kotlin in the repository: ${kotlin[*]}" >&2; exit 1; }

@@ -12,7 +12,7 @@ ABFS=${ABFS:-/var/tmp/abfs}
 upstream_field() {
   local value
   value=$(sed -n "s/^$1=//p" "$ROOT/UPSTREAM")
-  [ -n "$value" ] || { echo "$(basename "$0"): UPSTREAM needs $1=" >&2; return 1; }
+  [[ -n "$value" ]] || { echo "$(basename "$0"): UPSTREAM needs $1=" >&2; return 1; }
   printf '%s\n' "$value"
 }
 
@@ -65,7 +65,7 @@ compare_manifest() {
 fetch() {
   local dl=$ABFS/dl
   local file=$dl/${1##*/} tmp=$3.tmp strip=${4:-0}
-  [ -d "$3" ] && return
+  [[ -d "$3" ]] && return
   mkdir -p "$dl" "$(dirname "$3")"
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
     curl --proto '=https' -sSfL -o "$file" "$1"
@@ -75,7 +75,7 @@ fetch() {
   mkdir "$tmp"
   case $file in
     *.zip)
-      [ "$strip" -eq 0 ] || { echo "fetch: cannot strip components of a zip: $file" >&2; return 1; }
+      [[ "$strip" -eq 0 ]] || { echo "fetch: cannot strip components of a zip: $file" >&2; return 1; }
       unzip -q "$file" -d "$tmp" ;;
     *) tar xf "$file" -C "$tmp" --strip-components="$strip" ;;
   esac
@@ -87,9 +87,9 @@ fetch() {
 print_toolchain() {
   local ndk=none
   local props=${ANDROID_NDK_HOME-}/source.properties
-  if [ -n "${ANDROID_NDK_HOME-}" ] && [ -f "$props" ]; then
+  if [[ -n "${ANDROID_NDK_HOME-}" ]] && [[ -f "$props" ]]; then
     ndk="$(sed -n 's/^Pkg.ReleaseName = //p' "$props") ($(sed -n 's/^Pkg.Revision = //p' "$props"))"
-  elif [ -n "${ANDROID_NDK_HOME-}" ]; then
+  elif [[ -n "${ANDROID_NDK_HOME-}" ]]; then
     ndk="unknown (no $props)"
   fi
   echo "$1: $(cd "$2" && rustc -V), $(cd "$2" && cargo -V), NDK $ndk"
@@ -99,7 +99,7 @@ print_toolchain() {
 # adb itself finds (ADB_SERVER_SOCKET if the caller set it; docs/android-build.md).
 need_adb() {
   ADB=${ADB:-$(command -v adb || true)}
-  [ -n "$ADB" ] || { echo "$(basename "$0"): no adb: set ADB or put adb on PATH (docs/android-build.md)" >&2; exit 1; }
+  [[ -n "$ADB" ]] || { echo "$(basename "$0"): no adb: set ADB or put adb on PATH (docs/android-build.md)" >&2; exit 1; }
 }
 
 # need_linux_x86_64: fails unless this is a Linux x86_64 host, the one host the pinned downloads
@@ -107,7 +107,7 @@ need_adb() {
 need_linux_x86_64() {
   local host
   host="$(uname -s) $(uname -m)"
-  [ "$host" = "Linux x86_64" ] ||
+  [[ "$host" = "Linux x86_64" ]] ||
     { echo "$(basename "$0"): the pinned tools are for Linux x86_64, this is $host" >&2; exit 1; }
 }
 

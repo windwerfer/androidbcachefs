@@ -5,6 +5,17 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-21: taken by session sh-double-bracket
+
+- **The 2026-12-20 note that shell:S7688 is kept off is superseded** (decision 2026-12-21, `[[ ]]`
+  in the scripts): the scripts now test with `[[ ]]` and the suppression is gone.
+- **shellcheck enforces it**: `scripts/lint.sh` runs shellcheck with its optional
+  `require-double-brackets` (SC2292), so a new `[ ]` fails the lint gate here before SonarCloud
+  sees it; code-quality rule 7 says so. It flagged 166 tests before the conversion and none after.
+- **A mechanical conversion, no other change**: `[ x ]` became `[[ x ]]` with the quoting kept;
+  every `=` compares against a quoted value or a plain word without glob characters, so `[[ ]]`'s
+  pattern matching changes no result.
+
 ## 2026-12-21: taken by session g5-fix-g33
 
 - **The symlinks to directories are in a new image kind, `links`, not in the smoke tree**: the

@@ -24,12 +24,12 @@ TIMEOUT_S=300
 EXPECT=
 
 USAGE="usage: scripts/host-smoke.sh [--expect MANIFEST]"
-if [ "${1-}" = --expect ]; then
-  [ $# -ge 2 ] || { echo "host-smoke: --expect needs a MANIFEST; $USAGE" >&2; exit 2; }
+if [[ "${1-}" = --expect ]]; then
+  [[ $# -ge 2 ]] || { echo "host-smoke: --expect needs a MANIFEST; $USAGE" >&2; exit 2; }
   EXPECT=$(realpath "$2")
   shift 2
 fi
-[ $# -eq 0 ] || { echo "host-smoke: unexpected argument $1; $USAGE" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "host-smoke: unexpected argument $1; $USAGE" >&2; exit 2; }
 
 mkdir -p "$(dirname "$LOG")"
 exec > >(tee "$LOG") 2>&1
@@ -65,7 +65,7 @@ expect_refusal() {
   local name=$1 pattern=$2 status said
   status=$(run_engine "$3" "$4" "${@:5}")
   said=$(grep -v '^\s*$' "$4/stderr" | tail -n 1 || true)
-  if [ "$status" -eq 1 ] && grep -qE -- "$pattern" <<< "$said"; then
+  if [[ "$status" -eq 1 ]] && grep -qE -- "$pattern" <<< "$said"; then
     echo "host-smoke: ok: $name: refused: $said"
   else
     problem "$name: exit $status, expected 1 with \"$pattern\": $said"
@@ -79,7 +79,7 @@ check_read() {
   local name=$1 img=$2 expect=$3 dir=$4 before after status
   shift 4
   before=$(sha256sum "$img" | cut -d' ' -f1)
-  [ "$before" = "$(cat "$img.sha256")" ] || problem "$name: image changed between making and reading it"
+  [[ "$before" = "$(cat "$img.sha256")" ]] || problem "$name: image changed between making and reading it"
   rm -rf "$dir"
   mkdir -p "$dir"
   status=$(run_engine "$img" "$dir" "$@")
@@ -88,7 +88,7 @@ check_read() {
   if grep -q "read-only source:" "$dir/stderr"; then
     problem "$name: the engine sent a source a bio that is not a read: $(grep -m 1 "read-only source:" "$dir/stderr")"
   fi
-  if [ "$status" -ne 0 ]; then
+  if [[ "$status" -ne 0 ]]; then
     problem "$name: reading $img: exit $status"
   else
     python3 -I "$ROOT/scripts/tree-manifest.py" "$dir/tree" > "$dir/manifest"
@@ -102,7 +102,7 @@ check_read() {
     fi
   fi
   after=$(sha256sum "$img" | cut -d' ' -f1)
-  if [ "$before" = "$after" ]; then
+  if [[ "$before" = "$after" ]]; then
     echo "host-smoke: $name: ok: image unchanged, sha256 $after"
   else
     problem "$name: image changed: sha256 $before before, $after after"
@@ -117,7 +117,7 @@ USB_ALLOWED="0x00 0x03 0x12 0x25 0x28 0x88 0x9e"
 check_usb() {
   local name=$1 op ops bad=
   usb_line=$(grep -m 1 '^# usb: ' "$2/listing" || true)
-  if [ -z "$usb_line" ]; then
+  if [[ -z "$usb_line" ]]; then
     problem "$name: no '# usb:' summary in $2/listing"
     return
   fi
@@ -125,7 +125,7 @@ check_usb() {
   for op in "${ops[@]}"; do
     grep -qw -- "$op" <<< "$USB_ALLOWED" || bad="$bad $op"
   done
-  if [ -n "$bad" ] || ! grep -q ', refused 0,' <<< "$usb_line"; then
+  if [[ -n "$bad" ]] || ! grep -q ', refused 0,' <<< "$usb_line"; then
     problem "$name: a command off the allow-list ($bad) or refused: $usb_line"
   else
     echo "host-smoke: $name: ok: commands within the allow-list: ${usb_line#\# usb: }"
@@ -179,12 +179,12 @@ rm -rf "$FAULT"
 mkdir -p "$FAULT/count" "$FAULT/gone"
 status=$(run_engine "$IMG" "$FAULT/count" --count-reads)
 reads=$(sed -n 's/^# source reads: \([0-9]*\)$/\1/p' "$FAULT/count/listing")
-if [ "$status" -ne 0 ] || [ -z "$reads" ] || [ "$reads" -lt 2 ]; then
+if [[ "$status" -ne 0 ]] || [[ -z "$reads" ]] || [[ "$reads" -lt 2 ]]; then
   problem "fault: counting the walk's reads: exit $status, reads '${reads:-none}'"
 else
   status=$(run_engine "$IMG" "$FAULT/gone" --gone-after $((reads / 2)))
   said=$(grep -v '^\s*$' "$FAULT/gone/stderr" | tail -n 1 || true)
-  if [ "$status" -eq 1 ] && grep -q "^# source reads: [0-9]*, gone$" "$FAULT/gone/listing"; then
+  if [[ "$status" -eq 1 ]] && grep -q "^# source reads: [0-9]*, gone$" "$FAULT/gone/listing"; then
     echo "host-smoke: fault: ok: gone after $((reads / 2)) of $reads reads: clean error: $said"
   else
     problem "fault: gone after $((reads / 2)) of $reads reads: exit $status (expected 1, gone): $said"
@@ -213,14 +213,14 @@ else
 fi
 # The stick unplugged at half the walk's READ commands: a clean error (1), the device gone.
 reads=$(sed -n 's/^# usb: [0-9]* commands, \([0-9]*\) reads,.*/\1/p' "$OUT/read-usb-512/listing")
-if [ -z "$reads" ] || [ "$reads" -lt 2 ]; then
+if [[ -z "$reads" ]] || [[ "$reads" -lt 2 ]]; then
   problem "usb-gone: the walk's READ commands: '${reads:-none}'"
 else
   rm -rf "$FAULT/usb-gone"
   mkdir -p "$FAULT/usb-gone"
   status=$(run_engine "$IMG" "$FAULT/usb-gone" --usb 512 --usb-gone-after $((reads / 2)))
   said=$(grep -v '^\s*$' "$FAULT/usb-gone/stderr" | tail -n 1 || true)
-  if [ "$status" -eq 1 ] && grep -q '^# usb: .*, gone$' "$FAULT/usb-gone/listing"; then
+  if [[ "$status" -eq 1 ]] && grep -q '^# usb: .*, gone$' "$FAULT/usb-gone/listing"; then
     echo "host-smoke: usb-gone: ok: unplugged at READ $((reads / 2)) of $reads: clean error: $said"
   else
     problem "usb-gone: unplugged at READ $((reads / 2)) of $reads: exit $status (expected 1, gone): $said"
@@ -246,7 +246,7 @@ count_listed() {
   local name=$1 pattern=$2 out=$ABFS/images/$1/list status=0
   shift 2
   "$BCACHEFS" list "$@" > "$out" 2> "$out.stderr" || status=$?
-  if [ "$status" -ne 0 ]; then
+  if [[ "$status" -ne 0 ]]; then
     tail -n 20 "$out.stderr" | sed "s/^/  $name list stderr: /"
     problem "$name: bcachefs list $*: exit $status"
     return 1
@@ -256,7 +256,7 @@ count_listed() {
 # zstd: some extents must be compressed (bcachefs list shows them), so the read decompresses.
 kind compressed
 if count_listed compressed 'compress zstd' -b extents "$ABFS/images/compressed/compressed.img"; then
-  if [ "$listed" -gt 0 ]; then
+  if [[ "$listed" -gt 0 ]]; then
     echo "host-smoke: compressed: ok: $listed extents compressed with zstd"
   else
     problem "compressed: no extent is compressed with zstd"
@@ -265,7 +265,7 @@ fi
 # 10 000 entries in one directory: its dirents must fill more than one btree node.
 kind many
 if count_listed many 'type btree_ptr_v2' -b dirents -m nodes "$ABFS/images/many/many.img"; then
-  if [ "$listed" -gt 1 ]; then
+  if [[ "$listed" -gt 1 ]]; then
     echo "host-smoke: many: ok: the dirents fill $listed btree nodes"
   else
     problem "many: the dirents fill $listed btree node(s), not more than one"
@@ -317,7 +317,7 @@ hostile() {
   local name=$1 dir=$OUT/hostile/$1 status sum
   sum=$(sha256sum "$dir/image" | cut -d' ' -f1)
   status=$(run_engine "$dir/image" "$dir")
-  [ "$sum" = "$(sha256sum "$dir/image" | cut -d' ' -f1)" ] || problem "$name: the engine changed the copy"
+  [[ "$sum" = "$(sha256sum "$dir/image" | cut -d' ' -f1)" ]] || problem "$name: the engine changed the copy"
   local said
   said=$(grep -v '^\s*$' "$dir/stderr" | tail -n 1 || true)
   case "$status" in
@@ -377,7 +377,7 @@ for size in 1P 8T 1T; do
   fi
   echo "host-smoke: huge-file: a sparse file of $size refused: $(cat "$OUT/hostile/huge-file/truncate.err")"
 done
-if [ -n "$huge_size" ]; then
+if [[ -n "$huge_size" ]]; then
   echo "host-smoke: huge-file: a sparse file of $huge_size"
   make_image huge-file
   expect_error huge-file "huge-sparse: size [0-9]+ is over the harness's byte budget"
@@ -413,7 +413,7 @@ with open(path, "wb") as f:
 EOF
 expect_error dir-cycle "cycle-top/cycle-mid/cycle-back: directory [0-9:]+ met twice"
 
-if [ "$fail" -ne 0 ]; then
+if [[ "$fail" -ne 0 ]]; then
   echo "host-smoke: FAILED (log $LOG)"
   exit 1
 fi

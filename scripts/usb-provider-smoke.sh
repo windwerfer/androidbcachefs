@@ -66,11 +66,11 @@ usage() {
   echo "usage: scripts/usb-provider-smoke.sh [--phase image|walk|unplug|both] [--serial ID] [--expect MANIFEST] [--keep] [--no-install]" >&2
   exit 2
 }
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
-    --phase) [ $# -ge 2 ] || usage; PHASE=$2; shift 2 ;;
-    --serial) [ $# -ge 2 ] || usage; SERIAL=$2; shift 2 ;;
-    --expect) [ $# -ge 2 ] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
+    --phase) [[ $# -ge 2 ]] || usage; PHASE=$2; shift 2 ;;
+    --serial) [[ $# -ge 2 ]] || usage; SERIAL=$2; shift 2 ;;
+    --expect) [[ $# -ge 2 ]] || usage; EXPECT=$(realpath "$2"); shift 2 ;;
     --keep) KEEP=1; shift ;;
     --no-install) INSTALL=0; shift ;;
     *) usage ;;
@@ -82,18 +82,18 @@ case $PHASE in
   walk|unplug|both) EXPECT=${EXPECT:-$STICK_MANIFEST} ;;
   *) usage ;;
 esac
-[ -f "$EXPECT" ] || {
+[[ -f "$EXPECT" ]] || {
   echo "usb-provider-smoke: no $EXPECT: run scripts/make-test-image.sh (docs/contracts/test-images.md)" >&2
   exit 1
 }
-if [ "$PHASE" = image ] && ! [ -f "$IMAGE" ]; then
+if [[ "$PHASE" = image ]] && ! [[ -f "$IMAGE" ]]; then
   echo "usb-provider-smoke: no $IMAGE: run scripts/make-test-image.sh" >&2
   exit 1
 fi
 
-if [ -z "${ADB-}" ] && ! command -v adb > /dev/null; then
+if [[ -z "${ADB-}" ]] && ! command -v adb > /dev/null; then
   ADB=$HOME/.local/android/platform-tools/adb
-  [ -x "$ADB" ] || { echo "usb-provider-smoke: no adb on PATH and none at $ADB" >&2; exit 1; }
+  [[ -x "$ADB" ]] || { echo "usb-provider-smoke: no adb on PATH and none at $ADB" >&2; exit 1; }
 fi
 need_adb
 mkdir -p "$(dirname "$LOG")"
@@ -101,23 +101,23 @@ exec > >(tee "$LOG") 2>&1
 echo "usb-provider-smoke: $(date -u +%FT%TZ), $(git -C "$ROOT" rev-parse --short HEAD), phase $PHASE"
 
 TTY=0
-if [ -t 0 ] && [ -r /dev/tty ]; then TTY=1; fi
+if [[ -t 0 ]] && [[ -r /dev/tty ]]; then TTY=1; fi
 say() { echo "usb-provider-smoke: >>> OWNER: $*"; }
 ask() {
   say "$*"
-  if [ "$TTY" -eq 1 ]; then read -r -p "usb-provider-smoke: press Enter to go on " < /dev/tty; fi
+  if [[ "$TTY" -eq 1 ]]; then read -r -p "usb-provider-smoke: press Enter to go on " < /dev/tty; fi
 }
 # The owner's yes or no to @*; fails on anything but y.
 confirm() {
   local answer
   say "$*"
   read -r -p "usb-provider-smoke: y or n: " answer < /dev/tty
-  [ "$answer" = y ]
+  [[ "$answer" = y ]]
 }
 
-if [ -z "$SERIAL" ]; then
+if [[ -z "$SERIAL" ]]; then
   devices=$("$ADB" devices | sed '1d;/^$/d')
-  if [ "$(grep -c . <<<"$devices")" -ne 1 ] || ! grep -q $'\tdevice$' <<<"$devices"; then
+  if [[ "$(grep -c . <<<"$devices")" -ne 1 ]] || ! grep -q $'\tdevice$' <<<"$devices"; then
     printf '%s\n' "$devices"
     echo "usb-provider-smoke: FAIL: need exactly one authorized device on adb, or --serial; have the above" >&2
     exit 1
@@ -136,7 +136,7 @@ PUSHED=0
 CHECKED=0
 cleanup() {
   local status=0
-  if [ "$CHECKED" -eq 1 ]; then
+  if [[ "$CHECKED" -eq 1 ]]; then
     if as_app rm -f "${CHECK_FILES[@]}"; then
       echo "usb-provider-smoke: the self-check's files removed from the app"
     else
@@ -144,17 +144,17 @@ cleanup() {
       status=1
     fi
   fi
-  if [ "$PUSHED" -eq 1 ] && [ "$KEEP" -eq 0 ]; then
+  if [[ "$PUSHED" -eq 1 ]] && [[ "$KEEP" -eq 0 ]]; then
     "$ADB" shell am force-stop "$PKG" || status=1
     as_app rm -f files/smoke.img || status=1
     if grep -qx smoke.img <<<"$(as_app ls files)"; then status=1; fi
-    if [ "$status" -eq 0 ]; then
+    if [[ "$status" -eq 0 ]]; then
       echo "usb-provider-smoke: the image root closed (app stopped), smoke.img removed"
     else
       echo "usb-provider-smoke: FAIL: could not remove files/smoke.img of $PKG"
     fi
   fi
-  if [ "$INSTALL" -eq 0 ] || [ "$KEEP" -eq 1 ]; then
+  if [[ "$INSTALL" -eq 0 ]] || [[ "$KEEP" -eq 1 ]]; then
     echo "usb-provider-smoke: $PKG left installed"
   elif "$ADB" uninstall "$PKG" > /dev/null; then
     echo "usb-provider-smoke: $PKG uninstalled"
@@ -162,9 +162,9 @@ cleanup() {
     echo "usb-provider-smoke: FAIL: could not uninstall $PKG; remove it with: adb uninstall $PKG"
     status=1
   fi
-  [ "$status" -eq 0 ] || exit 1
+  [[ "$status" -eq 0 ]] || exit 1
 }
-if [ "$INSTALL" -eq 1 ]; then
+if [[ "$INSTALL" -eq 1 ]]; then
   "$ROOT/scripts/android-build.sh"
   trap cleanup EXIT
   "$ADB" install -r "$APP_APK_DEBUG" > /dev/null
@@ -195,10 +195,10 @@ wait_log() {
   for _ in $(seq "$2"); do
     lines=$(app_log "$1")
     line=$(grep -E "$3" <<<"$lines" | head -n 1 || true)
-    [ -n "$line" ] && return
-    if [ -z "${4-}" ]; then
+    [[ -n "$line" ]] && return
+    if [[ -z "${4-}" ]]; then
       line=$(grep -E '^E/' <<<"$lines" | head -n 1 || true)
-      [ -n "$line" ] && return
+      [[ -n "$line" ]] && return
     fi
     sleep 1
   done
@@ -212,7 +212,7 @@ check_alive() {
   [[ -n $2 && $now = "$2" ]] ||
     problem "the app is not alive as pid ${2:-unknown} ${SETTLE_S} s later (now: ${now:-none})"
   crashes=$("$ADB" logcat -d -b crash -T "$1" | sed '/^-----/d' | grep -F "$PKG" || true)
-  if [ -n "$crashes" ]; then
+  if [[ -n "$crashes" ]]; then
     printf '%s\n' "$crashes" | sed 's/^/  crash: /'
     problem "the app crashed"
   fi
@@ -280,7 +280,7 @@ run_check() {
 # The self-check of root @1 after it opened (@2 names the pulled files): everything as wanted.
 check_provider() {
   run_check "$1" "$2"
-  [ "$check_status" = ok ] || { problem "the self-check did not pass"; return; }
+  [[ "$check_status" = ok ]] || { problem "the self-check did not pass"; return; }
   local result=$OUT.$2.result modes
   grep -qx $'root flags\t18' "$result" ||
     problem "the root's flags are not FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD (18) only"
@@ -314,7 +314,7 @@ check_provider() {
 
 # With a terminal, the owner's own look in the system file picker; @1 names the root as it shows.
 look_by_hand() {
-  [ "$TTY" -eq 1 ] || return 0
+  [[ "$TTY" -eq 1 ]] || return 0
   if confirm "open the Files app (menu: the roots). Is \"$1\" listed, do its folders open, and" \
     "does hello.txt show its text?"; then
     echo "usb-provider-smoke: ok: by hand in the picker: \"$1\" listed, folders and hello.txt open"
@@ -331,7 +331,7 @@ phase_image() {
   local want have
   want=$(sha256sum < "$IMAGE" | cut -d' ' -f1)
   have=$(as_app sha256sum files/smoke.img | cut -d' ' -f1)
-  [ "$have" = "$want" ] || { problem "smoke.img pushed as $have, not $want"; return; }
+  [[ "$have" = "$want" ]] || { problem "smoke.img pushed as $have, not $want"; return; }
   echo "usb-provider-smoke: smoke.img pushed, sha256 $have"
   local since pid
   since=$(device_now)
@@ -352,7 +352,7 @@ ROOT_ID=
 phase_walk() {
   echo "usb-provider-smoke: == phase walk =="
   "$ADB" shell am force-stop "$PKG"
-  if [ "$TTY" -eq 1 ]; then
+  if [[ "$TTY" -eq 1 ]]; then
     ask "plug the stick in (OTG adapter), if it is not. If Android offers to set up or format it," \
       "dismiss it, never accept (G30)."
   else
@@ -377,10 +377,10 @@ phase_walk() {
 
 phase_unplug() {
   echo "usb-provider-smoke: == phase unplug =="
-  if [ -z "$ROOT_ID" ]; then
+  if [[ -z "$ROOT_ID" ]]; then
     say "the stick must be plugged in"
     phase_walk
-    [ -n "$ROOT_ID" ] || return
+    [[ -n "$ROOT_ID" ]] || return
   fi
   local pulled pid t0
   pid=$(app_pid)
@@ -397,13 +397,13 @@ phase_unplug() {
   echo "usb-provider-smoke: errors of the pull (EPROTO, ENODEV expected if a read was in flight):"
   app_log "$pulled" | grep -E 'EPROTO|ENODEV|error|gone' | sed 's/^/  pull: /' || true
   run_check "$ROOT_ID" unplug
-  if [ "$check_status" = failed ] && grep -q '^roots' "$OUT.unplug.result" &&
+  if [[ "$check_status" = failed ]] && grep -q '^roots' "$OUT.unplug.result" &&
     ! grep -q "^roots.*$ROOT_ID" "$OUT.unplug.result"; then
     echo "usb-provider-smoke: ok: root $ROOT_ID no longer listed by the provider"
   else
     problem "root $ROOT_ID still listed by the provider, or the self-check did not say"
   fi
-  if [ "$TTY" -eq 1 ]; then
+  if [[ "$TTY" -eq 1 ]]; then
     if confirm "in the Files app, is \"abfs-usb-test\" gone from the roots?"; then
       echo "usb-provider-smoke: ok: by hand in the picker: the root is gone"
     else
@@ -418,10 +418,10 @@ case $PHASE in
   unplug) phase_unplug ;;
   both)
     phase_walk
-    [ "$fail" -ne 0 ] || phase_unplug ;;
+    [[ "$fail" -ne 0 ]] || phase_unplug ;;
 esac
 
-if [ "$fail" -ne 0 ]; then
+if [[ "$fail" -ne 0 ]]; then
   echo "usb-provider-smoke: FAILED (log $LOG)"
   exit 1
 fi

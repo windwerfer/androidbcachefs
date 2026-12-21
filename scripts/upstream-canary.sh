@@ -22,8 +22,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/lib.sh"
 export GIT_PAGER=cat GIT_EDITOR=true
 
-[ $# -eq 0 ] || { echo "usage: scripts/upstream-canary.sh" >&2; exit 2; }
-[ -f "$ABFS/env.sh" ] || { echo "upstream-canary: no $ABFS/env.sh: run scripts/android-ndk.sh" >&2; exit 1; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/upstream-canary.sh" >&2; exit 2; }
+[[ -f "$ABFS/env.sh" ]] || { echo "upstream-canary: no $ABFS/env.sh: run scripts/android-ndk.sh" >&2; exit 1; }
 
 CANARY=$(scratch_dir CANARY "${CANARY:-$ABFS/canary}") || exit 2
 COPY=$CANARY/repo
@@ -50,7 +50,7 @@ echo "upstream-canary: upstream HEAD ${HEAD_SHA:0:7} ($(git -C "$CLONE" log -1 -
 summary=()
 finish() {
   printf 'upstream-canary: %s\n' "${summary[@]}"
-  if [ "$1" -ne 0 ]; then
+  if [[ "$1" -ne 0 ]]; then
     echo "upstream-canary: WARN: upstream ${HEAD_SHA:0:7} breaks the series or the build (logs in $LOGS)"
   else
     echo "upstream-canary: ok: upstream ${HEAD_SHA:0:7} takes the series, builds and reads the image"

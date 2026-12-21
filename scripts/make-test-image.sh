@@ -23,12 +23,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/lib.sh"
 USAGE="usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]"
 KIND=smoke
-if [ "${1-}" = --kind ]; then
-  [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
+if [[ "${1-}" = --kind ]]; then
+  [[ $# -ge 2 ]] || { echo "$USAGE" >&2; exit 2; }
   KIND=$2
   shift 2
 fi
-[ $# -le 1 ] || { echo "$USAGE" >&2; exit 2; }
+[[ $# -le 1 ]] || { echo "$USAGE" >&2; exit 2; }
 OUT=${1:-$ABFS/images/$KIND}
 IMAGE_MIB=64
 UUID=8a3c1e52-6b0d-4c3f-9f1e-0123456789ab
@@ -114,7 +114,7 @@ EOF
 IMG=$OUT/$KIND.img
 truncate -s "${IMAGE_MIB}M" "$IMG"
 "$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" "${FORMAT_OPTS[@]}" --source="$TREE" "$IMG"
-if [ "$KIND" = encrypted ]; then
+if [[ "$KIND" = encrypted ]]; then
   cp "$IMG" "$OUT/clear-key.img"
   echo "androidbcachefs test passphrase" > "$OUT/passphrase"
   # set-passphrase reads the new passphrase twice from stdin.

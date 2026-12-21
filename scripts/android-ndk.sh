@@ -12,7 +12,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 
-[ $# -eq 0 ] || { echo "usage: scripts/android-ndk.sh" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "usage: scripts/android-ndk.sh" >&2; exit 2; }
 need_linux_x86_64
 
 NDK_RELEASE=r27c
@@ -28,7 +28,7 @@ fetch "https://dl.google.com/android/repository/android-ndk-$NDK_RELEASE-linux.z
 NDK_HOME=$NDK_DIR/android-ndk-$NDK_RELEASE
 PREBUILT=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64
 BIN=$PREBUILT/bin
-[ -x "$BIN/aarch64-linux-android$ANDROID_MIN_SDK-clang" ] ||
+[[ -x "$BIN/aarch64-linux-android$ANDROID_MIN_SDK-clang" ]] ||
   { echo "android-ndk: no aarch64-linux-android$ANDROID_MIN_SDK-clang in $BIN" >&2; exit 1; }
 
 cat > "$ABFS/env.sh.tmp" <<EOF

@@ -50,26 +50,26 @@ fail=0
 problem() { echo "docs-check: $*" >&2; fail=1; }
 
 for f in "${REQUIRED[@]}"; do
-  [ -f "$f" ] || problem "missing $f"
+  [[ -f "$f" ]] || problem "missing $f"
 done
-[ ! -e log/devlog.md ] || problem "log/devlog.md exists; the one devlog is docs/agents/devlog.md"
-[ "$(cat CLAUDE.md 2>/dev/null)" = "@AGENTS.md" ] || problem "CLAUDE.md must be the one line @AGENTS.md"
+[[ ! -e log/devlog.md ]] || problem "log/devlog.md exists; the one devlog is docs/agents/devlog.md"
+[[ "$(cat CLAUDE.md 2>/dev/null)" = "@AGENTS.md" ]] || problem "CLAUDE.md must be the one line @AGENTS.md"
 
 lines() { wc -l < "$1"; }
-[ ! -f HANDOFF.md ] || [ "$(lines HANDOFF.md)" -le "$HANDOFF_MAX" ] ||
+[[ ! -f HANDOFF.md ]] || [[ "$(lines HANDOFF.md)" -le "$HANDOFF_MAX" ]] ||
   problem "HANDOFF.md has $(lines HANDOFF.md) lines, at most $HANDOFF_MAX"
 for f in docs/contracts/*.md; do
-  [ "$(lines "$f")" -le "$CONTRACT_MAX" ] || problem "$f has $(lines "$f") lines, at most $CONTRACT_MAX"
+  [[ "$(lines "$f")" -le "$CONTRACT_MAX" ]] || problem "$f has $(lines "$f") lines, at most $CONTRACT_MAX"
 done
 
 mapfile -t docs < <(git ls-files --cached --others --exclude-standard -- '*.md' |
   grep -vE '^(bcachefs-tools|third_party)/' | sort -u)
 for f in "${docs[@]}"; do
-  [ -f "$f" ] || continue
+  [[ -f "$f" ]] || continue
   text=$(tr '\n' ' ' < "$f" | tr -s ' ')
   text=${text,,}
   for entry in "${ALLOW[@]}"; do
-    [ "${entry%%$'\t'*}" = "$f" ] || continue
+    [[ "${entry%%$'\t'*}" = "$f" ]] || continue
     phrase=${entry#*$'\t'}
     phrase=${phrase,,}
     [[ $text == *"$phrase"* ]] || problem "$f: allow-list phrase no longer present: $phrase"
@@ -77,7 +77,7 @@ for f in "${docs[@]}"; do
   done
   for pat in "${BANNED[@]}"; do
     while IFS= read -r hit; do
-      [ -z "$hit" ] || problem "$f: banned /$pat/: ...$hit..."
+      [[ -z "$hit" ]] || problem "$f: banned /$pat/: ...$hit..."
     done < <(grep -oiE ".{0,40}$pat.{0,40}" <<< "$text" || true)
   done
 done
@@ -89,20 +89,20 @@ trailer_problems() {
   # A line that is such a trailer (an emoji may lead it), not prose that names one.
   ! grep -qiE '^co-authored-by:|^[^[:alnum:]]*generated with' <<< "$body" || echo "has a Co-Authored-By or Generated-with line"
   n=$(grep -c '^Assisted-by:' <<< "$body" || true)
-  [ "$n" -gt 0 ] || return 0
+  [[ "$n" -gt 0 ]] || return 0
   grep '^Assisted-by:' <<< "$body" | grep -vE "$ASSISTED_RE" | sed 's/^/not an allowed tool and role: /' || true
-  [ "$(grep '^Assisted-by:' <<< "$body" | sort | uniq -d)" = "" ] || echo "repeats an Assisted-by line"
+  [[ "$(grep '^Assisted-by:' <<< "$body" | sort | uniq -d)" = "" ]] || echo "repeats an Assisted-by line"
   # The Assisted-by lines are the last paragraph, after a blank line.
-  [ "$(tail -n "$n" <<< "$body" | grep -c '^Assisted-by:')" -eq "$n" ] &&
-    [ -z "$(tail -n "$((n + 1))" <<< "$body" | head -n 1)" ] ||
+  [[ "$(tail -n "$n" <<< "$body" | grep -c '^Assisted-by:')" -eq "$n" ]] &&
+    [[ -z "$(tail -n "$((n + 1))" <<< "$body" | head -n 1)" ]] ||
     echo "the Assisted-by lines are not the last paragraph"
 }
 for c in $(git rev-list "$BASE..HEAD"); do
   while IFS= read -r why; do
-    [ -z "$why" ] || problem "commit $(git log -1 --format='%h %s' "$c"): $why"
+    [[ -z "$why" ]] || problem "commit $(git log -1 --format='%h %s' "$c"): $why"
   done < <(trailer_problems "$c")
 done
 
-[ "$fail" -eq 0 ] || exit 1
+[[ "$fail" -eq 0 ]] || exit 1
 echo "docs-check: ${#REQUIRED[@]} required files, limits, ${#docs[@]} documents," \
   "$(git rev-list --count "$BASE..HEAD") commits since $BASE: ok"

@@ -1,6 +1,6 @@
 # Code-quality contract
 
-> **Status:** draft · **Last updated:** 2026-12-19 · adapted from winbcachefs's code-quality contract
+> **Status:** draft · **Last updated:** 2026-12-21 · adapted from winbcachefs's code-quality contract
 
 ## The owner's direction
 
@@ -54,7 +54,8 @@ This is the bar for every change, and for judging what is already there.
 6. **Read-only.** No code path writes to a disk the user plugged in: no write call on a block
    source, no SCSI command that changes the medium, no journal replay that writes back.
 7. **Shell scripts:** `#!/bin/bash`, `set -euo pipefail`, an SPDX line and a usage line at the
-   top; downloads are checked against a pinned sha256; nothing outside the repo and
+   top; tests are `[[ ]]`, not `[ ]` or `test` (shellcheck's require-double-brackets, SonarCloud
+   shell:S7688); downloads are checked against a pinned sha256; nothing outside the repo and
    `/var/tmp/abfs` is written. A sourced file differs: it carries `# shellcheck shell=bash`, an
    SPDX line and what it sets, and no shebang or `set` (it runs in its caller's shell).
 
@@ -82,9 +83,10 @@ its real UI will be egui.
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](../android-build.md). Rust in `tools/` is `cargo fmt` clean
 (`tools/rustfmt.toml`) and passes `cargo clippy` with warnings as errors, and `scripts/*.sh` pass
-shellcheck (`scripts/lint.sh`). There are no Java gates yet: no formatter and no Android lint
-([gaps](../gaps.md) G16). Today the gates are the ones in AGENTS.md section 3, and review. The
-code-quality review (roadmap goal 4) is a dedicated session against this file.
+shellcheck with its optional require-double-brackets check (`scripts/lint.sh`). There are no Java
+gates yet: no formatter and no Android lint ([gaps](../gaps.md) G16).
+Today the gates are the ones in AGENTS.md section 3, and review. The code-quality review (roadmap
+goal 4) is a dedicated session against this file.
 
 ## How a change is judged
 
@@ -96,6 +98,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-21 | 2026-12-21 (owner, `[[ ]]` in the scripts) | Rule 7 and *Gates*: tests are `[[ ]]` |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 41) | Rule 7: sourced files |
 | 2026-12-19 | factual correction | *Gates*: rustfmt on `tools/` (review-goal4 finding 42) |
 | 2026-12-19 | "drop Kotlin" (owner, 2026-12-17) | Rules for Kotlin become rules for the Java glue |
