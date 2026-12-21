@@ -8,7 +8,8 @@
 //! closed and opened again as a replugged stick (a handle of the first open `Gone`, the same id
 //! opened and read anew, unknown and released handles refused), the encrypted image as a locked
 //! root, a closed volume's documents not found, the encrypted image with its key in the clear opened and read
-//! whole, and the debug build's image root (E11) opened by name. One test:
+//! whole, the links image's symlinks to directories as their targets, and the debug build's image
+//! root (E11) opened by name. One test:
 //! the registry is the process's. Ignored unless run with `--ignored`, as it needs the images:
 //! scripts/host-smoke.sh makes them and runs this with `ABFS_APP_IMAGES` set to their directory.
 
@@ -115,6 +116,26 @@ fn is_child(parent: &str, id: &str) -> bool {
     api::is_child(parent.to_string(), id.to_string()).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Whether @path is a symlink the provider shows as a directory: its row carries the target
+/// directory's id under the link's name (owner, Q2 = a), checked by its children here and by its
+/// id in [`check_links`], not walked again (it may lead to a directory above it).
+fn link_to_dir(path: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_dir() && fs::symlink_metadata(path).unwrap().file_type().is_symlink()
+}
+
+/// The names @tree's directory @dir shows, sorted.
+fn shown_names(tree: &Path, dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let e = e.unwrap();
+            shown(tree, &e.path()).map(|_| e.file_name().into_string().unwrap())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// The directory @id against @dir of @tree, recursively, @above the ids of the directories that
 /// hold it; the number of documents.
 fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
@@ -139,10 +160,31 @@ fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
     let mut count = 0;
     let mut ancestors = above.to_vec();
     ancestors.push(id.to_string());
-    let siblings: Vec<String> = listed.iter().map(|r| text(r, "document_id")).collect();
+    let siblings: Vec<String> = listed
+        .iter()
+        .zip(&want)
+        .filter(|(_, (name, meta))| !link_to_dir(&dir.join(name), meta))
+        .map(|(r, _)| text(r, "document_id"))
+        .collect();
     for (row, (name, meta)) in listed.iter().zip(&want) {
         count += 1;
         let child = text(row, "document_id");
+        if link_to_dir(&dir.join(name), meta) {
+            assert_eq!(text(row, "mime_type"), mime::DIR, "{name}");
+            assert_eq!(row["_size"], Value::Null, "{name}");
+            assert_eq!(row["flags"], Value::Long(0), "{name}: flags");
+            let names: Vec<String> = rows(&api::children(child, None).unwrap())
+                .iter()
+                .map(|r| text(r, "_display_name"))
+                .collect();
+            let target = fs::canonicalize(dir.join(name)).unwrap();
+            assert_eq!(
+                names,
+                shown_names(tree, &target),
+                "{name}: its target's children"
+            );
+            continue;
+        }
         for a in &ancestors {
             assert!(is_child(a, &child), "{name}: below {a}");
             assert!(!is_child(&child, a), "{name}: {a} not below it");
@@ -328,6 +370,77 @@ fn check_reopen(smoke: &Path, tree: &Path) {
     println!("image: reopen: ok");
 }
 
+/// The row of @path (`/`-separated names) below the directory @dir, by listing each directory.
+fn row_at(dir: &str, path: &str) -> BTreeMap<String, Value> {
+    let mut at = dir.to_string();
+    let mut row = None;
+    for name in path.split('/') {
+        let found = rows(&api::children(at.clone(), None).unwrap_or_else(|e| panic!("{e}")))
+            .into_iter()
+            .find(|r| text(r, "_display_name") == name)
+            .unwrap_or_else(|| panic!("{path}: {name} not listed"));
+        at = text(&found, "document_id");
+        row = Some(found);
+    }
+    row.unwrap()
+}
+
+/// The links image (scripts/make-test-image.sh `--kind links`, its tree @tree): the whole tree as
+/// the smoke image's, and each symlink to a directory as its target's id under its own name
+/// (owner, Q2 = a), below the target's directories and not the link's; the rest left out.
+fn check_links(image: &Path, tree: &Path) {
+    let root = api::open_source(
+        named("links.img", Arc::new(FileSource::open(image).unwrap())),
+        "links".into(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let root_doc = text(&rows(&api::roots(None).unwrap())[0], "document_id");
+    let docs = check_dir(&root_doc, &[], tree, tree);
+    let id = |path: &str| text(&row_at(&root_doc, path), "document_id");
+    let links = id("links");
+    let listed: Vec<String> = rows(&api::children(links.clone(), None).unwrap())
+        .iter()
+        .map(|r| text(r, "_display_name"))
+        .collect();
+    assert_eq!(
+        listed,
+        ["chain", "chain2", "dir", "up"],
+        "the rest left out"
+    );
+    for (link, target) in [
+        ("links/dir", id("nested")),
+        ("links/chain", id("nested/level1")),
+        ("links/chain2", id("nested/level1")),
+        ("links/up", root_doc.clone()),
+    ] {
+        let row = row_at(&root_doc, link);
+        assert_eq!(text(&row, "document_id"), target, "{link}: its target's id");
+        assert_eq!(
+            text(&row, "_display_name"),
+            link.rsplit('/').next().unwrap()
+        );
+        assert_eq!(text(&row, "mime_type"), mime::DIR, "{link}");
+        assert!(is_child(&root_doc, &target), "{link}: below the root");
+    }
+    // Through the links, the target's entries: the same documents as by their own path.
+    assert_eq!(id("links/chain2/mid.txt"), id("nested/level1/mid.txt"));
+    assert_eq!(id("links/dir/level1/level2"), id("nested/level1/level2"));
+    assert_eq!(id("links/up/links/dir"), id("nested"));
+    // Below the target's directories, not the link's (documents-provider.md, *Trees*).
+    let mid = id("links/chain/mid.txt");
+    assert!(is_child(&id("nested"), &mid) && is_child(&id("links/chain"), &mid));
+    assert!(
+        !is_child(&links, &id("links/dir")),
+        "nested is not below links"
+    );
+    assert!(!is_child(&links, &mid), "mid.txt is not below links");
+    // The target's own row keeps the target's name: one directory under two names.
+    let own = rows(&api::document(id("links/dir"), None).unwrap());
+    assert_eq!(text(&own[0], "_display_name"), "nested");
+    api::close(root).unwrap();
+    println!("image: links: ok: {docs} documents");
+}
+
 /// The encrypted image: a locked root with no children, nothing else.
 fn check_locked(image: &Path) {
     let root = api::open_source(
@@ -389,10 +502,15 @@ fn image() {
     let tree = dir.join("smoke/tree");
     let encrypted = dir.join("encrypted/encrypted.img");
     let clear_key = dir.join("encrypted/clear-key.img");
+    let links = dir.join("links/links.img");
     assert!(
-        smoke.is_file() && tree.is_dir() && encrypted.is_file() && clear_key.is_file(),
-        "{} has no smoke/smoke.img, smoke/tree/, encrypted/encrypted.img and \
-         encrypted/clear-key.img: run scripts/make-test-image.sh first",
+        smoke.is_file()
+            && tree.is_dir()
+            && encrypted.is_file()
+            && clear_key.is_file()
+            && links.is_file(),
+        "{} has no smoke/smoke.img, smoke/tree/, encrypted/encrypted.img, \
+         encrypted/clear-key.img and links/links.img: run scripts/make-test-image.sh first",
         dir.display()
     );
     check_smoke(
@@ -408,6 +526,7 @@ fn image() {
     check_reopen(&smoke, &tree);
     check_locked(&encrypted);
     check_clear_key(&clear_key, &dir.join("encrypted/tree"));
+    check_links(&links, &dir.join("links/tree"));
     // The debug build's image root (decision E11): the smoke image by its name in its directory.
     let root = api::open_image(smoke.parent().unwrap(), "smoke.img").unwrap();
     assert_eq!(root, SMOKE_ROOT);

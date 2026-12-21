@@ -289,13 +289,16 @@ expect_refusal no-passphrase "no passphrase was given: no_encryption_key" "$ENC/
   "$ENC/read-none"
 # The tree the owner puts on the test stick (docs/usb-stick.md): its image read the same way.
 kind usb-stick
+# Symlinks to directories and symlinks to leave out: the walk lists each as a symlink.
+kind links
 
 # The app's calls (tools/app/rust, plan-goal5 S7) on the smoke image through a FileSource and a
 # USB stick of 512- and 4096-byte blocks: roots, documents and children in their projection,
 # every file read through open and read, the symlink shown as its target, a write mode refused,
 # an unplugged stick gone, the image closed and opened again (an old handle gone, the same id read
-# anew), the encrypted image as a locked root, and its copy with the key in the clear opened and
-# read (tools/app/rust/tests/image.rs).
+# anew), the encrypted image as a locked root, its copy with the key in the clear opened and
+# read, and the links image's symlinks to directories as their targets
+# (tools/app/rust/tests/image.rs).
 APP_LOG=$ABFS/images/app.log
 if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
     cargo test --locked --release --quiet -p abfs-app --test image -- --ignored --nocapture) \

@@ -11,6 +11,8 @@
 #               OUTDIR/clear-key.img, the same filesystem before the passphrase was set: encrypted,
 #               its key stored in the clear (opens without a passphrase)
 #   many        the smoke tree and 10 000 small files in one directory
+#   links       the smoke tree and links/: symlinks to directories (direct, chained, to its own
+#               directory and the root) and symlinks to leave out (broken, escaping, absolute, loops)
 #   usb-stick   the smoke tree and a large file: OUTDIR/tree and usb-stick.manifest are what the
 #               owner puts on the test stick (docs/usb-stick.md); this script writes only files
 # usage: scripts/make-test-image.sh [--kind KIND] [OUTDIR]
@@ -39,6 +41,7 @@ case "$KIND" in
   # unwrapped, the tree copied, then the passphrase set.
   encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
   many) FORMAT_OPTS=() ;;
+  links) FORMAT_OPTS=() ;;
   usb-stick) FORMAT_OPTS=(); IMAGE_MIB=256 ;;
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
 esac
@@ -87,6 +90,22 @@ if kind == "many":
     # One directory over many btree nodes of dirents; each file holds its own name.
     for i in range(10000):
         put("many/file-%05d" % i, b"file %d\n" % i)
+if kind == "links":
+    # What the provider shows of each (documents-provider.md, *Documents*): the first four as the
+    # directory they resolve to, under their own names; the rest left out.
+    os.mkdir(os.path.join(tree, "links"))
+    for name, target in [
+        ("dir", "../nested"),
+        ("chain", "dir/level1"),
+        ("chain2", "chain"),
+        ("up", ".."),
+        ("broken", "missing/"),
+        ("escape", "../.."),
+        ("absolute", "/etc"),
+        ("loop-a", "loop-b/"),
+        ("loop-b", "loop-a/"),
+    ]:
+        os.symlink(target, os.path.join(tree, "links", name))
 if kind == "usb-stick":
     # Many full-size USB reads in a row, over many of the engine's extents; an odd length.
     put("large-128m.bin", noise("large-128m", (128 << 20) + 4097))
