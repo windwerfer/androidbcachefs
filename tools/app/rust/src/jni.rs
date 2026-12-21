@@ -140,10 +140,10 @@ impl Env {
         Ok(())
     }
 
-    /// The Java string @s, @what in errors.
-    fn rust_string(&self, s: jstring, what: &str) -> Result<String> {
+    /// The Java string @s, @what in errors, which are of @kind (null or not valid UTF-16).
+    fn rust_string(&self, s: jstring, what: &str, kind: Kind) -> Result<String> {
         // SAFETY: a valid env with no exception pending; @s is null or a string (the JVM's).
-        unsafe { from_java(self.0, s, what) }.map_err(|e| AppError::new(Kind::NotFound, e))
+        unsafe { from_java(self.0, s, what) }.map_err(|e| AppError::new(kind, e))
     }
 
     /// The projection @arr: None if null.
@@ -158,7 +158,7 @@ impl Env {
             // SAFETY: @i is below the array's length.
             let s = unsafe { (self.f().GetObjectArrayElement)(self.0, arr, i) };
             self.check()?;
-            let column = self.rust_string(s, "projection column");
+            let column = self.rust_string(s, "projection column", Kind::Unsupported);
             self.drop_local(s);
             match column {
                 Ok(c) => out.push(c),
@@ -271,7 +271,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_open(
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let root = env
-        .rust_string(device, "USB device name")
+        .rust_string(device, "USB device name", Kind::Internal)
         .and_then(|device| {
             if fd < 0 {
                 return Err(AppError::new(
@@ -307,7 +307,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let closed = env
-        .rust_string(root_id, "root id")
+        .rust_string(root_id, "root id", Kind::Internal)
         .and_then(|root| caught(|| api::close(root)));
     if let Err(e) = closed {
         env.throw(Throw::Io, &e);
@@ -332,9 +332,9 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_DebugImageActivity_openIm
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let opened = env
-        .rust_string(files_dir, "files directory")
+        .rust_string(files_dir, "files directory", Kind::Internal)
         .and_then(|dir| {
-            let name = env.rust_string(name, "image name")?;
+            let name = env.rust_string(name, "image name", Kind::Internal)?;
             caught(|| api::open_image(std::path::Path::new(&dir), &name))
                 .map(|root| format!("Opened image:{name}: root {root}"))
         });
@@ -392,7 +392,7 @@ fn query(
         return ptr::null_mut();
     };
     let table = env
-        .rust_string(id, "document id")
+        .rust_string(id, "document id", Kind::NotFound)
         .and_then(|id| projection.and_then(|p| caught(|| call(id, p))));
     cursor_or_throw(env, table, Throw::FileNotFound)
 }
@@ -445,17 +445,19 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let mode = env
-        .rust_string(mode, "mode")
+        .rust_string(mode, "mode", Kind::Unsupported)
         .and_then(|m| api::check_mode(&m));
     if let Err(e) = mode {
         env.throw(Throw::Unsupported, &e);
         return -1;
     }
-    let size = env.rust_string(id, "document id").and_then(|id| {
-        let size = caught(|| api::open(id, "r"))?;
-        jlong::try_from(size)
-            .map_err(|_| AppError::new(Kind::Unsupported, format!("a size of {size} bytes")))
-    });
+    let size = env
+        .rust_string(id, "document id", Kind::NotFound)
+        .and_then(|id| {
+            let size = caught(|| api::open(id, "r"))?;
+            jlong::try_from(size)
+                .map_err(|_| AppError::new(Kind::Unsupported, format!("a size of {size} bytes")))
+        });
     size.unwrap_or_else(|e| {
         env.throw(Throw::FileNotFound, &e);
         -1
@@ -479,9 +481,9 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_isChild(
     abfs_android_glue::start(TAG);
     let env = Env(env);
     let child = env
-        .rust_string(parent_id, "parent document id")
+        .rust_string(parent_id, "parent document id", Kind::NotFound)
         .and_then(|parent| {
-            let id = env.rust_string(id, "document id")?;
+            let id = env.rust_string(id, "document id", Kind::NotFound)?;
             caught(|| api::is_child(parent, id))
         });
     child.unwrap_or_else(|e| {
@@ -513,21 +515,23 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_read(
         // SAFETY: @data is a byte[] (the native method's signature).
         unsafe { (env.f().GetArrayLength)(env.0, data) }
     };
-    let read = env.rust_string(id, "document id").and_then(|id| {
-        let (Ok(at), Ok(len)) = (u64::try_from(offset), usize::try_from(size)) else {
-            return Err(AppError::new(
-                Kind::OutOfRange,
-                format!("{id}: {size} bytes at {offset}"),
-            ));
-        };
-        if size > room {
-            return Err(AppError::new(
-                Kind::OutOfRange,
-                format!("{id}: {size} bytes into a buffer of {room}"),
-            ));
-        }
-        caught(|| api::read(id, at, len))
-    });
+    let read = env
+        .rust_string(id, "document id", Kind::NotFound)
+        .and_then(|id| {
+            let (Ok(at), Ok(len)) = (u64::try_from(offset), usize::try_from(size)) else {
+                return Err(AppError::new(
+                    Kind::OutOfRange,
+                    format!("{id}: {size} bytes at {offset}"),
+                ));
+            };
+            if size > room {
+                return Err(AppError::new(
+                    Kind::OutOfRange,
+                    format!("{id}: {size} bytes into a buffer of {room}"),
+                ));
+            }
+            caught(|| api::read(id, at, len))
+        });
     match read {
         Ok(bytes) => {
             // At most @size bytes: it fits a jint and @data.
