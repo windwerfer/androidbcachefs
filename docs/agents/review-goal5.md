@@ -204,15 +204,18 @@ owner: 1, 2 and the alternative of 5.
 24. **nit** · `UsbVolumes.java:155-165` · rule 11. The connection is closed only on `IOException`;
     an unchecked exception or error from the native `open` (a pending `OutOfMemoryError` from a
     string) leaks it. Fix: close in a `finally` unless it was stored in `OPEN`. (F)
+    **Fixed** in 47baa1d: closed in a `finally` unless stored.
 25. **nit** · `src/debug/.../ProviderCheck.java:87-88` · rules 1 and 12. `File.delete()`'s result is
     ignored; a stale result left behind would be read by the script as this run's. The temporary
     file and rename make this unlikely; check the result or fail. Debug-only. (F)
+    **Fixed** in f1ec4de: a file left in place fails the check ("removing the last result").
 
 ### Contracts and documents
 
 26. **nit** · `docs/contracts/documents-provider.md:69` · factual. *Checks* says the image test lists the root with
     "`FLAG_LOCAL_ONLY` only"; the test checks 18 (`FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD`,
     `tests/image.rs:183-185`), as *Roots* says. Fix: a factual correction with a revision row. (F)
+    **Fixed** in dda1933, with a revision row.
 
 ### Tests
 
@@ -263,7 +266,11 @@ are worth a `usb-provider-smoke.sh --phase image` run after, if the owner's brie
 | E | `g5-fix-errno-jni`: errno from the engine, JNI nits | 6, 11-14 | no | **Done** 2026-12-21: `Errno` from the engine; `open_usb` kind tests on regular files and a directory |
 | A | `g5-fix-replug`: documents of an earlier open | 1, 27 | **yes**: option (a) or (b) | **Done** 2026-12-21: option (b), handles bound to the volume's open; image test reopens |
 | B | `g5-fix-g33`: symlink to a directory | 2 | **yes**: option (a), (b) or (c) | **Done** 2026-12-21: option (a), the target's id under the link's name; the links image; G33 closed |
-| F | `g5-fix-java-docs` | 24-26 | no | Android lint in android-build.sh; documents-provider *Checks* line |
+| F | `g5-fix-java-docs` | 24-26 | no | **Done** 2026-12-21: the connection closed in a `finally`; stale results fail the check; *Checks* says flags 18 |
 
 Goal 5's checkmark and G26's closure (E13): after A (the must). B, the open G33, is the owner's call:
 before the checkmark, or as the first item after it.
+
+**State, 2026-12-21 (session F):** all 27 findings settled. Fixed: 1-8, 10-15, 18-21, 23-27.
+Recorded as gaps: 16 (G35), 17 (G20). Settled as the finding asked: 9 (no fix until a measurement
+shows it matters; not measured), 22 (in probes/usb.md *Limits*). Goal 5 checked, G26 closed.
