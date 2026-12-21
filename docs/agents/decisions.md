@@ -6,6 +6,14 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-21: the scripts use `[[ ]]`; shell:S7688 is no longer suppressed
+
+Owner decision (Thomas, given in the brief of session sh-double-bracket): the bash scripts
+(`scripts/*.sh`) test with `[[ ]]` instead of `[ ]`, which satisfies SonarCloud rule shell:S7688,
+and its suppression (e1 in `sonar-project.properties`, owner approval 2026-12-20) is removed. The
+other suppressions (e2 to e4) stay. Reason: fix what the rule asks for rather than suppress it.
+Supersedes the S7688 part of the 2026-12-20 approval of the suppressions.
+
 ## 2026-12-21: a lock patch moves the engine past its advisories (G34)
 
 Owner decision (Thomas, given in the brief of session g34-lock-patch): ctutils 0.4.4, rustix 1.1.6
