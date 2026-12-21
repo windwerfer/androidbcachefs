@@ -6,6 +6,15 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-21: a lock patch moves the engine past its advisories (G34)
+
+Owner decision (Thomas, given in the brief of session g34-lock-patch): ctutils 0.4.4, rustix 1.1.6
+and serde_json 1.0.157 are pinned in `bcachefs-tools/Cargo.lock` by a new patch in `patches/`,
+following the series' conventions, and `tools/Cargo.lock` carries the same versions. The
+temporary ignores of RUSTSEC-2026-0385, -0486, -0649, -0650 and -0659 (`tools/deny.toml`,
+`.github/workflows/audit.yml`) are removed; no new ignore is added. Reason: the hosted audit
+should fail on every advisory, and each of the three has a fixed patch release.
+
 ## 2026-12-21: a symlink to a directory opens as its target (review-goal5 Q2 = a)
 
 Owner decision (Thomas, given in the brief of session g5-fix-g33), for review-goal5 finding 2
