@@ -282,6 +282,7 @@ check_provider() {
   run_check "$1" "$2"
   [[ "$check_status" = ok ]] || { problem "the self-check did not pass"; return; }
   local result=$OUT.$2.result modes
+  root_title=$(sed -n 's/^title\t//p' "$result")
   grep -qx $'root flags\t18' "$result" ||
     problem "the root's flags are not FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD (18) only"
   grep -qx $'document flags\t0' "$result" || problem "a document has flags"
@@ -347,21 +348,25 @@ phase_image() {
   check_provider "$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')" image
 }
 
-# Set by phase_walk: the stick's root id, and since and pid of its app.
+# Set by phase_walk: the stick's root id. Set by check_provider: the root's name in the picker.
 ROOT_ID=
+root_title=
 phase_walk() {
   echo "usb-provider-smoke: == phase walk =="
   "$ADB" shell am force-stop "$PKG"
+  # Before the prompt: Android itself offers to start the app when the stick is plugged in, which
+  # may open it before the owner presses Enter.
+  local since pid
+  since=$(device_now)
   if [[ "$TTY" -eq 1 ]]; then
     ask "plug the stick in (OTG adapter), if it is not. If Android offers to set up or format it," \
       "dismiss it, never accept (G30)."
   else
     say "no terminal: the stick is taken as plugged in already"
   fi
-  local since pid
-  since=$(device_now)
   "$ADB" shell am start -W -n "$PKG/.MainActivity" | sed 's/^/  am: /'
-  say "tap \"Allow\" in the permission dialog for the USB device on the tablet"
+  say "if the tablet asks whether bcachefs reader may use or handle the USB device, agree" \
+    "(\"Allow\" or \"OK\")"
   wait_log "$since" "$TIMEOUT_S" '^I/abfs.*usb:.*: opened, root '
   pid=$(app_pid)
   check_alive "$since" "$pid"
@@ -372,7 +377,7 @@ phase_walk() {
   esac
   ROOT_ID=$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')
   check_provider "$ROOT_ID" walk
-  look_by_hand "abfs-usb-test"
+  look_by_hand "${root_title:-$ROOT_ID}"
 }
 
 phase_unplug() {
@@ -404,7 +409,7 @@ phase_unplug() {
     problem "root $ROOT_ID still listed by the provider, or the self-check did not say"
   fi
   if [[ "$TTY" -eq 1 ]]; then
-    if confirm "in the Files app, is \"abfs-usb-test\" gone from the roots?"; then
+    if confirm "in the Files app, is \"${root_title:-$ROOT_ID}\" gone from the roots?"; then
       echo "usb-provider-smoke: ok: by hand in the picker: the root is gone"
     else
       problem "by hand in the picker: the root is still listed (owner)"
