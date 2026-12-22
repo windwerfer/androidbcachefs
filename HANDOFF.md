@@ -10,14 +10,13 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** the goal 6 planning worker (`docs/agents/plan-goal6.md`); it is the only writer.
+- **Running:** a worker on step 1 of the stick run below (the replug check).
 - **Uncommitted:** nothing.
 
 ## Exact next step
-Plan goal 6, the minimal GUI: a planning worker writes `docs/agents/plan-goal6.md` (parts, small
-steps, a gate command for each ROADMAP item, whether naming NTFS, exFAT and partition tables is
-small, the dependencies egui brings with their licences, the Java it needs, the owner's questions).
-No code before the owner has answered them.
+Goal 6 is planned: [plan-goal6](docs/agents/plan-goal6.md), accepted. When the owner has answered its
+section 8, record the answers in decisions.md and brief S1 (needs Q3), S2 (Q5), S3 (Q4), one at a time.
+S4 and later wait for the stick run.
 
 ## Then, before any GUI code: one run with the real stick
 The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick.
@@ -34,7 +33,8 @@ the unplug, has no replug, and the stick has no symlink to a directory. So, in t
    by `DebugImageActivity`): the owner taps the links in Files. No self-check on it: `links/up` loops.
 
 ## Questions to the owner
-None open.
+Plan-goal6 section 8, Q1 to Q9, asked 2026-12-22; the recommendation is (a) each time. Q2 changes the
+jni-boundary contract. S8 would also like an exFAT stick to name (read only): a second device, so it needs a yes.
 
 ## For the owner: told, no answer needed
 - Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
