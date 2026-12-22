@@ -5,6 +5,14 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-22: taken by session cloud-setup
+
+- **`scripts/cloud-setup.sh` starts only with `--cloud-computer`, on Ubuntu 24.04 x86_64, as root.** The option stops a
+  start by accident, the other three stop most wrong machines: the owner's computer fails two of them. The release
+  is exact because the script builds libblkid only for want of a new one in 24.04.
+- **It is the one script that writes outside the repository and `/var/tmp/abfs`** (code-quality rule 7): packages by
+  apt, Rust by rustup. That is its job, on a machine made to be wiped.
+
 ## 2026-12-22: taken by session engine-tests
 
 - **The gate names each of the 11 tests** (`scripts/engine-tests.sh`) and compares the number that passed with

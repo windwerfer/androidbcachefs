@@ -49,6 +49,7 @@ Where things are. A manager reads what manager.md lists, a worker what its brief
 | [docs/contracts/](docs/contracts/README.md) | code quality, block source, JNI boundary, DocumentsProvider, test images |
 | [docs/agents/decisions.md](docs/agents/decisions.md) | owner decisions; do not reopen them ([choices](docs/agents/choices.md): sessions' own) |
 | [docs/pitfalls.md](docs/pitfalls.md) | what broke before, and the fix |
+| [docs/agents/cloud-jobs.md](docs/agents/cloud-jobs.md) | long jobs on the cloud computer: setting it up, giving a job, getting results back |
 | [docs/probes/](docs/probes/) | measurements on the tablet |
 | The code you will touch | read it before you edit |
 

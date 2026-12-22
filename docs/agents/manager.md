@@ -92,6 +92,7 @@ Report:    at most 30 lines: result, commits, what ran, surprises, open question
 - **A worker that dies halfway:** look at `git status` and `git log` here and in `bcachefs-tools/`. Keep
   what is committed and passes, and brief a fresh worker for the rest.
 - Every build, test and fuzz run, yours too, goes through `heavy.sh` (AGENTS.md section 2): say so in the brief.
+- Long jobs that need no device can go to the cloud computer: [cloud-jobs](cloud-jobs.md).
 
 ## The tablet and the stick
 
