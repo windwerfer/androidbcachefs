@@ -1,5 +1,6 @@
 /bcachefs-tools/
 /target/
+/tools/target/
 /.claude/*
 /tools/android-smoke/.gradle/
 /tools/android-smoke/build/

@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# The documents gate: required files, size limits, no promise of write support or time
-# estimates, and the Assisted-by trailers of every commit since BASE. Rules: AGENTS.md sections 4
-# and 10.
+# The documents gate: required files, size limits, relative links, no promise of write support or
+# time estimates, the commit hook, and the trailers of every commit since BASE (by the hook,
+# .githooks/commit-msg). Rules: AGENTS.md sections 4 and 10.
 # usage: scripts/docs-check.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,18 +10,12 @@ cd "$ROOT"
 
 # The first commit held to the trailer rule; older commits are not rewritten.
 BASE=393668d
-# The tools an Assisted-by line may name (ERE, whole name): the one list. A commit has zero or more
-# such lines, as its last paragraph: `Assisted-by: <tool> (<role>)`, each at most once.
-ASSISTED_TOOLS=(
-  'Claude (Opus|Sonnet|Haiku|Fable) [0-9]+(\.[0-9]+)* via Claude Code'
-  'Grok'
-)
-ASSISTED_ROLE='\([a-z][a-z ,-]*\)'
 HANDOFF_MAX=60
-CONTRACT_MAX=150
+DOC_MAX=150
 
 REQUIRED=(
   AGENTS.md CLAUDE.md README.md ROADMAP.md HANDOFF.md
+  docs/architecture.md docs/agents/manager.md docs/agents/worker.md .githooks/commit-msg
   docs/agents/devlog.md docs/agents/decisions.md docs/agents/choices.md
   docs/pitfalls.md docs/works.md docs/gaps.md docs/probes/seccomp.md
   docs/contracts/README.md docs/contracts/code-quality.md docs/contracts/block-source.md
@@ -54,12 +48,15 @@ for f in "${REQUIRED[@]}"; do
 done
 [[ ! -e log/devlog.md ]] || problem "log/devlog.md exists; the one devlog is docs/agents/devlog.md"
 [[ "$(cat CLAUDE.md 2>/dev/null)" = "@AGENTS.md" ]] || problem "CLAUDE.md must be the one line @AGENTS.md"
+# A hosted checkout makes no commits, so it needs no hook.
+[[ "$(git config core.hooksPath || true)" = .githooks ]] || [[ -n "${CI:-}" ]] ||
+  problem "the commit hook is off: run git config core.hooksPath .githooks"
 
 lines() { wc -l < "$1"; }
 [[ ! -f HANDOFF.md ]] || [[ "$(lines HANDOFF.md)" -le "$HANDOFF_MAX" ]] ||
   problem "HANDOFF.md has $(lines HANDOFF.md) lines, at most $HANDOFF_MAX"
-for f in docs/contracts/*.md; do
-  [[ "$(lines "$f")" -le "$CONTRACT_MAX" ]] || problem "$f has $(lines "$f") lines, at most $CONTRACT_MAX"
+for f in docs/architecture.md docs/agents/manager.md docs/agents/worker.md docs/contracts/*.md; do
+  [[ ! -f "$f" ]] || [[ "$(lines "$f")" -le "$DOC_MAX" ]] || problem "$f has $(lines "$f") lines, at most $DOC_MAX"
 done
 
 mapfile -t docs < <(git ls-files --cached --others --exclude-standard -- '*.md' |
@@ -80,28 +77,17 @@ for f in "${docs[@]}"; do
       [[ -z "$hit" ]] || problem "$f: banned /$pat/: ...$hit..."
     done < <(grep -oiE ".{0,40}$pat.{0,40}" <<< "$text" || true)
   done
+  while IFS= read -r link; do
+    case "$link" in
+      '' | \#* | *://* | mailto:*) continue ;;
+      *) [[ -e "$(dirname "$f")/${link%%#*}" ]] || problem "$f: broken link: $link" ;;
+    esac
+  done < <(grep -oE '\]\([^) ]+\)' "$f" | sed -E 's/^\]\((.*)\)$/\1/' || true)
 done
 
-ASSISTED_RE="^Assisted-by: ($(IFS='|'; echo "${ASSISTED_TOOLS[*]}")) $ASSISTED_ROLE\$"
-trailer_problems() {
-  local body n
-  body=$(git log -1 --format=%B "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-  # A line that is such a trailer (an emoji may lead it), not prose that names one.
-  ! grep -qiE '^co-authored-by:|^[^[:alnum:]]*generated with' <<< "$body" || echo "has a Co-Authored-By or Generated-with line"
-  n=$(grep -c '^Assisted-by:' <<< "$body" || true)
-  [[ "$n" -gt 0 ]] || return 0
-  grep '^Assisted-by:' <<< "$body" | grep -vE "$ASSISTED_RE" | sed 's/^/not an allowed tool and role: /' || true
-  [[ "$(grep '^Assisted-by:' <<< "$body" | sort | uniq -d)" = "" ]] || echo "repeats an Assisted-by line"
-  # The Assisted-by lines are the last paragraph, after a blank line.
-  [[ "$(tail -n "$n" <<< "$body" | grep -c '^Assisted-by:')" -eq "$n" ]] &&
-    [[ -z "$(tail -n "$((n + 1))" <<< "$body" | head -n 1)" ]] ||
-    echo "the Assisted-by lines are not the last paragraph"
-}
-for c in $(git rev-list "$BASE..HEAD"); do
-  while IFS= read -r why; do
-    [[ -z "$why" ]] || problem "commit $(git log -1 --format='%h %s' "$c"): $why"
-  done < <(trailer_problems "$c")
-done
+while IFS= read -r c; do
+  .githooks/commit-msg <(git log -1 --format=%B "$c") || problem "commit $(git log -1 --format='%h %s' "$c")"
+done < <(git rev-list "$BASE..HEAD")
 
 [[ "$fail" -eq 0 ]] || exit 1
 echo "docs-check: ${#REQUIRED[@]} required files, limits, ${#docs[@]} documents," \

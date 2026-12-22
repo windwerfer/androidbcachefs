@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Refuses a commit message whose trailers break AGENTS.md section 4. Git calls it with the message
+# file; scripts/docs-check.sh calls it for every commit since its BASE. Switched on once per clone
+# by `git config core.hooksPath .githooks`.
+# usage: .githooks/commit-msg FILE
+set -euo pipefail
+[[ $# -eq 1 ]] || { echo "usage: .githooks/commit-msg FILE" >&2; exit 2; }
+
+# The tools an Assisted-by line may name (ERE, whole name): the one list. A commit has zero or more
+# such lines, as its last paragraph: `Assisted-by: <tool> (<role>)`, each at most once.
+ASSISTED_TOOLS=(
+  'Claude (Opus|Sonnet|Haiku|Fable) [0-9]+(\.[0-9]+)* via Claude Code'
+  'Grok'
+)
+ASSISTED_ROLE='\([a-z][a-z ,-]*\)'
+ASSISTED_RE="^Assisted-by: ($(IFS='|'; echo "${ASSISTED_TOOLS[*]}")) $ASSISTED_ROLE\$"
+
+fail=0
+problem() { echo "commit message: $*" >&2; fail=1; }
+
+# Without git's comment lines and trailing blank lines. No subprocess: docs-check.sh runs this for
+# hundreds of commits.
+shopt -s nocasematch
+lines=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ "$line" == '#'* ]] || lines+=("$line")
+done < "$1"
+while [[ ${#lines[@]} -gt 0 && -z "${lines[-1]}" ]]; do unset 'lines[-1]'; done
+
+seen=$'\n'
+first=-1
+for i in "${!lines[@]}"; do
+  line=${lines[i]}
+  # A line that is such a trailer (an emoji may lead it), not prose that names one.
+  if [[ "$line" =~ ^(co-authored-by|claude-session): || "$line" =~ ^[^[:alnum:]]*generated\ with ]]; then
+    problem "a Co-Authored-By, Claude-Session or Generated-with line: $line"
+  fi
+  if [[ "$line" == assisted-by:* ]]; then
+    [[ "$first" -ge 0 ]] || first=$i
+    shopt -u nocasematch
+    [[ "$line" =~ $ASSISTED_RE ]] || problem "not an allowed tool and role: $line"
+    [[ "$seen" != *$'\n'"$line"$'\n'* ]] || problem "repeats an Assisted-by line"
+    shopt -s nocasematch
+    seen+=$line$'\n'
+  elif [[ "$first" -ge 0 ]]; then
+    problem "the Assisted-by lines are not the last paragraph"
+  fi
+done
+if [[ "$first" -gt 0 && -n "${lines[first - 1]}" ]]; then
+  problem "no blank line before the Assisted-by lines"
+fi
+exit "$fail"
