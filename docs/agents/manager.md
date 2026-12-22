@@ -35,9 +35,7 @@ a file, commit or start a worker, you must have the turn**; without it, only rea
 Until `scripts/manager-turn.sh` is copied from winbcachefs, the owner says who works: not sure, ask.
 
 - State and log: `$(git rev-parse --git-common-dir)/manager/`, outside git. No account names in the repository.
-- Your limit of the 5-hour window is 80% or 90%; the owner says which account has which. Not sure: 80%. While
-  you work, read it every 5 minutes in the background: `claude -p ok --model haiku --output-format stream-json
-  --verbose </dev/null`, line `rate_limit_event`, `unifiedWindows.five_hour` (`utilization`, `resetsAt`).
+- You stop at your usage limit. It is in your private notes, never in the repository; not there, ask the owner.
 - At the limit: stop workers, commit what passes, the rest into HANDOFF, give up the turn, tell the owner.
 - Waiting: check every few minutes that the turn is free and you are below your limit. After taking it, read
   HANDOFF and `git log` again. A turn without a sign of life for 20 minutes may be taken, after a look for

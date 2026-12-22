@@ -6,7 +6,7 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
-## 2026-12-22: two manager sessions, one turn, and a usage limit for each
+## 2026-12-22: two manager sessions, one turn
 
 Owner decision (Thomas, 2026-12-22). The owner has two accounts, and each may have a manager session
 open in this project. Only one manager works at a time; the other waits.
@@ -17,8 +17,9 @@ open in this project. Only one manager works at a time; the other waits.
   folder's name if it is not set).
 - **Only the manager with the turn** changes files, commits or starts workers. The other may read and
   answer the owner's questions.
-- **Limits, 5-hour window.** The account the owner also studies with stops at 80%, the other at 90%. Usage is
-  read about every 5 minutes in a background loop.
+- **Usage limits stay out of the repository.** Each manager keeps its own limit, and how it reads its usage,
+  in its private notes. (Owner, later the same day; the numbers first written here were removed at the
+  owner's word.)
 - **At the limit:** stop the workers, commit what is finished and passes, write what is left into HANDOFF,
   give up the turn, tell the owner. No big piece of work is started shortly before the limit.
 - **Waiting:** check every few minutes, in a background loop, whether the turn is free and the own usage is
@@ -31,7 +32,6 @@ open in this project. Only one manager works at a time; the other waits.
   is finished there, none is built here. Until then the owner says who works, and a manager that is not
   sure it has the turn asks before it changes anything.
 
-This rule is in the repository by the owner's wish; other quota rules still stay out (AGENTS.md section 0).
 Reason: the owner needs one account for studying, and two managers must not write at the same time.
 
 ## 2026-12-22: links to directories are tested with an image, not the stick
