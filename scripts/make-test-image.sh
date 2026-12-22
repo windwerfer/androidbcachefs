@@ -11,6 +11,9 @@
 #               OUTDIR/clear-key.img, the same filesystem before the passphrase was set: encrypted,
 #               its key stored in the clear (opens without a passphrase)
 #   many        the smoke tree and 10 000 small files in one directory
+#   unclean     the many tree, the format killed partway through copying it: a filesystem in use,
+#               not shut down, its journal to be replayed. It holds a part of the tree, another one
+#               on each run, so it has no manifest
 #   links       the smoke tree and links/: symlinks to directories (direct, chained, to its own
 #               directory and the root) and symlinks to leave out (broken, escaping, absolute, loops)
 #   usb-stick   the smoke tree and a large file: OUTDIR/tree and usb-stick.manifest are what the
@@ -40,7 +43,7 @@ case "$KIND" in
   # A passphrase at format time makes format skip --source (docs/pitfalls.md): the key is stored
   # unwrapped, the tree copied, then the passphrase set.
   encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
-  many) FORMAT_OPTS=() ;;
+  many | unclean) FORMAT_OPTS=() ;;
   links) FORMAT_OPTS=() ;;
   usb-stick) FORMAT_OPTS=(); IMAGE_MIB=256 ;;
   *) echo "make-test-image: unknown kind $KIND; $USAGE" >&2; exit 2 ;;
@@ -86,7 +89,7 @@ if kind == "compressed":
     put("compressible/text-4m.txt", lines)
     put("compressible/zeroes-3m.bin", bytes(3 << 20))
     put("compressible/mixed.bin", noise("mixed", 300000) + lines[:700000])
-if kind == "many":
+if kind in ("many", "unclean"):
     # One directory over many btree nodes of dirents; each file holds its own name.
     for i in range(10000):
         put("many/file-%05d" % i, b"file %d\n" % i)
@@ -112,6 +115,29 @@ if kind == "usb-stick":
 EOF
 
 IMG=$OUT/$KIND.img
+if [[ "$KIND" = unclean ]]; then
+  # Killed once the entry of this file, of the 10 000, is somewhere in the image; again if the
+  # format ended first. A name in the image is on its way through the journal: no timing to guess.
+  REACHED=file-01000
+  TRIES=5
+  for ((try = 1; ; try++)); do
+    rm -f "$IMG"
+    truncate -s "${IMAGE_MIB}M" "$IMG"
+    "$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" --source="$TREE" "$IMG" &
+    writer=$!
+    while kill -0 "$writer" 2>/dev/null && ! grep -qaF "$REACHED" "$IMG"; do sleep 0.02; done
+    # It may have ended since: then its status is not that of a kill, and the image is clean.
+    kill -KILL "$writer" 2>/dev/null || true
+    status=0
+    wait "$writer" 2>/dev/null || status=$?
+    [[ "$status" -ne 137 ]] || break
+    [[ "$status" -eq 0 ]] || { echo "make-test-image: format: exit $status" >&2; exit 1; }
+    [[ "$try" -lt "$TRIES" ]] || { echo "make-test-image: $TRIES formats ended before the kill" >&2; exit 1; }
+  done
+  sha256sum "$IMG" | cut -d' ' -f1 > "$IMG.sha256"
+  echo "make-test-image: $IMG ($IMAGE_MIB MiB, $KIND), killed at try $try"
+  exit 0
+fi
 truncate -s "${IMAGE_MIB}M" "$IMG"
 "$BCACHEFS" format --quiet --uuid="$UUID" --fs_label="$LABEL" "${FORMAT_OPTS[@]}" --source="$TREE" "$IMG"
 if [[ "$KIND" = encrypted ]]; then
