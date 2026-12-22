@@ -20,7 +20,7 @@ use subagents in this project ([decision](docs/agents/decisions.md), 2026-12-22)
 small and stops old, wrong or irrelevant text from steering new work. Where this file says "session",
 it means either role; HANDOFF, ROADMAP and decisions are written by the manager only.
 
-The repository carries every plan, decision and rule. Launchers, quota rules, session transcripts and
+The repository carries every plan, decision and rule. Launchers, quota rules (but for the manager's turn, manager.md), session transcripts and
 old briefs stay out of it.
 
 ## What this project is

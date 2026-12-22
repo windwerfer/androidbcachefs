@@ -6,6 +6,34 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: two manager sessions, one turn, and a usage limit for each
+
+Owner decision (Thomas, 2026-12-22). The owner has two accounts, and each may have a manager session
+open in this project. Only one manager works at a time; the other waits.
+
+- **The turn.** A small state file outside git, in `$(git rev-parse --git-common-dir)/manager/`, says who
+  has the turn, since when, the last sign of life and a one-line note; an append-only log beside it
+  records every handover. A manager's name there is the base name of `CLAUDE_CONFIG_DIR` (the default
+  folder's name if it is not set).
+- **Only the manager with the turn** changes files, commits or starts workers. The other may read and
+  answer the owner's questions.
+- **Limits, 5-hour window.** The account the owner also studies with stops at 80%, the other at 90%. Usage is
+  read about every 5 minutes in a background loop.
+- **At the limit:** stop the workers, commit what is finished and passes, write what is left into HANDOFF,
+  give up the turn, tell the owner. No big piece of work is started shortly before the limit.
+- **Waiting:** check every few minutes, in a background loop, whether the turn is free and the own usage is
+  below the own limit. Then take the turn, and first read HANDOFF, the work queue and `git log` again.
+- **No sign of life for 20 minutes** means the other manager was cut off. The turn may then be taken, after
+  a look for uncommitted changes, leftover worktrees and running workers.
+- **Both at their limit:** both wait; the one whose window resets first goes on.
+- **No account names or email addresses** in the repository.
+- **The script:** winbcachefs is building a tested one, `scripts/manager-turn.sh`; it is copied here once it
+  is finished there, none is built here. Until then the owner says who works, and a manager that is not
+  sure it has the turn asks before it changes anything.
+
+This rule is in the repository by the owner's wish; other quota rules still stay out (AGENTS.md section 0).
+Reason: the owner needs one account for studying, and two managers must not write at the same time.
+
 ## 2026-12-22: links to directories are tested with an image, not the stick
 
 Owner decision (Thomas, 2026-12-22): for symlinks to directories (G33) the test image or the real

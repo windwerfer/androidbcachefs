@@ -10,7 +10,8 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** nothing.
+- **Running:** nothing. The manager stopped at its usage limit on 2026-12-22; the owner says who works next
+  (manager.md, *The turn*). `scripts/manager-turn.sh` is to be copied from winbcachefs once finished there.
 - **Uncommitted:** nothing.
 
 ## Exact next step
