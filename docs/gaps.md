@@ -56,7 +56,8 @@ Items marked *needs owner* wait for a decision only the owner can make.
 Withdrawn: it concerned tooling outside this repository.
 
 ## G9: CI and an upstream canary
-- **Status:** open: hosted CI written, not yet run on GitHub; no scheduled canary. The local half,
+- **Status:** open: no scheduled canary. Hosted CI runs: CI, Build and CodeQL succeeded on GitHub at
+  d95f325 (2026-12-21, read from the public Actions API on 2026-12-22). The local half,
   ROADMAP's "Before goal 5", is met (2026-12-19): `scripts/ci.sh` runs every gate that needs no
   device, and the canary ran end to end ([works](works.md#upstream-canary)).
 - **Hosted CI, 2026-12-20** (owner decision that day, session g9-ci-sonarcloud), mirroring

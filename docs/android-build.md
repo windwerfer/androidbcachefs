@@ -178,6 +178,10 @@ entries` (or `failed: ...`) under the tag `abfs`; the script compares both with 
   runtime gives the host (for example `host.containers.internal` under Podman,
   `host.docker.internal` under Docker). Use the same adb version on both sides. The server then
   accepts connections from the network: keep it to a trusted machine.
+- Over Wi-Fi the container's own adb talks to the tablet directly: leave `ADB_SERVER_SOCKET` unset
+  (`env -u ADB_SERVER_SOCKET adb connect IP:PORT`), then pass `--serial IP:PORT` to the scripts. An
+  install over Wi-Fi has both failed (below) and worked (2026-12-20, session g5-s9-e2e, the app's
+  debug APK).
 
 ## The JNI boundary of the smoke test
 

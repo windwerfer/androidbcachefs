@@ -90,5 +90,11 @@ commands are set by the goal 6 plan, not yet written.
   `windwerfer/bcachefs-test-images` (made by the winbcachefs project). Our
   `scripts/make-test-image.sh` kinds map to its rows: smoke to `smoke`, compressed to
   `smoke-zstd`, encrypted to `smoke-encrypted`, many to `smoke-many`, usb-stick to `usb-stick`
-  (`links` has no row yet). Adopted later, by its own session.
+  (`links` has no row yet). Adopted later, by its own session. State read there on 2026-12-22 at
+  aa73c5c: the five rows and a profile `android` exist, and their manifests in our format
+  (`bti manifest --format abfs`) equal ours byte for byte. For the switch: `clear-key.img` is
+  `ROW-clear-key.img`, `KIND.manifest` is `ROW.abfs.manifest`, and the image's sha256 is in
+  `index.json`. Rows we asked for that are still to come there: partitioned images (GPT and MBR,
+  for G27 and the detection of goal 6), a directory with one damaged entry (G35), symlink edge
+  cases (`links`). Subvolumes, snapshots and older on-disk versions (G19) are there already.
 - If the owner formats the test stick again, it is made 5 GB ([usb-stick](docs/usb-stick.md)).
