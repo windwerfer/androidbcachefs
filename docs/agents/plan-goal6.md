@@ -238,7 +238,8 @@ same program as the file picker.
 ## 5. Steps
 
 One session each, in order, small commits, documents with the code. Every step ends with `scripts/ci.sh`
-exit 0 and, for Rust, `cd tools && cargo test --locked --workspace`. S1 to S3 improve today's text screen
+exit 0 and, for Rust, the tests of `tools/` (they need
+`RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP` from `scripts/lib.sh`: `cargo test --locked --workspace`). S1 to S3 improve today's text screen
 and need no egui.
 
 | # | Builds | Checked | Gate beside those |

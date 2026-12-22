@@ -10,7 +10,7 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** a worker on step 1 of the stick run below (the replug check).
+- **Running:** nothing.
 - **Uncommitted:** nothing.
 
 ## Exact next step
@@ -19,24 +19,25 @@ section 8, record the answers in decisions.md and brief S1 (needs Q3), S2 (Q5), 
 S4 and later wait for the stick run.
 
 ## Then, before any GUI code: one run with the real stick
-The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick.
-`scripts/usb-provider-smoke.sh --phase both` proves neither fix as it is: it holds no file open over
-the unplug, has no replug, and the stick has no symlink to a directory. So, in this order:
-1. A worker adds a debug-only check and a `--phase replug` (no force-stop): open a file, read a
-   little, unplug, replug; the old descriptor must fail (EIO), a new open of the same id must read
-   right, the release must log no error. Files: `ProviderCheck.java`, `DebugImageActivity.java`, the
-   script, documents-provider.md *Checks*. The script also asks for the root `abfs-usb-test`; the
-   stick's name is `abfs-usb-stick`: fix it. Then a review worker.
-2. Agree on a moment with the owner. Install over USB first, then `--no-install`; the stick goes in
-   before the script starts. Plan: `scripts/android-build.sh`, then `--phase both` and `replug`.
-3. In the same session, G33 with the image `links` (`/var/tmp/abfs/images/links/links.img`, opened
-   by `DebugImageActivity`): the owner taps the links in Files. No self-check on it: `links/up` loops.
+The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick; the moment
+is not agreed. `--phase replug` of `scripts/usb-provider-smoke.sh` is built, reviewed and its findings
+fixed (5b46b89 to e1269f3); it ran only against a stubbed adb. The review's fixes were not reviewed again.
+`scripts/ci.sh` passed at b9d09ee; after that only this script and documents changed (lint, docs-check ok).
+The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In this order:
+1. Tablet over USB, no stick: `--phase image --keep`: installs the app, and is the rehearsal of the changed
+   script on a real adb. Then adb over Wi-Fi (android-build.md).
+2. G33, image `links` (`/var/tmp/abfs/images/links/links.img`, pushed with `run-as`, opened by
+   `DebugImageActivity`): in Files, `links/dir` shows `level1` and `top.txt`; `chain`, `chain2`, `up` open;
+   `broken`, `escape`, `absolute`, `loop-a`, `loop-b` are absent. No self-check: `links/up` loops.
+3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
 Plan-goal6 section 8, Q1 to Q9, asked 2026-12-22; the recommendation is (a) each time. Q2 changes the
 jni-boundary contract. S8 would also like an exFAT stick to name (read only): a second device, so it needs a yes.
 
 ## For the owner: told, no answer needed
+- Java growth, debug builds only, no new file: the replug check, +117 lines (`ProviderCheck`,
+  `DebugImageActivity`).
 - Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
   `UsbVolumes.openDevice` +5 lines, debug-only `ProviderCheck` +14.
 - Inside a folder another app was given, a link to a folder outside it does not open
