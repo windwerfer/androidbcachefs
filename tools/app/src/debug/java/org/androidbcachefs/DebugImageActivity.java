@@ -12,7 +12,8 @@ import java.io.File;
  * directory, named by the extra {@code image}, opened as a root, so the provider is tested on the
  * tablet without a USB stick; or, with the extra {@code check} naming an open root (the image's or
  * a USB stick's), that root checked through the provider ({@link ProviderCheck}, owner decision
- * 2026-12-20, option A). Started over adb ({@code am start}); the release APK has neither these
+ * 2026-12-20, option A), or with {@code held} too, that root's file of this name held open over an
+ * unplug and a replug. Started over adb ({@code am start}); the release APK has neither these
  * classes nor the native call (docs/android-build.md).
  */
 public final class DebugImageActivity extends Activity {
@@ -30,10 +31,11 @@ public final class DebugImageActivity extends Activity {
         }
         String check = getIntent().getStringExtra("check");
         if (check != null) {
+            String held = getIntent().getStringExtra("held");
             ContentResolver resolver = getContentResolver();
             File dir = getFilesDir();
             new Thread(() -> {
-                String shown = ProviderCheck.run(resolver, dir, check);
+                String shown = ProviderCheck.run(resolver, dir, check, held);
                 runOnUiThread(() -> text.setText(shown));
             }, "abfs-check").start();
             return;

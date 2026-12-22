@@ -165,6 +165,24 @@ document through the root's tree URI and one outside a subdirectory's tree. It w
 `files/selfcheck.manifest` and `files/selfcheck.result`, and logs `selfcheck ROOT: done: ok, N
 entries` (or `failed: ...`) under the tag `abfs`; the script compares both with what it expects.
 
+**The replug check** (`scripts/usb-provider-smoke.sh --phase replug`, the owner present with the
+stick): with the extra `--es held large-128m.bin` beside `check`, `ProviderCheck` opens that file,
+reads its start and logs `step: holding`; waits for the root to go, reads the old descriptor at a
+quarter of the file (it must fail with `EIO`) and logs `step: unplugged`; waits for the root to come
+back, reads the old descriptor at half the file (`EIO` again), logs `step: replugged`, and reads the
+file whole through a new open of the same document id. Each wait ends after 300 s with a failure.
+The script prompts the owner at each step, never stops the app in between, and fails if its pid
+changes or a descriptor's release logs an error.
+
+On the replug the permission given before is gone (Android drops it with the device). Because of the
+attach filter Android itself asks whether to open the app for the device, whatever is in front; "OK"
+gives the permission and starts `MainActivity` in the running process (`onNewIntent` if it is there),
+which opens the stick with no second question. Dismissed, nothing opens until the app is started by
+its icon, which asks for the permission. "Always open" makes later plug-ins open with no question.
+(Read in AOSP's `UsbProfileGroupSettingsManager` and `UsbConfirmActivity`, main, 2026-12-22; not
+looked at on the tablet.) So the stick may be open before the script's prompt is answered: the walk
+and replug phases look for the open in the log from before the prompt.
+
 ## Local set-up: where things go, and adb
 
 - Everything the scripts write outside the repository goes below one root, `ABFS` (default

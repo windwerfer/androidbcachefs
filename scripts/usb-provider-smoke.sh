@@ -16,6 +16,11 @@
 #                   crash, and the root no longer listed (the self-check); the errors of the pull
 #                   printed (docs/probes/usb.md: EPROTO, ENODEV).
 #   --phase both:   walk, then unplug (the default).
+#   --phase replug: owner present: a file of the stick ($HELD) held open in the app over an unplug
+#                   and a replug, in one app process (no force-stop, the same pid, else it fails).
+#                   The old descriptor must fail with EIO after the unplug and again after the
+#                   replug, the same document id then opens anew and reads as EXPECT says, and the
+#                   old descriptor's release logs no error (review-goal5 finding 1).
 # The self-check: adb's shell may not query the provider (MANAGE_DOCUMENTS, docs/probes/provider.md),
 # so DebugImageActivity --es check ROOT runs it inside the app's uid (owner decision 2026-12-20,
 # option A; tools/app/src/debug ProviderCheck): the root listed, every document walked, every file
@@ -33,7 +38,7 @@
 # Log: $ABFS/logs/usb-provider-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG. adb: $ADB, the
 # one on PATH, or $HOME/.local/android/platform-tools/adb; the device: --serial, $ANDROID_SERIAL, or
 # the one authorized device `adb devices` lists (docs/android-build.md).
-# usage: scripts/usb-provider-smoke.sh [--phase image|walk|unplug|both] [--serial ID]
+# usage: scripts/usb-provider-smoke.sh [--phase image|walk|unplug|both|replug] [--serial ID]
 #                                      [--expect MANIFEST] [--keep] [--no-install]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,9 +55,12 @@ OUT=${LOG%.log}
 IMAGE=$ABFS/images/smoke/smoke.img
 IMAGE_MANIFEST=$ABFS/images/smoke/smoke.manifest
 STICK_MANIFEST=$ABFS/images/usb-stick/usb-stick.manifest
+# The file --phase replug holds open (docs/usb-stick.md).
+HELD=large-128m.bin
 # The budget for an image's open.
 IMAGE_TIMEOUT_S=120
-# The budget for the stick's open (the owner's tap on "Allow") and for its close after the prompt.
+# The budget for the stick's open (the owner's tap on "Allow"), for its close after the prompt and
+# for each step of the replug check (ProviderCheck gives up earlier, with the reason).
 TIMEOUT_S=600
 # How long the app must stay alive after an open or a close.
 SETTLE_S=10
@@ -63,7 +71,7 @@ KEEP=0
 INSTALL=1
 
 usage() {
-  echo "usage: scripts/usb-provider-smoke.sh [--phase image|walk|unplug|both] [--serial ID] [--expect MANIFEST] [--keep] [--no-install]" >&2
+  echo "usage: scripts/usb-provider-smoke.sh [--phase image|walk|unplug|both|replug] [--serial ID] [--expect MANIFEST] [--keep] [--no-install]" >&2
   exit 2
 }
 while [[ $# -gt 0 ]]; do
@@ -79,13 +87,17 @@ done
 PHASE=${PHASE:-both}
 case $PHASE in
   image) EXPECT=${EXPECT:-$IMAGE_MANIFEST} ;;
-  walk|unplug|both) EXPECT=${EXPECT:-$STICK_MANIFEST} ;;
+  walk|unplug|both|replug) EXPECT=${EXPECT:-$STICK_MANIFEST} ;;
   *) usage ;;
 esac
 [[ -f "$EXPECT" ]] || {
   echo "usb-provider-smoke: no $EXPECT: run scripts/make-test-image.sh (docs/contracts/test-images.md)" >&2
   exit 1
 }
+if [[ "$PHASE" = replug ]] && ! grep -q "^f.*"$'\t'"$HELD"$'\t' "$EXPECT"; then
+  echo "usb-provider-smoke: $EXPECT has no $HELD (docs/usb-stick.md)" >&2
+  exit 1
+fi
 if [[ "$PHASE" = image ]] && ! [[ -f "$IMAGE" ]]; then
   echo "usb-provider-smoke: no $IMAGE: run scripts/make-test-image.sh" >&2
   exit 1
@@ -188,7 +200,7 @@ problem() { echo "usb-provider-smoke: FAIL: $*"; fail=1; }
 app_log() { "$ADB" logcat -d -v brief -T "$1" -s "$TAG" | sed '/^-----/d'; }
 
 # Wait up to @2 seconds from @1 (device time) for a log line matching @3, or an error unless @4 is
-# set; sets line (empty: neither, the app died or time ran out).
+# set, while the app is alive as pid @5 if given; sets line (empty: none of them).
 wait_log() {
   line=
   local lines
@@ -200,6 +212,7 @@ wait_log() {
       line=$(grep -E '^E/' <<<"$lines" | head -n 1 || true)
       [[ -n "$line" ]] && return
     fi
+    [[ -z "${5-}" || "$(app_pid)" = "$5" ]] || return 0
     sleep 1
   done
 }
@@ -254,16 +267,29 @@ provider_view() {
     }' "$1" | LC_ALL=C sort -t $'\t' -k4,4
 }
 
+# The self-check of root @1 started in the app, with the extras @2...; sets check_since.
+start_check() {
+  local root=$1
+  shift
+  CHECKED=1
+  as_app rm -f "${CHECK_FILES[@]}"
+  check_since=$(device_now)
+  "$ADB" shell am start -W --activity-multiple-task -n "$PKG/.DebugImageActivity" --es check "$root" "$@" |
+    sed 's/^/  am: /'
+}
+
+# The ended self-check's manifest and result pulled to $OUT.@1.*.
+pull_check() {
+  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.manifest > "$OUT.$1.manifest"
+  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.result > "$OUT.$1.result"
+  sed 's/^/  result: /' "$OUT.$1.result"
+}
+
 # The self-check of root @1 run in the app; its manifest and result pulled to $OUT.@2.*. Sets
 # check_status to ok, failed (the check said so; its result pulled) or none (nothing logged).
 run_check() {
-  local since
-  CHECKED=1
-  as_app rm -f "${CHECK_FILES[@]}"
-  since=$(device_now)
-  "$ADB" shell am start -W --activity-multiple-task -n "$PKG/.DebugImageActivity" --es check "$1" |
-    sed 's/^/  am: /'
-  wait_log "$since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $1: (done|failed): " errors-too
+  start_check "$1"
+  wait_log "$check_since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $1: (done|failed): " errors-too
   check_status=none
   case $line in
     I/*) check_status=ok ;;
@@ -272,9 +298,7 @@ run_check() {
     *) echo "usb-provider-smoke: no end of the self-check logged within $TIMEOUT_S s"; return ;;
   esac
   echo "usb-provider-smoke: self-check: ${line#*: }"
-  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.manifest > "$OUT.$2.manifest"
-  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.result > "$OUT.$2.result"
-  sed 's/^/  result: /' "$OUT.$2.result"
+  pull_check "$2"
 }
 
 # The self-check of root @1 after it opened (@2 names the pulled files): everything as wanted.
@@ -348,11 +372,11 @@ phase_image() {
   check_provider "$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')" image
 }
 
-# Set by phase_walk: the stick's root id. Set by check_provider: the root's name in the picker.
+# Set by open_stick: the stick's root id. Set by check_provider: the root's name in the picker.
 ROOT_ID=
 root_title=
-phase_walk() {
-  echo "usb-provider-smoke: == phase walk =="
+# The stick opened in a fresh app process.
+open_stick() {
   "$ADB" shell am force-stop "$PKG"
   # Before the prompt: Android itself offers to start the app when the stick is plugged in, which
   # may open it before the owner presses Enter.
@@ -376,6 +400,12 @@ phase_walk() {
     *) problem "no open logged within $TIMEOUT_S s"; return ;;
   esac
   ROOT_ID=$(sed -n 's/.*opened, root //p' <<<"$line" | tr -d '\r')
+}
+
+phase_walk() {
+  echo "usb-provider-smoke: == phase walk =="
+  open_stick
+  [[ -n "$ROOT_ID" ]] || return 0
   check_provider "$ROOT_ID" walk
   look_by_hand "${root_title:-$ROOT_ID}"
 }
@@ -417,8 +447,71 @@ phase_unplug() {
   fi
 }
 
+# Wait for the replug check to log @1, in the app process @2; fails, saying why, on anything else.
+replug_step() {
+  wait_log "$check_since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $ROOT_ID: ($1|done: |failed: )" errors-too "$2"
+  local now
+  case $line in
+    I/*": $1"*) echo "usb-provider-smoke: ok: ${line#*: }"; return 0 ;;
+    E/*) problem "${line#*: }" ;;
+    I/*) problem "the installed app has no replug check: install $APP_APK_DEBUG" ;;
+    *)
+      now=$(app_pid)
+      if [[ "$now" = "$2" ]]; then
+        problem "\"$1\" not logged within $TIMEOUT_S s"
+      else
+        problem "the app's process ended during the check (pid $2, now ${now:-none}): nothing is" \
+          "proved about a file held open over the replug"
+      fi ;;
+  esac
+  return 1
+}
+
+# The check's steps, each with what the owner does next; stops at the first that fails.
+replug_steps() {
+  replug_step "step: holding $HELD" "$1" || return 0
+  say "UNPLUG THE STICK NOW, and wait for the next line here before plugging it in again"
+  replug_step "step: unplugged" "$1" || return 0
+  say "PLUG THE SAME STICK IN AGAIN NOW. The tablet asks whether to open bcachefs reader for the" \
+    "USB device: tap \"OK\" (in a list of apps: bcachefs reader, just once). If it asks nothing" \
+    "within 10 s, open the app bcachefs reader by its icon and tap \"Allow\" or \"OK\"." \
+    "Do not close the app or swipe it away; never accept to set up or format the stick (G30)."
+  replug_step "step: replugged" "$1" || return 0
+  say "leave the stick in: $HELD is read whole"
+  replug_step "done: ok" "$1" || return 0
+  pull_check replug
+  if diff <(awk -F '\t' -v p="$HELD" '$4 == p' "$EXPECT") "$OUT.replug.manifest"; then
+    echo "usb-provider-smoke: ok: $HELD opened again by the same document id, its bytes as in $EXPECT"
+  else
+    problem "$HELD opened again differs from $EXPECT (diff above: < expected, > the provider)"
+  fi
+  if [[ "$(grep -cxE $'old descriptor after (unplug|replug)\tEIO' "$OUT.replug.result")" -eq 2 ]]; then
+    echo "usb-provider-smoke: ok: the old descriptor failed with EIO after the unplug and after the replug"
+  else
+    problem "the result does not say that the old descriptor failed twice with EIO"
+  fi
+}
+
+phase_replug() {
+  echo "usb-provider-smoke: == phase replug =="
+  open_stick
+  [[ -n "$ROOT_ID" ]] || return 0
+  local pid
+  pid=$(app_pid)
+  start_check "$ROOT_ID" --es held "$HELD"
+  replug_steps "$pid"
+  check_alive "$check_since" "$pid"
+  # jni.rs logs a handle's failed release so.
+  if app_log "$check_since" | grep -E '^E/abfs[^:]*: release: '; then
+    problem "releasing a descriptor logged an error (above)"
+  elif [[ "$fail" -eq 0 ]]; then
+    echo "usb-provider-smoke: ok: no release error logged, the same process (pid $pid) throughout"
+  fi
+}
+
 case $PHASE in
   image) phase_image ;;
+  replug) phase_replug ;;
   walk) phase_walk ;;
   unplug) phase_unplug ;;
   both)

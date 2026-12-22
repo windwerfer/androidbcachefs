@@ -1,6 +1,6 @@
 # DocumentsProvider contract
 
-> **Status:** draft · **Last updated:** 2026-12-21
+> **Status:** draft · **Last updated:** 2026-12-22
 
 Other apps see a bcachefs disk only through our `DocumentsProvider`, in the system file picker and
 in any app that uses the Storage Access Framework. This contract fixes what they see. It comes into
@@ -92,11 +92,15 @@ On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check
 the expected manifest, every write mode refused, every document through the root's tree URI, and
 one outside a subdirectory's tree refused with `SecurityException`. The image root (`--phase
 image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs the owner (E12).
+`--phase replug`, also with the owner's stick, checks *Failure* across a replug in one app process: a
+descriptor held open fails with `EIO` after the unplug and again after the replug, the same document
+id then opens anew and its bytes match the manifest. What has run is in [works](../works.md).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-22 | factual correction | *Checks*: the script has a replug phase |
 | 2026-12-21 | factual correction (review-goal5 26) | *Checks*: the image test lists the root with flags 18, as *Roots* says |
 | 2026-12-21 | "a symlink to a directory opens as its target" (owner, 2026-12-21, Q2 = a) | *Documents*: a symlink to a directory carries its target's id; *Trees*: below the target's directories; *Checks*: the links image |
 | 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *Documents*: ids stable across replug and app restart; *Failure*: descriptors of an earlier open fail after replug, a new open works; *Checks*: the reopen test |
