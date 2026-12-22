@@ -10,17 +10,17 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** nothing. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
+- **Running:** the review and the detector below. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
   builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
-- **First job, from the owner (2026-12-22):** the shared engine bugs in `../bcachefs-test-images/docs/engine-findings.md`:
-  E1, E2, E4 to E8 into `patches/` from `../winbcachefs/patches` 0004 to 0012, then the Android column there.
+- **First job, from the owner (2026-12-22), the shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`):
+  E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. To do: a separate
+  review (running), then our column there, then tell the owner to push; a gate that runs the patches' tests.
   E9 is being fixed by winbcachefs, not here.
 - **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
   nodes of the smoke image: 8 gave a wrong answer with exit 0, 25 more an error only at close). `btree_lost_data` is not
-  enough: also a node kept with a bad checksum (`need_rewrite_error`), polled after every call, as damage shows late.
-  Scripts and logs: `/var/tmp/abfs/e3`. To do: into gaps.md; then a detector in `fs-read`, the state on the screen and
+  enough. A worker writes the detector in `fs-read` (since 20:30) with its gap and test. Then, after the owner's answers below: the state on the screen and
   in the root's summary, `EXTRA_ERROR` on a listing, EIO for a read over a lost piece; copy nothing from winbcachefs'
-  branch `lost-data` before it is merged. Plan-goal6 4.1 names too few sources for "damage found".
+  branch `lost-data` before it is merged.
 - **Uncommitted:** nothing.
 
 ## Exact next step
