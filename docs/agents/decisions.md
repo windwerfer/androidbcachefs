@@ -6,6 +6,14 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: links to directories are tested with an image, not the stick
+
+Owner decision (Thomas, 2026-12-22): for symlinks to directories (G33) the test image or the real
+stick are both fine, whichever is more reliable and helpful. The manager chose the `links` image on
+the tablet: the stick holds, by its recipe, no symlink to a directory and would have to be formatted
+again, and the image also has chained, broken, escaping and looping links. This replaces the G33
+part of the entry below; open files after an unplug and replug are still tested with the real stick.
+
 ## 2026-12-22: one run with the real stick before GUI code
 
 Owner decision (Thomas, 2026-12-22): yes to one test run on the tablet with the owner's stick before

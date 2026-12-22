@@ -6,11 +6,11 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project now runs with a manager and workers
-([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at d95f325, the last push
-that was not documents only.
+([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
+- **Running:** the goal 6 planning worker (`docs/agents/plan-goal6.md`); it is the only writer.
 - **Uncommitted:** nothing.
 
 ## Exact next step
@@ -20,18 +20,23 @@ small, the dependencies egui brings with their licences, the Java it needs, the 
 No code before the owner has answered them.
 
 ## Then, before any GUI code: one run with the real stick
-The owner said yes (decisions.md, 2026-12-22) and must be present. First find out, without the tablet,
-what `scripts/usb-provider-smoke.sh --phase both` covers of the two fixes above, whether the stick holds
-a symlink to a directory, and what the owner must do by hand (replug). Then agree on a moment and list
-the steps. It does not hold up the plan.
+The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick.
+`scripts/usb-provider-smoke.sh --phase both` proves neither fix as it is: it holds no file open over
+the unplug, has no replug, and the stick has no symlink to a directory. So, in this order:
+1. A worker adds a debug-only check and a `--phase replug` (no force-stop): open a file, read a
+   little, unplug, replug; the old descriptor must fail (EIO), a new open of the same id must read
+   right, the release must log no error. Files: `ProviderCheck.java`, `DebugImageActivity.java`, the
+   script, documents-provider.md *Checks*. The script also asks for the root `abfs-usb-test`; the
+   stick's name is `abfs-usb-stick`: fix it. Then a review worker.
+2. Agree on a moment with the owner. Install over USB first, then `--no-install`; the stick goes in
+   before the script starts. Plan: `scripts/android-build.sh`, then `--phase both` and `replug`.
+3. In the same session, G33 with the image `links` (`/var/tmp/abfs/images/links/links.img`, opened
+   by `DebugImageActivity`): the owner taps the links in Files. No self-check on it: `links/up` loops.
 
 ## Questions to the owner
 None open.
 
 ## For the owner: told, no answer needed
-- The workflow commits up to 21f93bc are pushed; they change `scripts/`, so hosted CI runs on them. The
-  manager looks at its result first. `scripts/ci.sh` was not run as a whole for them, only docs-check
-  and lint.
 - Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
   `UsbVolumes.openDevice` +5 lines, debug-only `ProviderCheck` +14.
 - Inside a folder another app was given, a link to a folder outside it does not open
