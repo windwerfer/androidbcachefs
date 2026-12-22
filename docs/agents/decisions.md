@@ -6,6 +6,24 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: damaged files: an error by default, two rescue modes in the settings
+
+Owner decision (Thomas, 2026-12-22): do what users expect from the main file tools.
+
+- **By default a file that cannot be read correctly is not copied:** the read fails, never silent zeroes. The other files
+  go on. Looked up the same day: Android's Files app does this (`CopyJob.java`: a read error deletes the unfinished
+  copy, the job goes on with the next file, a notification at the end names the failure), and so does rsync (it goes
+  on, exit code 23).
+- **Two other modes in the settings,** each with a question mark that explains it in plain words when tapped, as not
+  everybody is a file system person: (1) copy the whole file, known bad parts filled with zeroes; (2) copy
+  everything as it is on the disk and ignore the checksums.
+- **Best would be a question during the copy** (skip, fill with zeroes, ignore checksums, "remember for this session").
+  It needs a file manager of our own, which is not planned: other apps do the copying. Open, for the owner.
+
+The manager reads this as a yes to opening a damaged folder with a warning, since the other files must stay
+reachable, and has told the owner so. Whether the engine gives out data with a wrong checksum without a patch is not
+checked.
+
 ## 2026-12-22: found engine bugs go into the shared list without asking
 
 Owner decision (Thomas, 2026-12-22): whoever finds an engine bug adds it to `docs/engine-findings.md` in

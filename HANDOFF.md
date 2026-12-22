@@ -47,8 +47,8 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-1. A damaged folder: show what is readable, with a warning? Recommended: yes. 2. A file with a lost piece: a read error,
-zeroes only in a later rescue mode? Recommended: yes. 3. Warn also when the files may still be right? Recommended: yes.
+Damaged files are decided (decisions.md, 2026-12-22). Told the owner, no objection yet: a damaged folder opens with a
+warning; the app also warns when files only may be wrong; a rescue mode ends when the stick is unplugged.
 
 Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the
 approximate lines of code.
