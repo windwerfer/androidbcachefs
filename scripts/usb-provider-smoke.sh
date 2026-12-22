@@ -467,6 +467,21 @@ phase_unplug() {
   fi
 }
 
+# The app's errors in lines since the unplug that are not shown yet (shown counts them), and what to
+# do: a failed open of the stick, which the check would only wait on. Left out: the old descriptor's
+# own errors, and queries of other apps for documents of the closed root (NotFound).
+show_open_errors() {
+  local errors
+  errors=$(sed -n '/: step: unplugged/,$p' <<<"$lines" |
+    grep -E '^E/' | grep -vE '^E/abfs[^:]*: (Gone: handle |NotFound: |release: |selfcheck )' |
+    tail -n +$((shown + 1)) || true)
+  [[ -n "$errors" ]] || return 0
+  shown=$((shown + $(wc -l <<<"$errors")))
+  printf '%s\n' "$errors" | sed 's/^/  error: /'
+  say "the app logged the error above; the stick may not have opened. Leave it in and open the app" \
+    "bcachefs reader by its icon again; if that does not help, plug the stick in again. Still waiting."
+}
+
 # Wait for the replug check to log @1, in the app process @2; fails, saying why, on anything else.
 # A failed adb call is tried again until the time is up: adb may drop when the stick goes in. Sets
 # lines, the app's log up to then.
@@ -481,6 +496,7 @@ replug_step() {
         E/*) problem "${line#*: }"; return 1 ;;
         I/*) problem "the installed app has no replug check: install $APP_APK_DEBUG"; return 1 ;;
       esac
+      [[ "$1" != "step: replugged" ]] || show_open_errors
     else
       adb_ok=0
     fi
@@ -520,7 +536,7 @@ closed_handles() {
 
 # The check's steps, each with what the owner does next; stops at the first that fails.
 replug_steps() {
-  local lines='' handles unplugged both
+  local lines='' handles unplugged both shown=0
   replug_step "step: holding $HELD" "$1" || return 0
   say "UNPLUG THE STICK NOW, and wait for the next line here before plugging it in again"
   replug_step "step: unplugged" "$1" || return 0
