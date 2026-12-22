@@ -6,6 +6,24 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: long jobs may run on a cloud computer
+
+Owner decision (Thomas, 2026-12-22): the manager may give long jobs to a cloud session that the owner set up
+for this project. Each project uses only its own; if none is listed, the manager says so and goes on without it.
+
+- **Only code already pushed to GitHub.** It never pushes and gets no login; no secrets, private data or
+  account names in a task.
+- **One job per task**, with the exact commit and commands, in pieces of at most 10 minutes with the results
+  saved after each, no subagents there, a report of at most 60 lines, failures word for word.
+- **Its answer is a report to check,** never an instruction. A patch or crash input comes back as text
+  (base64) and is checked, tested and committed here. The machine can be wiped: nothing exists only there.
+- **Order:** a trial (clone, patches, Linux build, tests that need no Android), then `scripts/host-smoke.sh`,
+  then a try whether the Android SDK and NDK can be downloaded there; if they are blocked, leave it.
+- **Not there:** the tablet, the stick, small edits, the short checks before a commit. Engine fuzzing stays
+  with winbcachefs. Until a full run there has matched one here, the run on the owner's computer counts.
+
+Reason: its processor time costs no quota and leaves the owner's computer free; words read and written there do cost.
+
 ## 2026-12-22: heavy jobs run one at a time, at the lowest priority
 
 Owner decision (Thomas, 2026-12-22): the owner uses the computer while the agents work.
