@@ -118,7 +118,7 @@ IMG=$OUT/$KIND.img
 if [[ "$KIND" = unclean ]]; then
   # Killed once the entry of this file, of the 10 000, is somewhere in the image; again if the
   # format ended first. A name in the image is on its way through the journal: no timing to guess.
-  REACHED=file-01000
+  REACHED="file-01000"
   TRIES=5
   for ((try = 1; ; try++)); do
     rm -f "$IMG"
