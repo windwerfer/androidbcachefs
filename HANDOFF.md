@@ -3,28 +3,23 @@
 Current state only, at most 60 lines (AGENTS.md section 10). History is in
 [docs/agents/devlog.md](docs/agents/devlog.md).
 
-## State: session docs-cli-ready done; docs only, gates green, nothing pushed
-The repository now carries the owner's standing rules and the post-goal-5 plan, so any CLI can
-continue from it.
+## State
+Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
+other apps, read-only. The project now runs with a manager and workers
+([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at d95f325, the last push
+that was not documents only.
 
-- **Commits:** 654d88c (decisions.md: *standing rules* 2026-12-21: push, tablet, upstream, the
-  deferred list, small steps; *after goal 5* 2026-12-20: goal 6, G27, G30, shared test images,
-  5 GB stick; rules already there not repeated), 6728d5a (ROADMAP goal 6 and *Beside goal 6*;
-  G27 and G30 status; usb-stick.md 5 GB line), 795b279 and c81e65b (AGENTS.md *Start here*, the
-  no-bot-material rule, section 5 points to the deferred list), then this bookkeeping commit.
-- **What ran (dev container, 2026-12-21):** `scripts/docs-check.sh` ok after each commit;
-  `scripts/lint.sh` exit 0 (log `/var/tmp/abfs/logs/lint-docs-cli-ready.log`). No code changed,
-  so ci.sh was not run. Nothing on the tablet.
-- **Uncommitted:** nothing (only the untracked `tools/target/`).
+- **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
+  (`Provider.release`, symlinks to directories; ROADMAP goal 5).
+- **Uncommitted:** nothing.
 
 ## Exact next step
-The owner pushes (and checks that SonarCloud shows no shell:S7688 issue and the hosted CI is
-green). Then goal 6 planning: a plan for the minimal GUI (ROADMAP goal 6), with its gate
-commands and the owner's questions, before any code.
+Plan goal 6, the minimal GUI: a planning worker writes `docs/agents/plan-goal6.md` (parts, small
+steps, a gate command for each ROADMAP item, whether naming NTFS, exFAT and partition tables is
+small, the dependencies egui brings with their licences, the Java it needs, the owner's questions).
+No code before the owner has answered them.
 
 ## For the owner
-- shellcheck enforces `[[ ]]` in the lint gate (`require-double-brackets`), confirmed by owner
-  on 2026-12-22.
 - G34: the lock patch is 0010, the hosted audit ignores nothing now. A pin move must redo or drop
   0010 (android-build.md, *Moving the upstream pin*, step 2).
 - Java growth (no new file, E8, session A): `ProxyRead` keeps a handle, `onRelease` calls a new
