@@ -8,9 +8,8 @@ Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tab
 other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
-- **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
-  (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** the detector below. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
+- **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
+- **Running:** nothing. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
   builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
 - **First job, from the owner (2026-12-22), the shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`):
   E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. Reviewed: no
@@ -19,10 +18,14 @@ other apps, read-only. The project now runs with a manager and workers
   E9 is being fixed by winbcachefs, not here.
 - **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
   nodes of the smoke image: 8 gave a wrong answer with exit 0, 25 more an error only at close). `btree_lost_data` is not
-  enough. A worker writes the detector in `fs-read` (since 20:30) with its gap and test. Then, after the owner's answers below: the state on the screen and
+  enough. The detector is written but not committed (G38 in the uncommitted gaps.md says what
+  it finds); its worker was stopped at the usage limit. Next: a fresh worker finishes it (`scripts/ci.sh`, the test
+  failing without the detector, documents, commits), then a review. Then, after the owner's answers below: the state on the screen and
   in the root's summary, `EXTRA_ERROR` on a listing, EIO for a read over a lost piece; copy nothing from winbcachefs'
   branch `lost-data` before it is merged.
-- **Uncommitted:** nothing.
+- **Uncommitted, the detector, keep it:** `tools/fs-read`, `tools/app/rust` (new `damage.rs` in both), `scripts/host-smoke.sh`,
+  `make-test-image.sh`, docs (choices, plan-goal6, architecture, gaps, pitfalls).
+- Reproduce G37's two bugs: `/var/tmp/abfs/findings/try.sh`. Owner asked: delete `/var/tmp/abfs/review-engine`? Add both to the list?
 
 ## Exact next step
 After the first job: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
@@ -51,10 +54,6 @@ Before the languages (English, German, Spanish) or the screen reader are built: 
 approximate lines of code.
 
 ## For the owner: told, no answer needed
-- Java growth, debug builds only, no new file: the replug check, +117 lines (`ProviderCheck`,
-  `DebugImageActivity`).
-- Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
-  `UsbVolumes.openDevice` +5 lines, debug-only `ProviderCheck` +14.
 - Inside a folder another app was given, a link to a folder outside it does not open
   (`SecurityException`), as follows from the decision on links (Q2 = a).
 - A move of the upstream pin must redo or drop patch 0010 (G34, android-build.md).
