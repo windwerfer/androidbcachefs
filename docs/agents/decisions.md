@@ -6,6 +6,13 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: one run with the real stick before GUI code
+
+Owner decision (Thomas, 2026-12-22): yes to one test run on the tablet with the owner's stick before
+goal 6 code starts, the owner present. It is to prove what has run there only with the test image:
+open files after an unplug and replug (`Provider.release`, handles bound to one open) and symlinks
+to directories (G33). The app only reads the stick, as in E12.
+
 ## 2026-12-22: a manager runs the project, workers do the work
 
 Owner decision (Thomas, 2026-12-22): this project works as macosbcachefs does. The owner talks only

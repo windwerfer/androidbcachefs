@@ -19,9 +19,14 @@ steps, a gate command for each ROADMAP item, whether naming NTFS, exFAT and part
 small, the dependencies egui brings with their licences, the Java it needs, the owner's questions).
 No code before the owner has answered them.
 
+## Then, before any GUI code: one run with the real stick
+The owner said yes (decisions.md, 2026-12-22) and must be present. First find out, without the tablet,
+what `scripts/usb-provider-smoke.sh --phase both` covers of the two fixes above, whether the stick holds
+a symlink to a directory, and what the owner must do by hand (replug). Then agree on a moment and list
+the steps. It does not hold up the plan.
+
 ## Questions to the owner
-1. May one run with the real stick on the tablet be planned before GUI code starts? It would prove the
-   two fixes named above. Recommended: yes. Goal 6 planning does not wait for it.
+None open.
 
 ## For the owner: told, no answer needed
 - The next push starts the hosted CI (it changes `scripts/`); `scripts/ci.sh` was not run as a whole for
