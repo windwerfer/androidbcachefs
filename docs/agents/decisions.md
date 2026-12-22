@@ -6,6 +6,14 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: files from the cloud computer come through one private artifact
+
+Owner decision (Thomas, 2026-12-22): files between the cloud computer and here go through one private Claude
+artifact, "abfs exchange", whose files are replaced each time. Tried the same day: a script arrived with the right
+checksum; replacing and removing a file needs no approval, deleting an artifact asks the owner every time. So it is
+kept, not deleted. It holds no secrets (old versions stay in its history), only readable code, and every file is
+checked, tested and committed here. If GitHub becomes more practical, the owner makes an account for it.
+
 ## 2026-12-22: no encoded code, only what a person can read
 
 Owner decision (Thomas, 2026-12-22), a hard rule: no encrypted or encoded code, not even base64. Code, scripts and
