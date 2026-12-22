@@ -178,6 +178,8 @@ Withdrawn: it concerned tooling outside this repository.
 - Corrupt btree nodes, extents, a corrupt `bi_size` under the harness's budget, or a short read in the middle
   of the image are not tested. Needs cases that reach those (for example garbage over a btree node
   found with `bcachefs list`), each expected to give an error, not a crash.
+- Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
+  which patches 0012 to 0019 bring (G37). They make their own images. No gate here runs them.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
   now (owner, 2026-12-16).
@@ -397,3 +399,26 @@ Withdrawn: it concerned tooling outside this repository.
   Browsing a very large filesystem could use noticeable RAM on Android. Measure memory use on a
   large tree (e.g., 10k–100k entries) before deciding whether to bound or evict entries without
   breaking `isChildDocument`.
+
+## G37: engine bugs on damaged disks, shared with the other ports
+- **Status:** E1, E2 and E4 to E8 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
+  patches 0011 to 0019, winbcachefs' 0004 to 0012 (2026-12-22). E3 (damaged keys dropped while a
+  read reports success) and E9 (a damaged child pointer keeps a walk busy for ever) are open.
+- Before the patches our own read path was affected ([works](works.md#engine)):
+
+| Bug | Our patch | Before it |
+|---|---|---|
+| E1, a journal replay freed at another alignment than allocated | 0011 | the free is wrong on every unclean disk; glibc hides it, and no effect on Android is known |
+| E2, a superblock section that does not fit | 0012 | panic, `sb/io.rs:353` |
+| E4, a member's first bucket past its last | 0013 | the superblock is accepted; our one-device images still ended in an error |
+| E5, journal keys and roots of a btree id there can't be | 0014 | panic, `btree/iter.rs:452`, then a hang |
+| E6, a journal entry that ends partway through an element | 0015 | panic, `journal/validate.rs:318` |
+| E7, the entry replayed for want of a flush is not validated | 0016 | assertion, `alloc/accounting_mem.rs:531`; seen in the engine's test only, with the app's options the open ended in an error |
+| E8, damaged btree roots | 0014, 0017 to 0019 | panics, `btree/cache/state.rs:166`, `btree/interior/root.rs:251`, `btree/read.rs:1005`; some lost roots not recorded |
+
+- **A damaged snapshots root refuses the whole image** with patch 0017 (winbcachefs' 0010), also when
+  the filesystem has no snapshots; winbcachefs could read such an image before. With the app's
+  options the one tried here was refused before the patch too (`fsck_errors_not_fixed`).
+- **Still open after the patches:** the engine records a lost btree, but nothing in `tools/` looks at
+  that record (E3).
+- The tests of these patches run in no gate here; the command is in works.md.

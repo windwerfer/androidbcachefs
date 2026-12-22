@@ -5,6 +5,17 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-22: taken by session engine-fixes
+
+- **winbcachefs' patches 0004 to 0012 are taken as they are**, as 0011 to 0019: diff, author, date and
+  message text. Only the `Assisted-by` lines of AGENTS.md section 4 are added, naming the models that
+  winbcachefs' own commits name. The message of 0011 explains the bug by Windows' allocator; that is
+  its reason, and the change itself is not Windows-specific.
+- **E1 (patch 0011) has no permanent test.** winbcachefs checks it by a heap warning of Wine, which we do not have. It
+  was shown here once with an allocator that compares alignments, in a scratch copy. A kept test
+  would need such an allocator and a way to make an unclean image in `tools/`.
+- **No new gate for the engine's own tests**: `scripts/ci.sh` is unchanged; the command is in works.md.
+
 ## 2026-12-21: taken by session sh-double-bracket
 
 - **The 2026-12-20 note that shell:S7688 is kept off is superseded** (decision 2026-12-21, `[[ ]]`

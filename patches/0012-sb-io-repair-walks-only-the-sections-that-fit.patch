@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Barth <windwerfer@gmail.com>
+Date: Thu, 17 Dec 2026 11:46:31 +0100
+Subject: [PATCH] sb/io: repair() walks only the sections that fit
+
+A read repairs the superblock before validate() checks it, and repair()
+walked every section by field(), which expects one whose extent was
+checked: a section that says it is empty, or longer than the
+superblock, panicked there - a bit flip in a superblock copy, or an
+image made to - where validate() would have refused it.
+
+repair() now stops at the first section that doesn't fit, as
+validate()'s walk over the sections checks them, and validate() reports
+it.
+
+Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
+Assisted-by: Grok (project management and review)
+---
+ fs/sb/io.rs | 37 +++++++++++++++++++++++++++++++++++--
+ 1 file changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/fs/sb/io.rs b/fs/sb/io.rs
+index 486a911dab730a0094960ae7602a4e52d46e50e4..7094674f760ed2b9865ca482b1e36c1999b3b18e 100644
+--- a/fs/sb/io.rs
++++ b/fs/sb/io.rs
+@@ -348,6 +348,15 @@ fn sb_field_drop_partial(sb: &mut Sb<Unvalidated>, f: usize, len: usize, end: us
+     write!(err, "{} bytes past its last whole entry, dropped", len - end);
+ }
+ 
++/// Whether the section at @off of @sb is one validate() lets be read: not
++/// empty, and within @sb.
++fn field_fits(sb: &Sb<Unvalidated>, off: usize) -> bool {
++    let b = sb.as_bytes();
++    b.get(off..).and_then(cast_plain::<Head<AnySbField>>).is_some_and(|f| {
++        f.u64s() != 0 && f.u64s().checked_mul(size_of::<u64>()).is_some_and(|len| len <= b.len() - off)
++    })
++}
++
+ /// The section at @off of @sb, as read: its extent checked.
+ fn field(sb: &Sb<Unvalidated>, off: usize) -> &AnySbField<Unvalidated> {
+     AnySbField::<Unvalidated>::from_bytes(&sb.as_bytes()[off..]).expect("a section, its extent checked")
+@@ -547,8 +556,9 @@ fn repair(sb: &mut Sb<Unvalidated>, out: &mut Printbuf) {
+         sb.set_version_incompat_allowed(v);
+     }
+ 
++    // as far as the sections fit: validate() reports the first that doesn't
+     let mut off = size_of::<Head<Sb>>();
+-    while off < sb.as_bytes().len() {
++    while field_fits(sb, off) {
+         if let Some((len, end)) = partial_entry(sb, off) {
+             let name = SbFieldType(field(sb, off).type_.get()).name().unwrap_or("(unknown)");
+             write!(out, "Superblock section {name}: ");
+@@ -2995,7 +3005,8 @@ pub(crate) fn validate_section<F: SbSection + ?Sized>(sb: &mut Sb<Unvalidated>,
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{sb_copy, sb_field_u64s, validate_section, SbResize, SbSection, SbState};
++    use super::{field_offset, sb_copy, sb_field_u64s, validate_bytes, validate_section, SbResize, SbSection,
++        SbState};
+     use crate::btree::bkey::ValidateFlags;
+     use crate::util::vstructs::UnvalidatedWalk;
+     use crate::data_structures::dst_room::DstRoomIn;
+@@ -3003,6 +3014,7 @@ mod tests {
+     use crate::format::{AnySbField, AnySbFieldRef, Sb, SbFieldClean, SbFieldCrypt, SbFieldExt,
+         SbFieldType};
+     use crate::init::dev::SbHandle;
++    use crate::opts::OptsGiven;
+     use crate::posix::quota_format::SbFieldQuota;
+     use crate::sb::counters_format::SbFieldCounters;
+     use crate::sb::errors_format::{SbErrorId, SbErrorIds, SbFieldErrorsV2};
+@@ -3194,4 +3206,25 @@ mod tests {
+         assert!(ret != 0);
+         assert_eq!(err.as_str(), "8 bytes past its last whole entry");
+     }
++
++    /// A section as read that says it's empty, or longer than the superblock,
++    /// fails the read - its repairs don't walk past it.
++    #[test]
++    fn section_past_the_end() {
++        type Ctrs = SbFieldCounters;
++
++        for u64s in [0, 1 << 20, u32::MAX as usize] {
++            let mut sb = SbHandle::default();
++            sb.sb_realloc(0).unwrap();
++            sb.field_resize::<Ctrs>(sb_field_u64s::<Ctrs>(3)).unwrap();
++            let mut s = sb_copy(&sb);
++            let off = field_offset(&*s, SbFieldType::counters).expect("the counters section");
++            cast_plain_mut::<Head<AnySbField>>(&mut plain_bytes_mut(&mut *s)[off..]).unwrap().set_u64s(u64s);
++
++            let mut err = Printbuf::new();
++            let ret = validate_bytes(plain_bytes_mut(&mut *s), &OptsGiven::default(), 0, ValidateFlags::empty(),
++                                     &mut err);
++            assert!(ret.is_err(), "u64s {u64s}: {}", err.as_str());
++        }
++    }
+ }
