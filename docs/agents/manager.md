@@ -28,18 +28,23 @@ Do this at once when you get the role, without being asked (reading needs no tur
 
 If HANDOFF and the repository disagree, the repository is right. Fix HANDOFF first.
 
-## The turn: two managers, one works
+## Taking turns
 
-Two manager sessions may be open, one per account ([decision](decisions.md), 2026-12-22). **Before you change
-a file, commit or start a worker, you must have the turn**; without it, only read and answer the owner.
-Until `scripts/manager-turn.sh` is copied from winbcachefs, the owner says who works: not sure, ask.
+Two manager sessions, each on its own Claude account, may be open in this checkout. Only the one that holds
+the turn changes files, commits or starts workers; the other may read and answer the owner.
+`scripts/manager-turn.sh` keeps the turn, `--help` explains it. Its two limits, for the 5-hour and the weekly
+usage window, are in your private notes; if they hold none, ask the owner. Never write them down here
+([decision](decisions.md), 2026-12-22).
 
-- State and log: `$(git rev-parse --git-common-dir)/manager/`, outside git. No account names in the repository.
-- You stop at your usage limit. It is in your private notes, never in the repository; not there, ask the owner.
-- At the limit: stop workers, commit what passes, the rest into HANDOFF, give up the turn, tell the owner.
-- Waiting: check every few minutes that the turn is free and you are below your limit. After taking it, read
-  HANDOFF and `git log` again. A turn without a sign of life for 20 minutes may be taken, after a look for
-  uncommitted changes, leftover worktrees and running workers.
+- **Before you change anything:** `status`, then `take`. Then `hold LIMIT5H LIMITWEEK` in the background, as
+  long as you work: it gives the sign of life, and its end wakes you. Do what its last line says.
+- **Refused, because the other one is alive:** `wait LIMIT5H LIMITWEEK` in the background. When it ends,
+  `take`, and read HANDOFF, ROADMAP and `git log` again: what you remember is out of date.
+- **Stale:** look at the leftovers first, then `take --after-crash`.
+- **At the limit:** stop the workers, commit what passes, bring HANDOFF up to date, `release NOTE`, tell the
+  owner. After 20 minutes without a sign of life the turn counts as abandoned; `take` again refreshes it. Then
+  `wait`.
+- **Ending a session:** `release NOTE`, as the last thing.
 
 ## Talking to the owner
 
