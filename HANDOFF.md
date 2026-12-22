@@ -9,26 +9,23 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running:** nothing. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
-  builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
-- **First job, from the owner (2026-12-22), the shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`):
-  E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. Reviewed: no
-  regression, but a panic and a silent loss they do not cover (G37). To do: a fix for the panic
-  (ask winbcachefs' manager first, through the owner), a gate that runs the patches' tests.
-  E9 is being fixed by winbcachefs, not here.
-- **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
-  nodes of the smoke image: 8 gave a wrong answer with exit 0, 25 more an error only at close). `btree_lost_data` is not
-  enough. The detector is written but not committed (G38 in the uncommitted gaps.md says what
-  it finds); its worker was stopped at the usage limit. Next: a fresh worker finishes it (`scripts/ci.sh`, the test
-  failing without the detector, documents, commits), then a review. Then, after the owner's answers below: the state on the screen and
-  in the root's summary, `EXTRA_ERROR` on a listing, EIO for a read over a lost piece; copy nothing from winbcachefs'
-  branch `lost-data` before it is merged.
-- **Uncommitted, the detector, keep it:** `tools/fs-read`, `tools/app/rust` (new `damage.rs` in both), `scripts/host-smoke.sh`,
-  `make-test-image.sh`, docs (choices, plan-goal6, architecture, gaps, pitfalls).
-- Reproduce G37's two bugs: `/var/tmp/abfs/findings/try.sh`. They are E10 and E11 in the shared list.
+- **Running (night of 2026-12-22):** a review of the detector; a worker on the gate for the patches' tests and
+  `scripts/cloud-setup.sh`. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
+  tests go through `heavy.sh` (AGENTS.md section 2).
+- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
+  (G37), reviewed. Open: E9 (winbcachefs fixes it), E10 (panic) and E11 (silent loss), found here, no fix;
+  reproduce with `/var/tmp/abfs/findings/try.sh`. The owner has not said who fixes E10; winbcachefs' manager was proposed.
+- **E3, damage while reading:** the detector is in `fs-read` (9f91a6b, G38); `scripts/ci.sh` passed at fbb3985. The app does
+  not show it yet. Next: a plan for telling the user by decisions.md (2026-12-22, damaged files): a damaged file's read
+  fails, a damaged folder opens with a warning, two rescue modes in the settings. The state is per volume and does not
+  name the file: the plan must solve that. Copy nothing from winbcachefs' `lost-data` before it is merged.
+- **Cloud computer:** host tests agree with ours; `android-build` there stops at Maven Central's 429. Files come through
+  the artifact "abfs exchange" (decisions.md).
+- **To push (owner):** 8fe339e is reviewed; later commits after the detector's review. `bcachefs-test-images`: 373f3a2.
+- **Uncommitted:** nothing.
 
 ## Exact next step
-After the first job: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
+After E3: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
 [decisions](docs/agents/decisions.md) (2026-12-22), which change Q1 (newest egui),
 Q4 (log), Q5 (more file systems) and Q6 (notification with "Open"; the plan has no step for it yet). Brief S1,
 S2, S3, one at a time; S1's wording also needs E3's result. S4 and later wait for the stick run.
