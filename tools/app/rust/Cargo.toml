@@ -23,3 +23,8 @@ jni-sys = "0.4.1"
 
 [dev-dependencies]
 abfs-usb-sim = { path = "../../usb-sim" }
+
+# Runs its cases in child processes of its own, which a time limit can end (tests/damage.rs).
+[[test]]
+name = "damage"
+harness = false

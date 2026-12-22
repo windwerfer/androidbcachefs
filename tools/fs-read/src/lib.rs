@@ -3,9 +3,11 @@
 //! [`open_engine`] opens it read-only, the one place the engine's open options are made
 //! (block-source.md, *Read-only*); a [`Volume`] gives its label and UUID, and by `(subvol, inum)`
 //! an inode's [`Stat`], a directory's entries, a file's bytes at any offset and a symlink's
-//! target. Every call runs on the calling thread, which must be the one that called [`init`] or
-//! another the engine knows (docs/pitfalls.md).
+//! target, and at any time whether the engine met damage ([`Damage`]). Every call runs on the
+//! calling thread, which must be the one that called [`init`] or another the engine knows
+//! (docs/pitfalls.md).
 
+use std::cell::RefCell;
 use std::ffi::{CString, OsStr, OsString};
 use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -26,10 +28,14 @@ use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::util::alloc::Flags;
 use bcachefs_kernel::util::vstructs::Validated;
 
+mod damage;
 mod read;
+
+use damage::{Before, Watch};
 
 pub use bcachefs_kernel::os::block_source::NamedSource;
 pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
+pub use damage::{Damage, Origin, Sign};
 pub use read::MAX_IO_SIZE;
 
 /// What failed, and the engine's error if the engine gave one.
@@ -80,16 +86,26 @@ pub fn init() {
     INIT.call_once(bcachefs_kernel::os::shrinker::linux_shrinkers_init);
 }
 
-/// The key that unlocks the filesystem @label (@dev), from its superblock; see [`key_for`].
-fn user_key(
+/// What the open of the filesystem @label needs of the superblocks of its members @devs, before
+/// it: the key that unlocks it ([`key_for`]), and what the disk says of itself.
+fn look_before(
     label: &Path,
-    dev: DevSpec<'_>,
+    devs: &[DevSpec<'_>],
     opts: &mut OptsGiven,
     passphrase: Option<&[u8]>,
-) -> Result<Option<Key>> {
-    let sb = read_super_dev(dev, opts, None)
-        .map_err(|e| Error::engine(format!("reading the superblock of {}", label.display()), e))?;
-    key_for(label, sb.sb().crypt(), passphrase)
+) -> Result<(Option<Key>, Before)> {
+    let mut supers = Vec::with_capacity(devs.len());
+    for dev in devs {
+        supers.push(read_super_dev(*dev, opts, None).map_err(|e| {
+            Error::engine(format!("reading the superblock of {}", label.display()), e)
+        })?);
+    }
+    let first = supers
+        .first()
+        .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
+    let key = key_for(label, first.sb().crypt(), passphrase)?;
+    let before = supers.iter().map(|s| Before::of(s.sb()));
+    Ok((key, Before::newest(before)))
 }
 
 /// Whether a filesystem whose superblock has @crypt needs a passphrase to open: it is encrypted
@@ -133,23 +149,27 @@ fn key_for(
 /// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
 /// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
-/// G1); without one it is refused ([`user_key`]). @label names the filesystem in errors.
-fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<OpenFs> {
+/// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
+fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<Engine> {
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
 
-    let first = *devs
-        .first()
-        .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
-    let key = user_key(label, first, &mut opts, passphrase)?;
-    OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
-        .map_err(|e| Error::engine(format!("opening {}", label.display()), e))
+    let (key, before) = look_before(label, devs, &mut opts, passphrase)?;
+    let fs = OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
+        .map_err(|e| Error::engine(format!("opening {}", label.display()), e))?;
+    Ok(Engine { fs, before })
+}
+
+/// The engine open on a filesystem, for [`Volume::new`], and what the disk said before.
+pub struct Engine {
+    fs: OpenFs,
+    before: Before,
 }
 
 /// The engine opened read-only on the block sources @devs, the members of one filesystem, named
 /// in errors by the first one's name; see [`open_devs`]. Call [`init`] first.
-pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<OpenFs> {
+pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<Engine> {
     let label = devs
         .first()
         .ok_or_else(|| Error::new("no block source to open"))?
@@ -162,7 +182,7 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<Op
 
 /// The engine opened read-only on the image file @image, which it opens by its path itself; see
 /// [`open_devs`]. Call [`init`] first.
-pub fn open_engine_path(image: &Path, passphrase: Option<&[u8]>) -> Result<OpenFs> {
+pub fn open_engine_path(image: &Path, passphrase: Option<&[u8]>) -> Result<Engine> {
     let dev = CString::new(image.as_os_str().as_bytes())
         .map_err(|_| Error::new(format!("{}: the path has a NUL", image.display())))?;
     open_devs(image, &[DevSpec::Path(&dev)], passphrase)
@@ -316,11 +336,13 @@ pub struct Volume {
     label: Vec<u8>,
     uuid: [u8; 16],
     buf: IoBuf,
+    watch: RefCell<Watch>,
 }
 
 impl Volume {
-    /// @fs, from [`open_engine`] or [`open_engine_path`], as a volume; closed if that fails.
-    pub fn new(fs: OpenFs) -> Result<Volume> {
+    /// @engine, from [`open_engine`] or [`open_engine_path`], as a volume; closed if that fails.
+    pub fn new(engine: Engine) -> Result<Volume> {
+        let Engine { fs, before } = engine;
         let buf = match io_buf(MAX_IO_SIZE, Flags::empty()) {
             Ok(buf) => buf,
             Err(e) => {
@@ -336,12 +358,34 @@ impl Volume {
             let sb = sb.sb();
             (sb.label().to_vec(), sb.uuid().into_bytes())
         };
-        Ok(Volume {
+        let vol = Volume {
             fs,
             label,
             uuid,
             buf,
-        })
+            watch: RefCell::new(Watch::new(before)),
+        };
+        vol.look();
+        Ok(vol)
+    }
+
+    /// What is known of the filesystem's damage, up to now: recorded on the disk before the open,
+    /// or met by the open and the reads since. Not a check of the disk: what no call has read is
+    /// not known.
+    pub fn damage(&self) -> Damage {
+        self.look();
+        self.watch.borrow().damage().clone()
+    }
+
+    fn look(&self) {
+        self.watch.borrow_mut().look(self.engine());
+    }
+
+    /// @result of a call that may have read the disk, any damage it met noted: at once, so that a
+    /// device that fails later does not explain it away.
+    fn noted<T>(&self, result: Result<T>) -> Result<T> {
+        self.look();
+        result
     }
 
     /// The filesystem's label: bytes, as `bcachefs format --fs_label` stored them; may be empty.
@@ -411,13 +455,17 @@ impl Volume {
 
     /// The attributes of @inum.
     pub fn stat(&self, inum: SubvolInum) -> Result<Stat> {
-        Ok(self.stat_of(&self.inode(inum)?))
+        self.noted(self.inode(inum).map(|bi| self.stat_of(&bi)))
     }
 
     /// The entries of the directory @dir, sorted by name. Each is looked up, not taken from
     /// readdir, as lookup gives the `SubvolInum`, crossing into subvolumes. Held in memory whole:
     /// names only, no data.
     pub fn read_dir(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
+        self.noted(self.entries(dir))
+    }
+
+    fn entries(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
         let fs = self.engine();
         let at = || format!("{}:{}", dir.subvol, dir.inum);
         let mut hash = self.dir_hash(dir)?;
@@ -455,8 +503,10 @@ impl Volume {
     /// to, as [`Volume::read_dir`] gives it; None if @dir has no such entry. One lookup by the
     /// name's hash, without reading the directory.
     pub fn lookup(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<SubvolInum>> {
-        let hash = self.dir_hash(dir)?;
-        found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)
+        self.noted(
+            self.dir_hash(dir)
+                .and_then(|hash| found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)),
+        )
     }
 
     /// @buf filled from the bytes @offset.. of @inum, whose inode is @bi, up to @end; the number
@@ -486,14 +536,21 @@ impl Volume {
     /// The regular file @inum's bytes from @offset into @buf: as many as @buf holds or the file
     /// has past @offset (0 at or past its end); holes read as zeroes. Any offset and length.
     pub fn read_at(&mut self, inum: SubvolInum, offset: u64, buf: &mut [u8]) -> Result<usize> {
-        let bi = self.inode_of(inum, Kind::File)?;
-        let end = bi.bi_size.min(offset.saturating_add(buf.len() as u64));
-        self.read_range(inum, &bi, offset, end, buf)
+        let read = self.inode_of(inum, Kind::File).and_then(|bi| {
+            let end = bi.bi_size.min(offset.saturating_add(buf.len() as u64));
+            self.read_range(inum, &bi, offset, end, buf)
+        });
+        self.noted(read)
     }
 
     /// The symlink @inum's target, as the CLI's readlink reads it: its data, up to a NUL or its
     /// size, at most [`MAX_SYMLINK_BYTES`].
     pub fn read_link(&mut self, inum: SubvolInum) -> Result<OsString> {
+        let target = self.target(inum);
+        self.noted(target)
+    }
+
+    fn target(&mut self, inum: SubvolInum) -> Result<OsString> {
         let bi = self.inode_of(inum, Kind::Symlink)?;
         let len = bi.bi_size;
         if len > MAX_SYMLINK_BYTES {

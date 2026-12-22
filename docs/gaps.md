@@ -175,9 +175,10 @@ Withdrawn: it concerned tooling outside this repository.
   64 GiB), and a directory cycle made by editing a dirent in an image without metadata checksums
   (the walk keeps the directories it has seen and stops at 256 levels). A checksummed image cannot be edited that way without
   recomputing the btree node's checksum, so the smoke image itself is not used.
-- Corrupt btree nodes, extents, a corrupt `bi_size` under the harness's budget, or a short read in the middle
-  of the image are not tested. Needs cases that reach those (for example garbage over a btree node
-  found with `bcachefs list`), each expected to give an error, not a crash.
+- Single flipped bits in the dirents, inodes and extents nodes are tested since 2026-12-22
+  (`tools/app/rust/tests/damage.rs`, G38). Damaged interior nodes, other btrees, file data, more than
+  one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
+  in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
   which patches 0012 to 0019 bring (G37). They make their own images. No gate here runs them.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
@@ -403,7 +404,8 @@ Withdrawn: it concerned tooling outside this repository.
 ## G37: engine bugs on damaged disks, shared with the other ports
 - **Status:** E1, E2 and E4 to E8 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
   patches 0011 to 0019, winbcachefs' 0004 to 0012 (2026-12-22). E3 (damaged keys dropped while a
-  read reports success) and E9 (a damaged child pointer keeps a walk busy for ever) are open.
+  read reports success) is open in the engine and detected beside it (G38). E9 (a damaged child
+  pointer keeps a walk busy for ever) is open.
 - Before the patches our own read path was affected ([works](works.md#engine)):
 
 | Bug | Our patch | Before it |
@@ -421,13 +423,49 @@ Withdrawn: it concerned tooling outside this repository.
   options the one tried here was refused before the patch too (`fsck_errors_not_fixed`).
 - **Patch 0018 newly refuses** a root of alloc, lru, freespace and others whose seq is in the last 256 values;
   before, the image opened and failed only at close (42 crafted cases in the review).
-- **A panic remains, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
+- **A panic remains, E10, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
   one below 63 (seen with 40 and 62) panics in `fs/btree/check_topology.rs:600`, "a root, after
   topology_check_root()". One flipped bit is enough if the checksum is made again or absent. 152 of 3,816 damaged
   copies, all of this kind; no fix yet. Image: `/var/tmp/abfs/findings/CRASH-smoke-clean_root17_id40.img`.
 - **A lost root nobody records, not from the patches:** the dirents root of a clean image relabelled as another
-  btree: the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
+  btree (E11): the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
   Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
-- **Still open after the patches:** the engine records a lost btree, but nothing in `tools/` looks at
-  that record (E3).
 - The tests of these patches run in no gate here; the command is in works.md.
+
+## G38: a read of a damaged disk succeeds with wrong answers (E3)
+- **Status:** detected, not shown to the user (2026-12-22). The engine still drops damaged keys, or uses
+  a node with a wrong checksum when there is no other copy, and answers with success: files are missing
+  or full of zeroes. What the app does with it ([decision](agents/decisions.md), 2026-12-22: by default the
+  read fails) is not built; until then it is one warning in the log.
+- **What is detected** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
+  looked at after the open and after every call):
+  - *recorded on the disk*: the superblock, as read before the open, has an error flag or names a
+    btree that lost data;
+  - *found while reading*: an error count above the disk's own at the open, a btree marked lost, or
+    an error flag. The engine counts every failed check of a node, so the sign stays when the node
+    leaves the cache;
+  - *unread*: the same signs after a failed device read, unless only delivered bytes can cause them.
+    Not damage: a cable or an unplugged stick.
+- **The rule holds in the test:** no wrong answer from a flipped bit without a known damage or an error
+  ([works](works.md#host-smoke-test)).
+- **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
+  keys that make no sense are noticed. The test makes the checksum again after a flip and counts these
+  cases without judging them. The silent ones in one run, 3 of 60 (another image, other counts): a row
+  of `/nested/level1/level2/` changed (dirents, byte 1510 of the node, bit 1); `/large-5m.bin` with
+  wrong bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do
+  this; a fault in the writer's memory can.
+- **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
+  btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
+  root relabelled as an unused btree, panics: there is no state to ask. E9, an endless walk: the call
+  does not return.
+- **Not known to the state:**
+  - damage in what was not read yet: no state means "nothing met", never "healthy";
+  - what the engine finds only while it closes the filesystem (it is in the engine's log);
+  - a damaged journal entry: the engine adds it to the device's checksum counter, as it does for the
+    torn entry of a normal unplug, so that counter is not used;
+  - a superblock read from its backup copy;
+  - an error of a kind the superblock tells the engine to be silent about (`errors_silent`, set by some
+    version changes): the engine drops the key without counting it. Read in the code, not tested.
+- **"Found" can also be an inconsistency that harmed no answer here:** in the test many cases have the
+  damage known and every answer right.
+- **Not tested:** the kinds of damage G14 lists, and a filesystem over several devices (G32).

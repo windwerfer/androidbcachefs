@@ -10,7 +10,8 @@
 # directory cycle), which must give an error. Every image is also read as a USB stick of 512- and
 # 4096-byte blocks (plan-goal5 S3: tools/usb-sim's simulated device, SCSI over Bulk-Only Transport,
 # the commands on the read-only allow-list); the stick gone mid-walk, a clean error; a walk through
-# faults it recovers from, the same tree. Exits non-zero on any failure.
+# faults it recovers from, the same tree. Copies with one bit flipped in a btree node, which must
+# not be read wrong without the damage known. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
@@ -307,6 +308,22 @@ if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUS
 else
   tail -n 20 "$APP_LOG" | sed 's/^/  app: /'
   problem "app: the provider's calls on the images failed (log $APP_LOG)"
+fi
+
+# Damaged btree nodes (gap G38): the undamaged images show no damage, and one flipped bit in a
+# dirents, inodes or extents node never gives a wrong name or byte while nothing says so
+# (tools/app/rust/tests/damage.rs). Timeouts (G37, E9) and cases with the checksum made again are
+# counted, not judged; every case is a line in the log.
+"$ROOT/scripts/make-test-image.sh" --kind unclean "$ABFS/images/unclean" | tail -n 1
+DAMAGE_LOG=$ABFS/images/damage.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test damage -- --ignored) \
+    > "$DAMAGE_LOG" 2>&1 && grep -qa '^damage: passed$' "$DAMAGE_LOG"; then
+  grep -aE '^damage: [^:]*: (ok|counted): ' "$DAMAGE_LOG" | sed 's/^damage: /host-smoke: damage: /'
+else
+  grep -aE '^damage: [^:]*: counted: |^damage: FAIL|SILENT|CRASH' "$DAMAGE_LOG" | sed 's/^/  /' || true
+  tail -n 20 "$DAMAGE_LOG" | sed 's/^/  damage: /'
+  problem "damage: a damaged image read without a word, or a crash (log $DAMAGE_LOG)"
 fi
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic

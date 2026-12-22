@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use abfs_android_glue::{Priority, log};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
-use abfs_fs_read::NamedSource;
+use abfs_fs_read::{Damage, NamedSource};
 
 use crate::error::{AppError, Kind, Result};
 pub use crate::registry::Opened;
@@ -142,6 +142,12 @@ pub fn close(root_id: String) -> Result<()> {
     on_engine(move |r| r.close(&root_id))?;
     log(Priority::Info, &format!("root {shown}: closed"));
     Ok(())
+}
+
+/// What is known of the damage of the volume @root_id, up to now. For Rust only: no JNI call has
+/// it, and no row or status text says it (docs/gaps.md G38).
+pub fn damage(root_id: String) -> Result<Damage> {
+    on_engine(move |r| r.damage(&root_id))
 }
 
 /// A row per open volume, in @projection (null: the default columns).

@@ -2,12 +2,13 @@
 //! The open volumes and what the provider asks of them (plan-goal5 4.1). Lives on the engine
 //! thread only (`api`): every method runs the engine.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
-use abfs_fs_read::{Kind as Ino, NamedSource, Stat, SubvolInum, Volume};
+use abfs_android_glue::{Priority, log};
+use abfs_fs_read::{Damage, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Volume};
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
@@ -89,6 +90,8 @@ struct Open {
     source: Arc<dyn BlockSource>,
     /// None: encrypted, shown locked, never opened.
     vol: Option<Volume>,
+    /// The origins of damage logged, each once.
+    logged: BTreeSet<Origin>,
     /// Why it is gone (the device was unplugged); its documents are no longer found.
     gone: Option<String>,
     /// Every entry listed since the open, by inode: a document's name and its directory.
@@ -150,6 +153,24 @@ fn stat(vol: &Volume, inum: SubvolInum) -> Result<Stat> {
 }
 
 impl Open {
+    /// What is known of its damage: nothing of a locked one.
+    fn damage(&self) -> Damage {
+        self.vol.as_ref().map(Volume::damage).unwrap_or_default()
+    }
+
+    /// Damage logged when it first shows, once for each origin.
+    fn log_damage(&mut self) {
+        let damage = self.damage();
+        for origin in [Origin::Recorded, Origin::Found, Origin::Unread] {
+            if damage.has(origin) && self.logged.insert(origin) {
+                log(
+                    Priority::Warn,
+                    &format!("{}: {}", self.title, damage.line(origin)),
+                );
+            }
+        }
+    }
+
     fn doc_id(&self, inum: SubvolInum) -> String {
         DocId {
             uuid: self.uuid,
@@ -340,17 +361,20 @@ impl Registry {
             label => String::from_utf8_lossy(label).into_owned(),
         };
         self.opens += 1;
-        self.volumes.push(Open {
+        let mut open = Open {
             serial: self.opens,
             uuid: sb.uuid,
             title,
             device: device.to_string(),
             source: Arc::clone(&dev.source),
             vol,
+            logged: BTreeSet::new(),
             gone: None,
             known: HashMap::new(),
             links: HashMap::new(),
-        });
+        };
+        open.log_damage();
+        self.volumes.push(open);
         Ok(root_id)
     }
 
@@ -361,17 +385,24 @@ impl Registry {
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{}: not open", uuid_text(uuid))))
     }
 
+    /// What is known of the damage of the volume @root_id ([`Volume::damage`]).
+    pub fn damage(&self, root_id: &str) -> Result<Damage> {
+        Ok(self.volumes[self.root_index(root_id)?].damage())
+    }
+
+    fn root_index(&self, root_id: &str) -> Result<usize> {
+        let uuid = crate::id::parse_uuid(root_id)
+            .ok_or_else(|| AppError::new(Kind::NotFound, format!("{root_id:?}: no root id")))?;
+        self.index(&uuid)
+    }
+
     /// The volume @root_id closed and removed; a failure of the engine's close is only logged
     /// (plan-goal5 1.6): the volume is gone either way.
     pub fn close(&mut self, root_id: &str) -> Result<()> {
-        let uuid = crate::id::parse_uuid(root_id)
-            .ok_or_else(|| AppError::new(Kind::NotFound, format!("{root_id:?}: no root id")))?;
-        let open = self.volumes.remove(self.index(&uuid)?);
+        let mut open = self.volumes.remove(self.root_index(root_id)?);
+        open.log_damage();
         if let Some(Err(e)) = open.vol.map(Volume::close) {
-            abfs_android_glue::log(
-                abfs_android_glue::Priority::Warn,
-                &format!("{}: {e}", open.title),
-            );
+            log(Priority::Warn, &format!("{}: {e}", open.title));
         }
         Ok(())
     }
@@ -420,6 +451,7 @@ impl Registry {
             return Err(AppError::new(Kind::Gone, why.clone()));
         }
         let mut result = f(open, inum);
+        open.log_damage();
         if let Err(e) = &mut result {
             if e.kind == Kind::Io
                 && open.source.read_at(0, &mut [0; PROBE_BYTES]) == Err(SourceError::Gone)
@@ -620,6 +652,7 @@ mod tests {
             device: "d".into(),
             source: source.clone(),
             vol: None,
+            logged: BTreeSet::new(),
             gone: None,
             known: HashMap::new(),
             links: HashMap::new(),

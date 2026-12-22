@@ -5,6 +5,30 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-22: taken by session damage-state
+
+- **The engine's error counts are the main source of the damage state** (`tools/fs-read/src/damage.rs`,
+  G38), compared with the superblock as read before the open. Every failed check of a btree node adds to
+  them and they never shrink. The only public reader is `Fs::errors_to_text`, so its text is parsed, by
+  name; the alternative, `SbFieldOps::from_cpu`, changes the superblock in memory.
+- **The device's checksum counter is not used**, though it counts bad nodes too: a torn journal entry,
+  normal after an unplug, adds to it as well. The device's read counter is used only to tell a cable
+  from damage.
+- **Two error names are left out**: `compression_type_not_marked_in_sb` and
+  `compression_opt_not_marked_in_sb`. The superblock does not name a compression in use; no data is
+  wrong. The first showed on two sound images, lz4 and gzip, made by winbcachefs' writer; the test makes
+  one by taking zstd out of a superblock. For the same reason neither the flag `errors_fixed` nor
+  `shutdown_with_errors_fixed` at close is a sign: that image ends with it.
+- **After a failed device read, a sign is `Unread`, not damage**, unless only bytes that did arrive can
+  cause it (a bad checksum, a bad key). A real damage may so be called `Unread` until it is met again
+  after a replug; the other way round a loose cable would be called a damaged disk.
+- **The test puts its flips over the image in memory** instead of copying it, and runs each group of
+  cases in a child process, which a time limit can end. Two flips in each of two late nodes per btree
+  of the many image, not more: each such case is a walk of 10 000 files, about 2 s.
+- **An unclean image is a format killed partway** (`make-test-image.sh --kind unclean`), so its content
+  differs on each run: the test asks only for no error, no damage and no wrong byte. Clearing the clean
+  flag of a closed image does not do: the engine refuses it (`fsck_errors_not_fixed`).
+
 ## 2026-12-22: taken by session engine-fixes
 
 - **winbcachefs' patches 0004 to 0012 are taken as they are**, as 0011 to 0019: diff, author, date and
