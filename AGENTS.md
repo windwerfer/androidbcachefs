@@ -79,8 +79,10 @@ What to read before a kind of change:
 6. **Licences.** The engine is GPL-2.0, so is the app. A new dependency must be compatible; if
    unsure, ask the owner.
 7. **No secrets** in the repository or the logs.
-8. **No encoded code**, not even base64: code, scripts and patches are plain text a person can read, in the
-   repository, in briefs and in reports ([decision](docs/agents/decisions.md), 2026-12-22).
+8. **Nothing encoded**, code or data, base64 included, in the repository, in files passed between sessions and in
+   reports: only what a person can read. Checksums are fine. A test makes its data, or a script names each byte it
+   changes. The last-resort exception needs a comment beside it and a script with `show` and `check`
+   ([decision](docs/agents/decisions.md), 2026-12-22). Binary app files such as icons: ask the owner.
 
 ## 2. Working rules
 

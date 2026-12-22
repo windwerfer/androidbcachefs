@@ -6,6 +6,25 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: nothing encoded, only what a person can read (the full rule)
+
+Owner decision (Thomas, 2026-12-22), replaces the shorter entry "no encoded code" below.
+
+- **No encrypted or encoded code or data,** base64 included: above all in the repository, but also in files passed
+  between sessions and in what a cloud session sends back. Checksums are fine.
+- **The only exception, as a last resort:** data that a test really needs, where the encoding cannot be avoided. It is
+  a smell to whoever stumbles across it, so the reason must be valid and well explained right beside it.
+- **Every exception** can be turned into plain text easily, or generated again with exactly the same bytes. It has
+  (1) a comment beside it: what it is, why it cannot be readable, where it came from, which script handles it; and
+  (2) a readable script in the repository with `show` (prints the content as plain text) and `check` (generates the
+  data again and compares it byte for byte). A description alone is not enough: the script is run.
+- **Instead of encoded data:** the test makes its data, or a script names each byte it changes. For a crash input: the
+  commit, test target and seed that find it, or a short script that rebuilds the damaged image.
+- **Ordinary binary app files,** such as icons: list them for the owner and ask; do not delete them.
+- Git history that is already pushed is not rewritten.
+
+Checked the same day: no base64, no binary patch, no tracked binary file, no exception needed.
+
 ## 2026-12-22: files from the cloud computer come through one private artifact
 
 Owner decision (Thomas, 2026-12-22): files between the cloud computer and here go through one private Claude
