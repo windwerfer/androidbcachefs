@@ -6,6 +6,16 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: a cloud environment for each project, set up by a script
+
+Owner decision (Thomas, 2026-12-22), adding to "long jobs may run on a cloud computer" below.
+
+- **Each project gets its own cloud environment.** The one in use now is this project's alone; another manager
+  gets another one. Reason: separate concerns, and quicker.
+- **A setup script** brings a new or wiped machine to the same configuration every time.
+- **Google's download site and `lttng.org` are allowed there now,** so the Android tools can be fetched. If another site
+  for developer tools is blocked, the manager tells the owner, who can allow it.
+
 ## 2026-12-22: the app's first languages
 
 Owner decision (Thomas, 2026-12-22): English, German and Spanish. As for Q7 below, the owner gets the approximate
