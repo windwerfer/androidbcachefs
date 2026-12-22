@@ -29,8 +29,9 @@ the steps. It does not hold up the plan.
 None open.
 
 ## For the owner: told, no answer needed
-- The next push starts the hosted CI (it changes `scripts/`); `scripts/ci.sh` was not run as a whole for
-  the workflow commits, only docs-check and lint.
+- The workflow commits up to 21f93bc are pushed; they change `scripts/`, so hosted CI runs on them. The
+  manager looks at its result first. `scripts/ci.sh` was not run as a whole for them, only docs-check
+  and lint.
 - Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
   `UsbVolumes.openDevice` +5 lines, debug-only `ProviderCheck` +14.
 - Inside a folder another app was given, a link to a folder outside it does not open
