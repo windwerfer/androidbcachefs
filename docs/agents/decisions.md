@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: found engine bugs go into the shared list without asking
+
+Owner decision (Thomas, 2026-12-22): whoever finds an engine bug adds it to `docs/engine-findings.md` in
+`bcachefs-test-images` without asking first; what is uncertain is said there. It is tested once it is in.
+
 ## 2026-12-22: a cloud environment for each project, set up by a script
 
 Owner decision (Thomas, 2026-12-22), adding to "long jobs may run on a cloud computer" below.

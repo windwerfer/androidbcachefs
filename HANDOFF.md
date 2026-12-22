@@ -13,7 +13,7 @@ other apps, read-only. The project now runs with a manager and workers
   builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
 - **First job, from the owner (2026-12-22), the shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`):
   E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. Reviewed: no
-  regression, but a panic and a silent loss they do not cover (G37), not in the shared list yet. To do: a fix for the panic
+  regression, but a panic and a silent loss they do not cover (G37). To do: a fix for the panic
   (ask winbcachefs' manager first, through the owner), a gate that runs the patches' tests.
   E9 is being fixed by winbcachefs, not here.
 - **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
@@ -25,7 +25,7 @@ other apps, read-only. The project now runs with a manager and workers
   branch `lost-data` before it is merged.
 - **Uncommitted, the detector, keep it:** `tools/fs-read`, `tools/app/rust` (new `damage.rs` in both), `scripts/host-smoke.sh`,
   `make-test-image.sh`, docs (choices, plan-goal6, architecture, gaps, pitfalls).
-- Reproduce G37's two bugs: `/var/tmp/abfs/findings/try.sh`. Owner asked: delete `/var/tmp/abfs/review-engine`? Add both to the list?
+- Reproduce G37's two bugs: `/var/tmp/abfs/findings/try.sh`. They are E10 and E11 in the shared list.
 
 ## Exact next step
 After the first job: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
