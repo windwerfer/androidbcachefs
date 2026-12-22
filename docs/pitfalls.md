@@ -181,3 +181,10 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Fix:** none needed; it only costs install time over Wi-Fi. Deleting
   `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/` before a build should give a compact file
   (not tried).
+
+## Two opens of one image differ in `/lost+found`
+- **Seen:** 2026-12-22, on winbcachefs' `v1.*-empty` images: the row of the only entry differed between
+  two opens of the same undamaged image.
+- **Cause (from the superblock, not traced):** they were formatted and never initialised (`Freespace
+  initialized: 0`), so each read-only open initialises them in memory, with a new `lost+found`.
+- **Fix:** compare two opens only on an image that was initialised, as `make-test-image.sh` makes them.
