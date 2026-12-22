@@ -6,6 +6,18 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: goal 6, a notification for the connected stick, and the settings
+
+Owner decision (Thomas, 2026-12-22), the two answers still missing for [plan-goal6](plan-goal6.md) section 8.
+
+- **Q6 = b, and more:** while a stick is connected the app shows a notification, which also keeps the app running
+  so that the disk stays available. It says the basics: what is mounted, the file system, also when it is one we
+  cannot read, and the size of the stick. A button "Open" opens the file manager at the disk.
+- **Q8 = a:** light or dark, the log, "About".
+
+Reason: nothing is more annoying than knowing that something happened and not finding where the files are. The
+Java this needs (a service and the notification) is approved with it; it stays as small as Android allows.
+
 ## 2026-12-22: the newest egui, with a small helper of our own
 
 Owner decision (Thomas, 2026-12-22), replaces Q1 of the entry below: use the recent egui (0.38.1 today) if the

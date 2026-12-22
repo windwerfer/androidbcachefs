@@ -19,7 +19,8 @@ other apps, read-only. The project now runs with a manager and workers
 
 ## Exact next step
 After the first job: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
-[decisions](docs/agents/decisions.md) (2026-12-22), which change Q4 (log) and Q5 (more file systems). Brief S1,
+[decisions](docs/agents/decisions.md) (2026-12-22), which change Q1 (newest egui),
+Q4 (log), Q5 (more file systems) and Q6 (notification with "Open"; the plan has no step for it yet). Brief S1,
 S2, S3, one at a time; S1's wording also needs E3's result. S4 and later wait for the stick run.
 
 ## Then, before any GUI code: one run with the real stick
@@ -36,8 +37,8 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-Plan-goal6 section 8: Q6 (the owner asked for more information, given in the chat) and Q8; recommendation (a) for
-both. Which languages come first. Before screen reader or languages are built: tell the owner the lines of code.
+Which languages come first (proposed: English and German). Before screen reader or languages are built: tell the
+owner the approximate lines of code.
 
 ## For the owner: told, no answer needed
 - Java growth, debug builds only, no new file: the replug check, +117 lines (`ProviderCheck`,
