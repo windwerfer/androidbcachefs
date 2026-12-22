@@ -23,13 +23,15 @@ REQUIRED=(
   third_party/linux-keyutils/PROVENANCE
 )
 
-# Banned in every document: a promise of write support, a time estimate. Case-insensitive ERE,
+# Banned in every document: a promise of write support, a time estimate, a private network address
+# (the owner's tablet; the repository is public). Case-insensitive ERE,
 # searched with line breaks turned into spaces, so a phrase split over two lines is found too.
 BANNED=(
   'write[ -]support'
   'support(s|ing)? (for )?writ(e|es|ing)'
   '\bhours\b'
   '\bweeks\b'
+  '\b192\.168\.[0-9]+'
 )
 
 # Phrases that state the rule rather than break it: "file<TAB>phrase", fixed text, case-insensitive,

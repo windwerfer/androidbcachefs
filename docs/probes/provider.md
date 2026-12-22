@@ -6,14 +6,14 @@ Question: can adb's shell check the app's provider, which is guarded by `MANAGE_
 `MANAGE_DOCUMENTS`, and `run-as` gives no way round it. Neither the provider's rows nor its reads can
 be checked from the shell.**
 
-- Device: Lenovo TB336FU, Android 16 (API 36), adb over Wi-Fi (`192.168.201.174:5555`)
+- Device: Lenovo TB336FU, Android 16 (API 36), adb over Wi-Fi (`IP:5555`)
 - Date: 2026-12-20, 10:06:40Z (the scripted run)
 - Code: 9a032eb. The debug APK built by `scripts/android-build.sh` (sha256 `8baacb5b…1d35a`), installed
   with `adb install -r` over Wi-Fi (11 MB, `Success`)
 
 ## Commands
 ```
-scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.168.201.174:5555   # exit 3
+scripts/usb-provider-smoke.sh --phase image --no-install --serial IP:5555   # exit 3
 adb shell content query --uri content://com.android.externalstorage.documents/root      # by hand, for comparison
 adb shell dumpsys package permission android.permission.MANAGE_DOCUMENTS
 adb shell run-as org.androidbcachefs content query --uri content://org.androidbcachefs.documents/root
@@ -64,7 +64,7 @@ Code: 72f35f5 (`FLAG_SUPPORTS_IS_CHILD`, `isChildDocument`, the self-check's tre
 `scripts/android-build.sh`; debug APK sha256 `e98e40824686d4f4e2241026935c30e1b0637215868cb3d750d4e81a5f5a5c23`,
 installed with `adb install -r` over Wi-Fi (the first try, 12:01:24Z, failed with an empty message;
 the second said `Success`; the installed `base.apk` has the same sha256).
-Command: `scripts/usb-provider-smoke.sh --phase image --no-install --serial 192.168.201.174:5555`,
+Command: `scripts/usb-provider-smoke.sh --phase image --no-install --serial IP:5555`,
 **exit 0**.
 
 - The image root opened as before (cold start 1010 ms). `DebugImageActivity --es check ROOT`
@@ -86,7 +86,7 @@ the USB stick through the provider (the next run).
 ## 2026-12-20, 12:27:46Z: the owner's USB stick through the provider (`--phase both`)
 
 The owner present, with the stick of decision E12. Command:
-`scripts/usb-provider-smoke.sh --phase both --no-install --serial 192.168.201.174:5555`, **exit 0**
+`scripts/usb-provider-smoke.sh --phase both --no-install --serial IP:5555`, **exit 0**
 (`passed`). The script printed fb49daa; the run had the one-line `wait_log ... errors-too` fix,
 committed after it unchanged as a478187. The installed debug APK was the one of 12:03Z (72f35f5).
 Log: `/var/tmp/abfs/logs/usb-provider-smoke.log`.

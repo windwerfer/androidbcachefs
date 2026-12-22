@@ -18,7 +18,8 @@ Do this at once when you get the role, without being asked:
 2. Compare the record with reality: `git status --short`, `git log --oneline -10`, `git status -sb | head -1`
    (what the owner has not pushed), `git config core.hooksPath` (must be `.githooks`),
    `scripts/docs-check.sh`, `df -h /var/tmp /tmp .` (below 15 GB free on any, start no build and tell the
-   owner). If `bcachefs-tools/` exists, also its `git status --short`, and whether its commits are exported.
+   owner). If `bcachefs-tools/` exists, also its `git status --short`, and whether its commits are exported:
+   as many in `git -C bcachefs-tools log --oneline "$(sed -n s/^sha=//p UPSTREAM)..HEAD"` as files in `patches/`.
    Uncommitted changes mean a worker was cut off: find out what they are before you build on them or drop
    them.
 3. Tell the owner, in at most 15 lines and plain words: where the project stands, what you will do next,
@@ -49,9 +50,9 @@ owner's questions listed at the end. The worker starts with no memory of this co
 must carry everything:
 
 ```text
-Role: worker. Read AGENTS.md and docs/agents/worker.md first.
+Role: worker. Read AGENTS.md and docs/agents/worker.md from disk first; they win over any copy you were given.
 Goal:      the one result, and why the project needs it
-Read:      the exact files (and line ranges) that matter
+Read:      the files or directories that matter (from architecture.md or git ls-files)
 Do:        the steps or the constraints; what is already decided
 Do not:    what is out of scope; files not to touch; "no tablet" unless it is allowed
 Done when: the command(s) that prove it, and the expected result

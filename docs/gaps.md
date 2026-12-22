@@ -182,15 +182,14 @@ Withdrawn: it concerned tooling outside this repository.
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
   now (owner, 2026-12-16).
 
-## G15: uniffi is not used yet; the smoke test's JNI is written by hand
-- **Status:** open, needs owner (licences): no decision yet; nothing is distributed. Decide before
-  any publication (owner, 2026-12-16, "licences"). Inventory: [licences](licences.md).
-- [jni-boundary](contracts/jni-boundary.md) prefers uniffi. The smoke test has one call
-  (`SmokeActivity.runSmoke(filesDir): String`) over `jni-sys` (MIT OR Apache-2.0), because uniffi
-  brings a bindgen step, JNA in the APK (LGPL-2.1 OR Apache-2.0) and its own crates (MPL-2.0), whose
-  compatibility with the GPL-2.0 app the owner has not decided. An error is text (the result
-  file's and the screen's), not the contract's kinds. Needs: the owner's word on those
-  licences, then uniffi for the goal-5 boundary, with the error kinds.
+## G15: uniffi is not used; the JNI is written by hand
+- **Status:** answered 2026-12-19 by the owner (decision E2): the boundary is hand-written over
+  `jni-sys` (MIT OR Apache-2.0), for the app too, as
+  [jni-boundary](contracts/jni-boundary.md) says. No uniffi, so no JNA (LGPL-2.1 OR Apache-2.0)
+  and no MPL-2.0 crates; whether those licences fit was never decided and would be a question only
+  if uniffi came up again.
+- Any other licence question is settled before publication of an APK (owner, 2026-12-16,
+  "licences"). Inventory: [licences](licences.md).
 
 ## G16: no Kotlin gates
 - **Status:** open, the Java formatter only (Kotlin part moot since 2026-12-19: the app has no
@@ -249,7 +248,8 @@ Withdrawn: it concerned tooling outside this repository.
   the engine's `BchError` and its errno.
 
 ## G21: the smoke app's activity is no model for the real app's
-- **Status:** fix in place for the app (session g5-s8-provider), not run on the tablet: in
+- **Status:** fix in place for the app (session g5-s8-provider), which has run on the tablet since
+  2026-12-20 ([works](works.md#provider-smoke-test)); a rotation during a read was not tested. In
   `tools/app` the work has one owner (`UsbVolumes`, one worker thread for the process; a
   configuration change only reads the status again), the provider is guarded by
   `MANAGE_DOCUMENTS`, the launcher activity only shows the status and asks for permission, and the
@@ -275,19 +275,11 @@ Withdrawn: it concerned tooling outside this repository.
   direct dependency.
 
 ## G23: no USB mass-storage source
-- **Status:** partly fixed: S1's codec and S2's `Transport`, `UsbDisk<T>: BlockRead` with the
-  recovery of plan-goal5 2.4, `descriptors.rs` and `tools/usb-sim` are in, tested on the host
-  through the sim (`usb_` tests); S3: host-smoke reads every image kind through the sim at 512
-  and 4096, with faults and unplugged ([works](works.md)); S4: `Usbfs`, the transport over the
-  connection's fd, built and its ABI checked against the NDK's header; S5: the smoke app's USB
-  mode built. First tablet run (owner, 2026-12-20): open and the engine's startup succeeded, the
-  first 120 KiB read failed with `ENOMEM` (usbfs's 16 KiB cap per bulk call); fixed by pieces of
-  16 KiB (07ac701), not yet run on the tablet (roadmap goal 5,
-  [plan-goal5](agents/plan-goal5.md)).
-- G10's USB part: nothing reads a USB disk yet. Planned: `UsbDisk<T: Transport>: BlockRead` behind
-  `Aligned` in `tools/block-source` (SCSI over Bulk-Only Transport, a fixed allow-list of read
-  commands, recovery by clear halt and BOT reset), a simulated BOT device over an image file for
-  the host tests (`tools/usb-sim`), and a usbfs transport on the connection's fd for Android.
+- **Status:** closed 2026-12-20: `UsbDisk` over usbfs in `tools/block-source` read the owner's stick
+  on the tablet, equal to its manifest, and a pull gave a clean error
+  ([works](works.md#usb-smoke-test), ROADMAP goal 5). Design:
+  [plan-goal5](agents/plan-goal5.md) section 2; the `ENOMEM` of the first run:
+  [pitfalls](pitfalls.md#a-large-usbfs-bulk-transfer-fails-with-enomem). Left: G28, G31, G32.
 
 ## G24: the USB path inside an app is not measured
 - **Status:** answered 2026-12-20 on one tablet and one stick ([probes/usb.md](probes/usb.md),

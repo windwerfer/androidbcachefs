@@ -3,7 +3,7 @@
 Things that broke, with cause and fix. Add one when something costs a session time; keep each short.
 
 ## A comment line starting with `# shellcheck` is a directive
-- **Seen:** 2026-12-21, `scripts/ci.sh` at bedc9f4: lint failed with SC1073 "Couldn't parse this
+- **Seen:** 2026-12-17 (a3cbdc2, `scripts/lib.sh`) and 2026-12-21, `scripts/ci.sh` at bedc9f4: lint failed with SC1073 "Couldn't parse this
   shellcheck directive" on `scripts/lint.sh` line 6, a rewrapped prose comment.
 - **Cause:** shellcheck reads any comment line whose first word is `shellcheck` as a directive.
 - **Fix:** start such a line with another word ("The shellcheck binary ...", c.f. the lint.sh
@@ -126,7 +126,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 ## `/workspaces` is owned by root
 - **Seen:** 2026-12-14, setting up the repo.
 - **Cause:** the container's `/workspaces` is root-owned and sessions never use sudo.
-- **Fix:** the repo lives in `~/androidbcachefs` (decision 2026-12-15).
+- **Fix:** nothing is written directly into `/workspaces`; the repository is in
+  `/workspaces/bcachefs/`, which the container's user owns.
 
 ## android-check.sh takes about 5 minutes cold
 - **Seen:** 2026-12-15.
@@ -161,13 +162,6 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Seen:** 2026-12-15, cold target: the release CLI took 13 min 41 s, the harness 4 min 42 s;
   warm, the whole script ran in about 6 s.
 - **Fix:** run it cold in the background with its log, as android-check.sh.
-
-## A comment that starts with "shellcheck" is a directive
-- **Seen:** 2026-12-17, a3cbdc2: a wrapped comment in `scripts/lib.sh` began a line with
-  `# shellcheck downloads ...`; shellcheck parsed it as a directive (SC1073) and gave up on lib.sh
-  in every script that sources it.
-- **Fix:** never start a comment line with the word `shellcheck` unless it is a directive;
-  `scripts/lint.sh` catches it (3588cec).
 
 ## `bcachefs format` with a passphrase ignores `--source`
 - **Seen:** 2026-12-17, upstream 11c35f7: `format --encrypted --passphrase_file=F --source=DIR`

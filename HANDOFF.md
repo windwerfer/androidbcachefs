@@ -19,20 +19,15 @@ steps, a gate command for each ROADMAP item, whether naming NTFS, exFAT and part
 small, the dependencies egui brings with their licences, the Java it needs, the owner's questions).
 No code before the owner has answered them.
 
-## For the owner
-- G34: the lock patch is 0010, the hosted audit ignores nothing now. A pin move must redo or drop
-  0010 (android-build.md, *Moving the upstream pin*, step 2).
-- Java growth (no new file, E8, session A): `ProxyRead` keeps a handle, `onRelease` calls a new
-  native `Provider.release`; `Provider.open` returns `long[]`; `openDocument` releases on failure.
-- Java growth (no new file, session F): `UsbVolumes.openDevice` +5 lines (a `finally`),
-  debug-only `ProviderCheck` +14 (`remove`).
-- Review-goal5 finding 9 (`known` keeps every listed entry) is now tracked as G36 in
-  `docs/gaps.md` (owner decision 2026-12-22).
-- A tree URI rooted at a directory holding a symlink to a directory elsewhere does not hold the
-  target (Q2 = a): tapping the link inside such a tree gets `SecurityException`.
-- **Two suppression reasons differ from the brief** (choices.md 2026-12-20, session g5-s10); the
-  S7688 one is gone with e1.
-- Goal 6's GUI items are recorded as unchecked gates without commands; the "Beside goal 6" G30
-  line is no checkbox, as `usbfs.rs` already detaches the kernel's driver. Say if you want it
-  otherwise.
-- Engine jobs need `ubuntu-26.04` (upstream's `format` refuses 24.04's libblkid).
+## Questions to the owner
+1. May one run with the real stick on the tablet be planned before GUI code starts? It would prove the
+   two fixes named above. Recommended: yes. Goal 6 planning does not wait for it.
+
+## For the owner: told, no answer needed
+- The next push starts the hosted CI (it changes `scripts/`); `scripts/ci.sh` was not run as a whole for
+  the workflow commits, only docs-check and lint.
+- Java growth in goal 5's fixes (no new file): `ProxyRead` keeps a handle and releases it,
+  `UsbVolumes.openDevice` +5 lines, debug-only `ProviderCheck` +14.
+- Inside a folder another app was given, a link to a folder outside it does not open
+  (`SecurityException`), as follows from the decision on links (Q2 = a).
+- A move of the upstream pin must redo or drop patch 0010 (G34, android-build.md).

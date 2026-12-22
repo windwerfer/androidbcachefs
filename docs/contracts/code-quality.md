@@ -83,8 +83,9 @@ its real UI will be egui.
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](../android-build.md). Rust in `tools/` is `cargo fmt` clean
 (`tools/rustfmt.toml`) and passes `cargo clippy` with warnings as errors, and `scripts/*.sh` pass
-shellcheck with its optional require-double-brackets check (`scripts/lint.sh`). There are no Java
-gates yet: no formatter and no Android lint ([gaps](../gaps.md) G16).
+shellcheck with its optional require-double-brackets check (`scripts/lint.sh`). The Java
+gate is Android lint on the app (`scripts/android-build.sh`); there is no Java formatter
+([gaps](../gaps.md) G16).
 Today the gates are the ones in AGENTS.md section 3, and review. The code-quality review (roadmap
 goal 4) is a dedicated session against this file.
 
@@ -98,6 +99,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-22 | factual correction | *Gates*: Android lint runs |
 | 2026-12-21 | 2026-12-21 (owner, `[[ ]]` in the scripts) | Rule 7 and *Gates*: tests are `[[ ]]` |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 41) | Rule 7: sourced files |
 | 2026-12-19 | factual correction | *Gates*: rustfmt on `tools/` (review-goal4 finding 42) |

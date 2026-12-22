@@ -1,8 +1,8 @@
 # Decisions
 
 Dated owner decisions, with the reason. Newest first, append-only: an entry is never edited; a new
-entry supersedes it and says so. Owner entries only: the owner (Thomas) adds an entry, or a session
-records one a brief gives. A session may propose one in HANDOFF.md and stop to ask. Engineering
+entry supersedes it and says so. Owner entries only: the manager records what the owner (Thomas)
+decides, or the owner adds it; a worker only reports that one is needed. Engineering
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 

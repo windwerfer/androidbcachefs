@@ -180,6 +180,7 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 | `HANDOFF.md` | current state only: done, state, exact next step | **at most 60 lines**; history goes to the devlog |
 | `docs/architecture.md` | the parts and how they fit | at most 150 lines |
 | `docs/agents/manager.md`, `worker.md` | the two roles | at most 150 lines each |
+| `docs/agents/plan-*.md`, `review-*.md` | the plan or review of one goal; history once the goal is met | |
 | `docs/agents/devlog.md` | one short entry per finished piece of work | append-only |
 | `docs/agents/decisions.md` | dated owner decisions with reasons, owner entries only | append-only, newest first |
 | `docs/agents/choices.md` | dated engineering choices a session made on its own | append-only, newest first |

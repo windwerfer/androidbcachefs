@@ -119,12 +119,13 @@ calling thread (the poisoning); `tools/app/rust/tests/image.rs` (run by `scripts
 checks the app's calls below JNI, their rows and error kinds, and handles across a close and a
 reopen of the same filesystem; `scripts/android-build.sh` checks
 that the app's library exports every call (the debug-only one in the debug library only). The JNI
-layer itself runs only on Android: the APKs are built (plan-goal5 S8), not yet run on the tablet.
+layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it on the tablet ([works](../works.md#provider-smoke-test)).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-22 | factual correction | *Checks*: the JNI layer has run on the tablet |
 | 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *What crosses*: a document handle; *The calls*: `Provider.open` returns `{handle, size}`, `Provider.read` takes the handle, `Provider.release` (new); *Ownership*: document handles; *Checks*: the reopen test |
 | 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | *What crosses* and *The calls*: `Provider.isChild`, a boolean, throws nothing |
 | 2026-12-20 | "a debug-only JNI call for E11's image root" (owner, 2026-12-20) | *What crosses* and *The calls*: `DebugImageActivity.openImage`, debug builds only; *Debug-only* (new): how it is kept out of release builds; *Checks*: the APKs are built, the release one checked for the call |

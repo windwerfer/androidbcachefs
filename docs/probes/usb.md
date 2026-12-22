@@ -6,7 +6,7 @@ stick? **Yes, it reads the whole stick and the result matches the manifest. A pu
 clean error and the app keeps running. Vold lists the disk but makes no volume for it, and the owner saw no setup or
 format notification.**
 
-- Device: Lenovo TB336FU, Android 16 (API 36), arm64-v8a, adb over Wi-Fi (`192.168.201.174:5555`). The script logs
+- Device: Lenovo TB336FU, Android 16 (API 36), arm64-v8a, adb over Wi-Fi (`IP:5555`). The script logs
   only the model, Android version and ABI. The kernel and build were not recorded on this run (for the ones recorded
   on 2026-12-15 see [works](../works.md#android-smoke-test))
 - Stick: the owner's test stick (decision E12, made as [usb-stick.md](../usb-stick.md) says): INQUIRY "Generic
