@@ -450,10 +450,11 @@ Withdrawn: it concerned tooling outside this repository.
   ([works](works.md#host-smoke-test)).
 - **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
   keys that make no sense are noticed. The test makes the checksum again after a flip and counts these
-  cases without judging them. The silent ones in one run, 3 of 60 (another image, other counts): a row
-  of `/nested/level1/level2/` changed (dirents, byte 1510 of the node, bit 1); `/large-5m.bin` with
-  wrong bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do
-  this; a fault in the writer's memory can.
+  cases without judging them. Silent ones, 3 of 60 on one image and 4 of 60 on another: a row of
+  `/nested/level1/level2/` changed (dirents, byte 1510 of the node, bit 1); one of the 8 rows of the
+  root folder missing (dirents, byte 1265, bit 5; the second image only); `/large-5m.bin` with wrong
+  bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do this; a
+  fault in the writer's memory can.
 - **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
   btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
   root relabelled as an unused btree, panics: there is no state to ask. E9, an endless walk: the call
