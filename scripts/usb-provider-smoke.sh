@@ -64,6 +64,9 @@ IMAGE_TIMEOUT_S=120
 TIMEOUT_S=600
 # How long the app must stay alive after an open or a close.
 SETTLE_S=10
+# How long one adb call may take where adb may drop, and how long a dropped adb is waited for.
+ADB_CALL_S=20
+RETRY_S=60
 PHASE=
 SERIAL=${ANDROID_SERIAL-}
 EXPECT=
@@ -190,17 +193,32 @@ else
     sed -n '/lastUpdateTime=/{s/^ *lastUpdateTime=//;s/\r$//;p;q}'), last updated)"
   trap cleanup EXIT
 fi
-app_pid() { "$ADB" shell pidof "$PKG" || true; }
+# @@ until it succeeds, for up to RETRY_S seconds: adb over Wi-Fi may drop for a while.
+retry() {
+  local end=$((SECONDS + RETRY_S))
+  until "$@"; do
+    [[ "$SECONDS" -lt "$end" ]] || return 1
+    sleep 1
+  done
+}
+# The app's pid, empty if it has no process; fails if adb does not answer.
+app_pid_now() {
+  local out
+  out=$(timeout "$ADB_CALL_S" "$ADB" shell "pidof $PKG; echo answered" 2> /dev/null | tr -d '\r') || return 1
+  [[ "$out" = *answered ]] || return 1
+  head -n 1 <<<"$out" | sed 's/^answered$//'
+}
+app_pid() { retry app_pid_now; }
 device_now() { "$ADB" shell "date '+%m-%d %H:%M:%S.000'"; }
 
 fail=0
 problem() { echo "usb-provider-smoke: FAIL: $*"; fail=1; }
 
 # The app's lines since @1 (device time).
-app_log() { "$ADB" logcat -d -v brief -T "$1" -s "$TAG" | sed '/^-----/d'; }
+app_log() { timeout "$ADB_CALL_S" "$ADB" logcat -d -v brief -T "$1" -s "$TAG" | sed '/^-----/d'; }
 
 # Wait up to @2 seconds from @1 (device time) for a log line matching @3, or an error unless @4 is
-# set, while the app is alive as pid @5 if given; sets line (empty: none of them).
+# set; sets line (empty: neither in time).
 wait_log() {
   line=
   local lines
@@ -212,7 +230,6 @@ wait_log() {
       line=$(grep -E '^E/' <<<"$lines" | head -n 1 || true)
       [[ -n "$line" ]] && return
     fi
-    [[ -z "${5-}" || "$(app_pid)" = "$5" ]] || return 0
     sleep 1
   done
 }
@@ -221,9 +238,11 @@ wait_log() {
 check_alive() {
   sleep "$SETTLE_S"
   local now crashes
-  now=$(app_pid)
-  [[ -n $2 && $now = "$2" ]] ||
+  if ! now=$(app_pid); then
+    problem "adb does not answer: whether the app is alive ${SETTLE_S} s later is not known"
+  elif [[ -z $2 || $now != "$2" ]]; then
     problem "the app is not alive as pid ${2:-unknown} ${SETTLE_S} s later (now: ${now:-none})"
+  fi
   crashes=$("$ADB" logcat -d -b crash -T "$1" | sed '/^-----/d' | grep -F "$PKG" || true)
   if [[ -n "$crashes" ]]; then
     printf '%s\n' "$crashes" | sed 's/^/  crash: /'
@@ -280,9 +299,9 @@ start_check() {
 
 # The ended self-check's manifest and result pulled to $OUT.@1.*.
 pull_check() {
-  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.manifest > "$OUT.$1.manifest"
-  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.result > "$OUT.$1.result"
-  sed 's/^/  result: /' "$OUT.$1.result"
+  "$ADB" exec-out run-as "$PKG" cat files/selfcheck.manifest > "$OUT.$1.manifest" &&
+    "$ADB" exec-out run-as "$PKG" cat files/selfcheck.result > "$OUT.$1.result" &&
+    sed 's/^/  result: /' "$OUT.$1.result"
 }
 
 # The self-check of root @1 run in the app; its manifest and result pulled to $OUT.@2.*. Sets
@@ -362,7 +381,7 @@ phase_image() {
   since=$(device_now)
   "$ADB" shell am start -W -n "$PKG/.DebugImageActivity" --es image smoke.img | sed 's/^/  am: /'
   wait_log "$since" "$IMAGE_TIMEOUT_S" '^I/abfs.*image:smoke\.img: opened, root '
-  pid=$(app_pid)
+  pid=$(app_pid) || problem "adb does not answer: the app's pid is not known"
   check_alive "$since" "$pid"
   case $line in
     I/*) echo "usb-provider-smoke: ok: ${line#*: }" ;;
@@ -392,7 +411,7 @@ open_stick() {
   say "if the tablet asks whether bcachefs reader may use or handle the USB device, agree" \
     "(\"Allow\" or \"OK\")"
   wait_log "$since" "$TIMEOUT_S" '^I/abfs.*usb:.*: opened, root '
-  pid=$(app_pid)
+  pid=$(app_pid) || problem "adb does not answer: the app's pid is not known"
   check_alive "$since" "$pid"
   case $line in
     I/*) echo "usb-provider-smoke: ok: ${line#*: }" ;;
@@ -418,7 +437,7 @@ phase_unplug() {
     [[ -n "$ROOT_ID" ]] || return
   fi
   local pulled pid t0
-  pid=$(app_pid)
+  pid=$(app_pid) || problem "adb does not answer: the app's pid is not known"
   pulled=$(device_now)
   t0=$SECONDS
   say "UNPLUG THE STICK NOW"
@@ -448,23 +467,38 @@ phase_unplug() {
 }
 
 # Wait for the replug check to log @1, in the app process @2; fails, saying why, on anything else.
+# A failed adb call is tried again until the time is up: adb may drop when the stick goes in.
 replug_step() {
-  wait_log "$check_since" "$TIMEOUT_S" "^[IE]/abfs.*selfcheck $ROOT_ID: ($1|done: |failed: )" errors-too "$2"
-  local now
-  case $line in
-    I/*": $1"*) echo "usb-provider-smoke: ok: ${line#*: }"; return 0 ;;
-    E/*) problem "${line#*: }" ;;
-    I/*) problem "the installed app has no replug check: install $APP_APK_DEBUG" ;;
-    *)
-      now=$(app_pid)
-      if [[ "$now" = "$2" ]]; then
+  local end=$((SECONDS + TIMEOUT_S)) lines now adb_ok
+  while true; do
+    adb_ok=1
+    if lines=$(app_log "$check_since" 2> /dev/null); then
+      line=$(grep -E "^[IE]/abfs.*selfcheck $ROOT_ID: ($1|done: |failed: )" <<<"$lines" | head -n 1 || true)
+      case $line in
+        I/*": $1"*) echo "usb-provider-smoke: ok: ${line#*: }"; return 0 ;;
+        E/*) problem "${line#*: }"; return 1 ;;
+        I/*) problem "the installed app has no replug check: install $APP_APK_DEBUG"; return 1 ;;
+      esac
+    else
+      adb_ok=0
+    fi
+    if ! now=$(app_pid_now); then
+      adb_ok=0
+    elif [[ "$now" != "$2" ]]; then
+      problem "the app's process ended during the check (pid $2, now ${now:-none}): nothing is" \
+        "proved about a file held open over the replug"
+      return 1
+    fi
+    if [[ "$SECONDS" -ge "$end" ]]; then
+      if [[ "$adb_ok" -eq 1 ]]; then
         problem "\"$1\" not logged within $TIMEOUT_S s"
       else
-        problem "the app's process ended during the check (pid $2, now ${now:-none}): nothing is" \
-          "proved about a file held open over the replug"
-      fi ;;
-  esac
-  return 1
+        problem "\"$1\" not seen within $TIMEOUT_S s, and adb does not answer: connect it again"
+      fi
+      return 1
+    fi
+    sleep 1
+  done
 }
 
 # The check's steps, each with what the owner does next; stops at the first that fails.
@@ -479,7 +513,7 @@ replug_steps() {
   replug_step "step: replugged" "$1" || return 0
   say "leave the stick in: $HELD is read whole"
   replug_step "done: ok" "$1" || return 0
-  pull_check replug
+  retry pull_check replug || { problem "adb does not answer: the check's result was not pulled"; return 0; }
   if diff <(awk -F '\t' -v p="$HELD" '$4 == p' "$EXPECT") "$OUT.replug.manifest"; then
     echo "usb-provider-smoke: ok: $HELD opened again by the same document id, its bytes as in $EXPECT"
   else
@@ -497,7 +531,7 @@ phase_replug() {
   open_stick
   [[ -n "$ROOT_ID" ]] || return 0
   local pid
-  pid=$(app_pid)
+  pid=$(app_pid) || problem "adb does not answer: the app's pid is not known"
   start_check "$ROOT_ID" --es held "$HELD"
   replug_steps "$pid"
   check_alive "$check_since" "$pid"
