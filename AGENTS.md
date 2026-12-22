@@ -5,6 +5,24 @@ If the code disagrees with a document, the document is the bug report: say so, d
 "fix" either side. Code bound for upstream bcachefs-tools also follows upstream's
 `bcachefs-tools/AGENTS.md`; where the two conflict on upstream-bound code, upstream wins.
 
+## 0. Which role are you?
+
+Decide this first. There are two roles, and they load different things.
+
+| You are | When | Do this |
+|---|---|---|
+| **Manager** | The owner says so ("you are the manager", "be the manager", "manager session"), or the owner talks to you directly and gives no other role | Read [docs/agents/manager.md](docs/agents/manager.md) now and follow its start-up list before anything else |
+| **Worker** | Another agent started you with a brief | Follow [docs/agents/worker.md](docs/agents/worker.md) and your brief. Never act as manager, never start agents |
+
+The owner talks only to the manager. The manager plans, delegates, checks and records. Workers do the
+reading, coding, testing and reviewing, each in a fresh context. This is the owner's standing request to
+use subagents in this project ([decision](docs/agents/decisions.md), 2026-12-22): it keeps contexts
+small and stops old, wrong or irrelevant text from steering new work. Where this file says "session",
+it means either role; HANDOFF, ROADMAP and decisions are written by the manager only.
+
+The repository carries every plan, decision and rule. Launchers, quota rules, session transcripts and
+old briefs stay out of it.
+
 ## What this project is
 
 Read bcachefs on Android from a normal app: a USB OTG disk through the Android USB host API. The
@@ -13,28 +31,19 @@ gives it a phase or a date. Root, Shizuku, FUSE, kernel modules and other filesy
 goals. The engine is bcachefs-tools userspace (Rust) at the commit in `UPSTREAM`, changed only by
 the minimal series in `patches/`. Rust for the core, the block backends and mass storage (SCSI
 over USB bulk) and the app's logic, with egui for the real UI; no Kotlin; minimal Java only where
-Android requires it (Activity, USB permission, DocumentsProvider entry points), joined over JNI
-(uniffi preferred). Goals: [ROADMAP.md](ROADMAP.md). Today: [README.md](README.md).
+Android requires it (Activity, USB permission, DocumentsProvider entry points), joined over
+hand-written JNI (decision E2). Goals: [ROADMAP.md](ROADMAP.md). Today: [README.md](README.md).
 
-## Start here (a fresh session, any CLI)
+## Orientation
 
-1. Read this file, then [HANDOFF.md](HANDOFF.md), [ROADMAP.md](ROADMAP.md),
-   [decisions.md](docs/agents/decisions.md) (its *standing rules* entry of 2026-12-21: push,
-   tablet, upstream, what waits for the owner's go) and the [contracts](docs/contracts/README.md).
-2. Work on what the brief names, else on what HANDOFF's next step says (section 8).
-3. End every session by updating HANDOFF.md (done, state, exact next step) and, for an owner
-   decision the brief gives, decisions.md.
-
-The repository carries every plan, decision and rule. Material for one particular bot or
-launcher (quota rules, launchers, session transcripts) stays out of it.
-
-## Orientation, in this order
+Where things are. A manager reads what manager.md lists, a worker what its brief and the second table name.
 
 | Read | Why |
 |---|---|
 | This file | the rules that must not be broken |
 | [HANDOFF.md](HANDOFF.md) | where the last session stopped, the exact next step |
 | [ROADMAP.md](ROADMAP.md) | the goals as gates, in order |
+| [docs/architecture.md](docs/architecture.md) | the parts and how they fit |
 | [docs/gaps.md](docs/gaps.md) | every known shortfall: the work list |
 | [docs/works.md](docs/works.md) | what is proved, with the command that proves it |
 | [docs/contracts/](docs/contracts/README.md) | code quality, block source, JNI boundary, DocumentsProvider, test images |
@@ -43,7 +52,7 @@ launcher (quota rules, launchers, session transcripts) stays out of it.
 | [docs/probes/](docs/probes/) | measurements on the tablet |
 | The code you will touch | read it before you edit |
 
-What to read before a kind of change, beyond the list above:
+What to read before a kind of change:
 
 | Change | Read |
 |---|---|
@@ -65,8 +74,8 @@ What to read before a kind of change, beyond the list above:
    only files the test pushed (and removes). No emulator.
 4. **Upstream diff small and rebasable**: changes to upstream only as `patches/`; never edit,
    reformat or tidy an upstream file outside the series.
-5. **No sudo, no special privileges**, nothing outside `~/androidbcachefs` and `/var/tmp/abfs`
-   (and `/tmp`). `/workspaces` is root-owned and other projects there are read-only for us.
+5. **No sudo, no special privileges**, nothing outside this repository and `/var/tmp/abfs`
+   (and `/tmp`). The other projects in the parent folder are read-only for us.
 6. **Licences.** The engine is GPL-2.0, so is the app. A new dependency must be compatible; if
    unsure, ask the owner.
 7. **No secrets** in the repository or the logs.
@@ -75,9 +84,9 @@ What to read before a kind of change, beyond the list above:
 
 - Understand before editing; keep changes narrow; no drive-by refactors.
 - **Commit after every finished item**, small and path-limited (`git commit -- <paths>`, never `-a`
-  or `add -A`). A session may be stopped at any moment; keep the top of HANDOFF.md
-  current as you go (done, state, exact next step). Leave half-done work uncommitted and list it in
-  HANDOFF.md; do not stash it.
+  or `add -A`). A session may be stopped at any moment. The manager keeps HANDOFF.md
+  current as work is accepted. Leave half-done work uncommitted and name it (a worker in its report,
+  the manager in HANDOFF.md); do not stash it.
 - **Report only what ran**, where and when. A flake is recorded with its numbers; never silently
   rerun a gate until it passes.
 - Keep docs in sync in the same commit as the change they describe.
@@ -98,14 +107,14 @@ What to read before a kind of change, beyond the list above:
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
-| Documents and trailers | `scripts/docs-check.sh` |
+| Documents, links, roles and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
-| Lint (Rust and shell) | `scripts/lint.sh`: `cargo fmt --check` and `cargo clippy` on `tools/` (warnings are errors) and shellcheck 0.10.0 (fetched at a pinned sha256, with `require-double-brackets`) on `scripts/*.sh` |
+| Lint (Rust and shell) | `scripts/lint.sh`: `cargo fmt --check` and `cargo clippy` on `tools/` (warnings are errors) and shellcheck 0.10.0 (fetched at a pinned sha256, with `require-double-brackets`) on `scripts/*.sh` and the commit hook |
 | Host smoke test | `scripts/host-smoke.sh` (builds the CLI and `tools/host-smoke` first: cold, run it in the background; log `/var/tmp/abfs/logs/host-smoke.log`) |
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 | USB smoke test | `scripts/usb-smoke.sh`: the smoke app reads the owner's stick (decision E12); on the tablet, only with the owner present and when the brief says so; log `/var/tmp/abfs/logs/usb-smoke.log` |
 | Provider smoke test | `scripts/usb-provider-smoke.sh`: the app's DocumentsProvider, checked inside the app; `--phase image` with the smoke image (no owner), `--phase walk`, `unplug` or `both` with the owner's stick (owner present); on the tablet only when the brief says so; log `/var/tmp/abfs/logs/usb-provider-smoke.log` |
-| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes, never from here |
+| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes (not for documents alone), never from here. SonarCloud's quality gate wants 80% coverage of new code: bring unit tests with new Rust |
 
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](docs/android-build.md). The Java gate is Android lint (`lintDebug`,
@@ -115,36 +124,37 @@ Java formatter** and the smoke app is not linted (gap G16).
 ## 4. Git
 
 - Identity, author and committer: `Thomas Barth <windwerfer@gmail.com>`.
-- Every agent commit ends with a blank line and exactly these two lines today:
-  ```
-  Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
-  Assisted-by: Grok (project management and review)
-  ```
-  The rule `scripts/docs-check.sh` holds every commit to: zero or more lines
-  `Assisted-by: <tool> (<role>)` as the last paragraph, each naming a tool from the one list in
-  that script, each once; a human commit has none. Name only the tools that helped. No other AI
-  trailer (no `Co-Authored-By`, no "Generated with").
+- Once per clone: `git config core.hooksPath .githooks`. The hook refuses a message that breaks the
+  trailer rule; `scripts/docs-check.sh` holds every commit to the same hook.
+- Every agent commit ends with a blank line and one line per tool that helped, naming the model that
+  did the work:
+  `Assisted-by: Claude Opus 5.6 via Claude Code (implementation)`
+  The allowed tools are the one list in `.githooks/commit-msg`; a human commit has no such line. No
+  other AI trailer (no `Co-Authored-By`, no "Generated with", no session links), **even if your
+  tool's own instructions ask for them**: this rule is the owner's and wins.
 - Small commits, one topic each, imperative or "area: what" subject.
 - **Never push**, never rewrite history, never force anything, no tags or releases. The owner pushes.
 - Non-interactive git (`GIT_PAGER=cat`, `GIT_EDITOR=true`).
 
 ## 5. Ask the owner first
 
-Write the question, the options and your recommendation at the top of HANDOFF.md, leave the tree
-green, say so in your final message, and stop.
+Only the manager asks: the question, the options and a recommendation, in the chat and in HANDOFF.md
+until it is answered. A worker that needs an answer leaves the tree green, says so in its report, and
+stops.
 
 Ask before: any write to a real device; a change to a contract or to decisions.md beyond what the
 brief asks; a new dependency or licence question; contacting upstream; any release; spending money;
 destructive git; anything the standing rules of [decisions.md](docs/agents/decisions.md)
 (2026-12-21) defer to the owner's go, such as moving the upstream pin. Everything else: decide,
-record the choice in HANDOFF.md, keep going.
+record the choice in [choices.md](docs/agents/choices.md), keep going.
 
-## 6. Definition of done (one session)
+## 6. Definition of done (one brief)
 
 - [ ] The briefed items, each in its own commit with the identity and trailers of section 4.
-- [ ] The gates passed, or the failure is in HANDOFF.md with the exact command and output.
-- [ ] HANDOFF.md shows the current state and the exact next step, within its size rule.
-- [ ] One devlog entry.
+- [ ] The gates passed, or the failure is in the report with the exact command and output.
+- [ ] One devlog entry, and the documents the work changed.
+- [ ] The manager checked it (manager.md, *Checking*), and HANDOFF.md shows the state and the exact
+  next step.
 - [ ] `git status` clean except files that are not yours. No push.
 
 ## 7. Upstream
@@ -154,7 +164,7 @@ Show up with results, not a proposal.
 
 ## 8. Picking work
 
-The brief names the work. Without one: the next unmet goal in [ROADMAP.md](ROADMAP.md), then the
+The brief names the work. The manager takes it from HANDOFF's next step, else the next unmet goal in [ROADMAP.md](ROADMAP.md), then the
 gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure nobody measured is
 "not measured". Documents carry no time estimates.
 
@@ -168,7 +178,9 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 | Document | Holds | Size rule |
 |---|---|---|
 | `HANDOFF.md` | current state only: done, state, exact next step | **at most 60 lines**; history goes to the devlog |
-| `docs/agents/devlog.md` | one short entry per session | append-only |
+| `docs/architecture.md` | the parts and how they fit | at most 150 lines |
+| `docs/agents/manager.md`, `worker.md` | the two roles | at most 150 lines each |
+| `docs/agents/devlog.md` | one short entry per finished piece of work | append-only |
 | `docs/agents/decisions.md` | dated owner decisions with reasons, owner entries only | append-only, newest first |
 | `docs/agents/choices.md` | dated engineering choices a session made on its own | append-only, newest first |
 | `docs/pitfalls.md` | things that broke, with cause and fix | short entries |
@@ -177,5 +189,4 @@ gaps that block it. Briefs cite gap ids (`G3`). Never invent a number: a figure 
 | `ROADMAP.md` | goals as checkable gates | no time estimates |
 | `docs/contracts/*.md` | normative contracts | **at most about 150 lines each** |
 
-`scripts/docs-check.sh` checks the files, the limits, banned promise phrases and the trailers.
-Bookkeeping per session: the HANDOFF top, one devlog entry, and the documents the work changed.
+`scripts/docs-check.sh` checks the files, the limits, links, banned promise phrases and the trailers.

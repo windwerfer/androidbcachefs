@@ -6,6 +6,18 @@ records one a brief gives. A session may propose one in HANDOFF.md and stop to a
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: a manager runs the project, workers do the work
+
+Owner decision (Thomas, 2026-12-22): this project works as macosbcachefs does. The owner talks only
+to a manager session; a new session told to be the manager picks up the role by itself, from this
+repository alone: state, plan, pitfalls, next step, how to run workers. The manager uses subagents
+for the work, and says by itself when a clean manager session is due. Written down in
+[manager.md](manager.md) and [worker.md](worker.md). This is the standing request to use subagents.
+It replaces the earlier way of working, in which a manager outside the repository started each
+session; "sessions" in older entries are today's workers. Commit trailers name the model that did
+the work, so the second fixed line of 2026-12-16 *commit trailers* is no longer added. Reason:
+small, clean contexts, and no knowledge outside the repository.
+
 ## 2026-12-21: standing rules, written down so any session or CLI has them
 
 Owner rules (Thomas, given in the brief of session docs-cli-ready), with the date the owner gave

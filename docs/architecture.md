@@ -1,0 +1,54 @@
+# Architecture
+
+The map: which part does what, and where its rules are. Promises are in the
+[contracts](contracts/README.md), proofs in [works](works.md), shortfalls in [gaps](gaps.md).
+
+## From the stick to another app
+
+```text
+file manager, any app
+   |  Android's document picker and ContentResolver
+Provider.java, ProxyRead.java          one call into Rust per method, no logic
+   |  hand-written JNI (jni-sys)       contract: jni-boundary
+tools/app/rust (abfs-app)              open volumes, document ids, rows, symlinks, MIME, errors
+tools/android-glue                     the one engine thread, poison after a panic, logcat
+tools/fs-read                          opens the engine read-only; stat, directory, bytes, symlink
+   |  the engine (bcachefs-tools at UPSTREAM + patches/)
+os/block_source (patches 0006-0009)    contract: block-source; refuses every write
+tools/block-source                     FileSource (an image file) or UsbDisk (SCSI over USB bulk)
+   |  usbfs ioctls on the UsbDeviceConnection's descriptor
+the USB stick
+```
+
+`UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust; `MainActivity.java` shows a
+status text that Rust writes. There is no real UI yet; it will be egui (ROADMAP goal 6).
+
+## The parts
+
+| Part | Role |
+|---|---|
+| `UPSTREAM`, `patches/` | the pinned engine commit and our whole change to it. `scripts/apply-patches.sh` builds the git-ignored clone `bcachefs-tools/` from them, `scripts/export-patches.sh` writes the series back. What is not exported is not saved |
+| `third_party/linux-keyutils` | one crate with one change for Android (patch 0001 points at it) |
+| `tools/` | one cargo workspace, separate from the engine's: all our Rust, and the two Gradle projects |
+| `tools/app/` | the product: package `org.androidbcachefs`. `src/debug/java/` holds test entry points that release builds do not have |
+| `tools/android-smoke/` | the engine smoke test as a small app of its own; no model for the product |
+| `tools/host-smoke`, `tools/smoke-walk` | the same read on Linux, and the walk both smoke tests share |
+| `tools/usb-sim` | a USB stick in software with scheduled faults; tests only |
+| `scripts/` | every gate and build; all downloads pinned by sha256; output below `/var/tmp/abfs` |
+
+## What shapes the design
+
+- **Read-only is enforced at several layers**: the engine's open options, a block source that refuses
+  writes, and a USB command allow-list without a write command.
+- **One engine thread that never exits.** The engine's RCU needs it ([pitfalls](pitfalls.md)); a panic
+  poisons the engine and every later call fails cleanly.
+- **Android kills an app for io_uring and keyring calls** ([probe](probes/seccomp.md)); patches 0004 and
+  0005 keep the engine off both.
+- **Document ids are stable** (`UUID:subvol:inum`), so another app's saved location survives a replug. Open
+  files are bound to one plug-in and fail for good after the stick is pulled.
+
+## Siblings
+
+In the parent folder: `winbcachefs` and `macosbcachefs` (the same engine on other systems) and
+`bcachefs-test-images` (shared test images; adoption here is on the ROADMAP). Separate projects, each with
+its own upstream pin; from here they are read-only.
