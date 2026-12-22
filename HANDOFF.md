@@ -18,13 +18,13 @@ other apps, read-only. The project now runs with a manager and workers
 - **Uncommitted:** nothing.
 
 ## Exact next step
-Goal 6 is planned: [plan-goal6](docs/agents/plan-goal6.md), accepted. When the owner has answered its
-section 8, record the answers in decisions.md and brief S1 (needs Q3), S2 (Q5), S3 (Q4), one at a time.
-S4 and later wait for the stick run.
+After the first job: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
+[decisions](docs/agents/decisions.md) (2026-12-22), which change Q4 (log) and Q5 (more file systems). Brief S1,
+S2, S3, one at a time; S1's wording also needs E3's result. S4 and later wait for the stick run.
 
 ## Then, before any GUI code: one run with the real stick
-The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick; the moment
-is not agreed. `--phase replug` of `scripts/usb-provider-smoke.sh` is built, reviewed and its findings
+The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick; the
+manager proposes the moment, after the engine fixes. An exFAT stick may be read too. `--phase replug` of `scripts/usb-provider-smoke.sh` is built, reviewed and its findings
 fixed (5b46b89 to e1269f3); it ran only against a stubbed adb. The review's fixes were not reviewed again.
 `scripts/ci.sh` passed at b9d09ee; after that only this script and documents changed (lint, docs-check ok).
 The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In this order:
@@ -36,8 +36,8 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-Plan-goal6 section 8, Q1 to Q9, asked 2026-12-22; the recommendation is (a) each time. Q2 changes the
-jni-boundary contract. S8 would also like an exFAT stick to name (read only): a second device, so it needs a yes.
+Plan-goal6 section 8: Q6 (the owner asked for more information, given in the chat) and Q8; recommendation (a) for
+both. Which languages come first. Before screen reader or languages are built: tell the owner the lines of code.
 
 ## For the owner: told, no answer needed
 - Java growth, debug builds only, no new file: the replug check, +117 lines (`ProviderCheck`,

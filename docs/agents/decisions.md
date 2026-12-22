@@ -6,6 +6,28 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: goal 6, the answers to the plan's questions
+
+Owner decision (Thomas, 2026-12-22), on [plan-goal6](plan-goal6.md) section 8. Questions 6 (disk in the
+background) and 8 (settings) are not answered yet.
+
+- **Q1 = a:** egui 0.34.3, and the stricter licence check.
+- **Q2 = a:** the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing
+  code does not stop other apps from reading.
+- **Q3 = a:** careful wording about a disk's state, never "clean" or "healthy".
+- **Q4, other than recommended:** tests must be able to fetch the log without the owner, from logcat or from a
+  file in the app's own folder. The less the owner is needed for testing, the better.
+- **Q5 = a, and more:** also name the other major file systems, among them those of macOS and btrfs, as long
+  as it means checking a few bytes and not pulling in much code.
+- **Q7: wanted if it stays reasonable.** Screen reader support must not complicate the app much. Several languages
+  matter more to the owner than the screen reader; both are welcome within reasonable limits. Before either is
+  built, the owner gets the approximate lines of code.
+- **Q9 = a for now.** In the final version a folder with a damaged entry opens, and the user gets as much of
+  the data as possible, as in winbcachefs: a rescue mode that fills damaged parts with zeroes, and one that
+  also ignores wrong checksums. How the app offers this is open.
+- **The stick run:** the manager picks a sensible time, after the engine fixes are in; the owner is present. An
+  exFAT stick may be read in it as well (read only, as in E12).
+
 ## 2026-12-22: long jobs may run on a cloud computer
 
 Owner decision (Thomas, 2026-12-22): the manager may give long jobs to a cloud session that the owner set up
