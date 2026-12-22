@@ -96,6 +96,9 @@ What to read before a kind of change:
   APK's libraries, and fails on a Kotlin file.
 - **The bcachefs-tools clone is not usable standalone**: patch 0001 points at
   `../third_party/linux-keyutils`. Build it only inside this repo, after `scripts/apply-patches.sh`.
+- **Every build, test and fuzz run goes through `/workspaces/bcachefs/winbcachefs/scripts/heavy.sh COMMAND`**
+  ([decision](docs/agents/decisions.md), 2026-12-22), in the background with a log: lowest priority, one heavy
+  job at a time on this computer. A failure that is only a timeout is reported; the test is not weakened.
 - **android-check.sh takes about 5 minutes cold**: run it in the background with a log
   (`scripts/android-check.sh > /var/tmp/abfs/logs/android-check.log 2>&1`) and wait for it.
 

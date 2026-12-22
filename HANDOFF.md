@@ -11,7 +11,10 @@ other apps, read-only. The project now runs with a manager and workers
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
 - **Running:** nothing. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
-  the owner wants no jobs started for now, the computer is busy (2026-12-22).
+  builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
+- **First job, from the owner (2026-12-22):** the shared engine bugs in `../bcachefs-test-images/docs/engine-findings.md`:
+  E1, E2, E4 to E8 into `patches/` from `../winbcachefs/patches` 0004 to 0012, then the Android column there.
+  E3: does our app notice lost data and say so? E9 is being fixed by winbcachefs, not here.
 - **Uncommitted:** nothing.
 
 ## Exact next step

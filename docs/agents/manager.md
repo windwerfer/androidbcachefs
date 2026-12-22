@@ -91,7 +91,7 @@ Report:    at most 30 lines: result, commits, what ran, surprises, open question
   continues an existing worker.
 - **A worker that dies halfway:** look at `git status` and `git log` here and in `bcachefs-tools/`. Keep
   what is committed and passes, and brief a fresh worker for the rest.
-- Heavy builds: at most one at a time; this machine has 4 cores and shares them with the sibling projects.
+- Every build, test and fuzz run, yours too, goes through `heavy.sh` (AGENTS.md section 2): say so in the brief.
 
 ## The tablet and the stick
 

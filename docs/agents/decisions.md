@@ -6,6 +6,18 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: heavy jobs run one at a time, at the lowest priority
+
+Owner decision (Thomas, 2026-12-22): the owner uses the computer while the agents work.
+
+- **Every build, test and fuzz run** goes through `/workspaces/bcachefs/winbcachefs/scripts/heavy.sh COMMAND`.
+  It sets the lowest priority and lets only one heavy job run at a time, across the Windows and the Android
+  project. Every worker is told so.
+- **In the background, with a log:** waiting for the lock counts against a foreground command's time limit.
+- **A test that fails only because of a timeout** is reported to the owner; the test is not weakened.
+
+This project uses the script where it is and changes nothing in winbcachefs.
+
 ## 2026-12-22: two manager sessions, one turn
 
 Owner decision (Thomas, 2026-12-22). The owner has two accounts, and each may have a manager session
