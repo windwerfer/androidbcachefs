@@ -6,6 +6,13 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: no encoded code, only what a person can read
+
+Owner decision (Thomas, 2026-12-22), a hard rule: no encrypted or encoded code, not even base64. Code, scripts and
+patches are passed on and stored as plain text. This replaces "comes back as text (base64)" in the entry on the
+cloud computer below. A damaged test image comes back as a recipe in words and numbers (which image, which byte,
+old and new value), not as an encoded file. Checksums stay allowed: they carry no code.
+
 ## 2026-12-22: damaged files: an error by default, two rescue modes in the settings
 
 Owner decision (Thomas, 2026-12-22): do what users expect from the main file tools.

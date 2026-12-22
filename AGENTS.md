@@ -79,6 +79,8 @@ What to read before a kind of change:
 6. **Licences.** The engine is GPL-2.0, so is the app. A new dependency must be compatible; if
    unsure, ask the owner.
 7. **No secrets** in the repository or the logs.
+8. **No encoded code**, not even base64: code, scripts and patches are plain text a person can read, in the
+   repository, in briefs and in reports ([decision](docs/agents/decisions.md), 2026-12-22).
 
 ## 2. Working rules
 
