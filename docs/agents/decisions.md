@@ -6,6 +6,17 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: the newest egui, with a small helper of our own
+
+Owner decision (Thomas, 2026-12-22), replaces Q1 of the entry below: use the recent egui (0.38.1 today) if the
+Apache-2.0-only `unicode-general-category` can be replaced by a small helper of ours that is surely right.
+Found the same day: egui asks it one question, "is this a combining mark", and already brings
+`unicode-properties` 0.1.5 ((MIT OR Apache-2.0) AND Unicode-3.0), which answers it. The helper is a crate of the
+same name with one function that passes the question on, put in by `[patch.crates-io]`; no table of our own.
+No other library of egui and egui_glow 0.38.1 is Apache-2.0-only (`cargo metadata`, Android target). The step that
+adds it compares helper and original for every character, and raises `log` and `smallvec` in the engine's lock
+(our lock patch). The stricter licence check stays.
+
 ## 2026-12-22: goal 6, the answers to the plan's questions
 
 Owner decision (Thomas, 2026-12-22), on [plan-goal6](plan-goal6.md) section 8. Questions 6 (disk in the
