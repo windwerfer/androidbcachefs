@@ -21,7 +21,7 @@
 #                   The old descriptor must fail with EIO after the unplug and again after the
 #                   replug, each time because its handle's volume was closed (the app's log), the
 #                   same document id then opens anew and reads as EXPECT says, and the old
-#                   descriptor's release logs no error (review-goal5 finding 1).
+#                   descriptor's release is seen to log no error (review-goal5 finding 1).
 # The self-check: adb's shell may not query the provider (MANAGE_DOCUMENTS, docs/probes/provider.md),
 # so DebugImageActivity --es check ROOT runs it inside the app's uid (owner decision 2026-12-20,
 # option A; tools/app/src/debug ProviderCheck): the root listed, every document walked, every file
@@ -244,12 +244,13 @@ check_alive() {
   elif [[ -z $2 || $now != "$2" ]]; then
     problem "the app is not alive as pid ${2:-unknown} ${SETTLE_S} s later (now: ${now:-none})"
   fi
-  crashes=$("$ADB" logcat -d -b crash -T "$1" | sed '/^-----/d' | grep -F "$PKG" || true)
+  crashes=$("$ADB" logcat -d -b crash -T "$1") || problem "the crash log could not be read"
+  crashes=$(sed '/^-----/d' <<<"$crashes" | grep -F "$PKG" || true)
   if [[ -n "$crashes" ]]; then
     printf '%s\n' "$crashes" | sed 's/^/  crash: /'
     problem "the app crashed"
   fi
-  app_log "$1" | sed 's/^/  logcat: /'
+  app_log "$1" | sed 's/^/  logcat: /' || problem "the app's log could not be read"
 }
 
 # EXPECT as the provider shows the tree (documents-provider.md): a symlink by a relative target
@@ -581,10 +582,13 @@ phase_replug() {
   replug_steps "$pid"
   check_alive "$check_since" "$pid"
   # jni.rs logs a handle's failed release so.
-  if app_log "$check_since" | grep -E '^E/abfs[^:]*: release: '; then
+  local lines
+  if ! lines=$(retry app_log "$check_since"); then
+    problem "the app's log could not be read: whether a release failed is not known"
+  elif grep -E '^E/abfs[^:]*: release: ' <<<"$lines"; then
     problem "releasing a descriptor logged an error (above)"
   elif [[ "$fail" -eq 0 ]]; then
-    echo "usb-provider-smoke: ok: no release error logged, the same process (pid $pid) throughout"
+    echo "usb-provider-smoke: ok: no release error seen in the app's log, the same process (pid $pid) throughout"
   fi
 }
 
