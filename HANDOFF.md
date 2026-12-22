@@ -14,7 +14,13 @@ other apps, read-only. The project now runs with a manager and workers
   builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
 - **First job, from the owner (2026-12-22):** the shared engine bugs in `../bcachefs-test-images/docs/engine-findings.md`:
   E1, E2, E4 to E8 into `patches/` from `../winbcachefs/patches` 0004 to 0012, then the Android column there.
-  E3: does our app notice lost data and say so? E9 is being fixed by winbcachefs, not here.
+  E9 is being fixed by winbcachefs, not here.
+- **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
+  nodes of the smoke image: 8 gave a wrong answer with exit 0, 25 more an error only at close). `btree_lost_data` is not
+  enough: also a node kept with a bad checksum (`need_rewrite_error`), polled after every call, as damage shows late.
+  Scripts and logs: `/var/tmp/abfs/e3`. To do: into gaps.md; then a detector in `fs-read`, the state on the screen and
+  in the root's summary, `EXTRA_ERROR` on a listing, EIO for a read over a lost piece; copy nothing from winbcachefs'
+  branch `lost-data` before it is merged. Plan-goal6 4.1 names too few sources for "damage found".
 - **Uncommitted:** nothing.
 
 ## Exact next step
@@ -37,7 +43,10 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-None open. Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the
+1. A damaged folder: show what is readable, with a warning? Recommended: yes. 2. A file with a lost piece: a read error,
+zeroes only in a later rescue mode? Recommended: yes. 3. Warn also when the files may still be right? Recommended: yes.
+
+Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the
 approximate lines of code.
 
 ## For the owner: told, no answer needed
