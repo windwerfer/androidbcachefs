@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-22: the app's first languages
+
+Owner decision (Thomas, 2026-12-22): English, German and Spanish. As for Q7 below, the owner gets the approximate
+lines of code before this is built.
+
 ## 2026-12-22: goal 6, a notification for the connected stick, and the settings
 
 Owner decision (Thomas, 2026-12-22), the two answers still missing for [plan-goal6](plan-goal6.md) section 8.

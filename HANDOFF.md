@@ -37,8 +37,8 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-Which languages come first (proposed: English and German). Before screen reader or languages are built: tell the
-owner the approximate lines of code.
+None open. Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the
+approximate lines of code.
 
 ## For the owner: told, no answer needed
 - Java growth, debug builds only, no new file: the replug check, +117 lines (`ProviderCheck`,
