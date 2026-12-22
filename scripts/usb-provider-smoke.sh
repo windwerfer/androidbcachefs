@@ -19,8 +19,9 @@
 #   --phase replug: owner present: a file of the stick ($HELD) held open in the app over an unplug
 #                   and a replug, in one app process (no force-stop, the same pid, else it fails).
 #                   The old descriptor must fail with EIO after the unplug and again after the
-#                   replug, the same document id then opens anew and reads as EXPECT says, and the
-#                   old descriptor's release logs no error (review-goal5 finding 1).
+#                   replug, each time because its handle's volume was closed (the app's log), the
+#                   same document id then opens anew and reads as EXPECT says, and the old
+#                   descriptor's release logs no error (review-goal5 finding 1).
 # The self-check: adb's shell may not query the provider (MANAGE_DOCUMENTS, docs/probes/provider.md),
 # so DebugImageActivity --es check ROOT runs it inside the app's uid (owner decision 2026-12-20,
 # option A; tools/app/src/debug ProviderCheck): the root listed, every document walked, every file
@@ -467,9 +468,10 @@ phase_unplug() {
 }
 
 # Wait for the replug check to log @1, in the app process @2; fails, saying why, on anything else.
-# A failed adb call is tried again until the time is up: adb may drop when the stick goes in.
+# A failed adb call is tried again until the time is up: adb may drop when the stick goes in. Sets
+# lines, the app's log up to then.
 replug_step() {
-  local end=$((SECONDS + TIMEOUT_S)) lines now adb_ok
+  local end=$((SECONDS + TIMEOUT_S)) now adb_ok
   while true; do
     adb_ok=1
     if lines=$(app_log "$check_since" 2> /dev/null); then
@@ -501,16 +503,42 @@ replug_step() {
   done
 }
 
+# The app's own word for the EIO the check got between its steps @1 and @2, in lines: a read of a
+# handle whose volume has closed (registry.rs). The app logs it before the check logs @2, as the
+# read returns only then. Sets handles, those named; fails if none is: the EIO had another cause.
+closed_handles() {
+  local between
+  between=$(sed -n "/: step: $1/,/: step: $2/p" <<<"$lines")
+  handles=$(sed -nE 's/^E\/abfs[^:]*: Gone: handle ([0-9]+): its volume was closed.*/\1/p' <<<"$between" | sort -u)
+  [[ -z "$handles" ]] || return 0
+  grep '^E/' <<<"$between" | sed 's/^/  error: /' || true
+  problem "the old descriptor failed after \"$1\", but the app did not log that its volume was closed" \
+    "(its errors above, if any): another error, such as a read in flight at the pull, proves" \
+    "nothing; run the phase again"
+  return 1
+}
+
 # The check's steps, each with what the owner does next; stops at the first that fails.
 replug_steps() {
+  local lines='' handles unplugged both
   replug_step "step: holding $HELD" "$1" || return 0
   say "UNPLUG THE STICK NOW, and wait for the next line here before plugging it in again"
   replug_step "step: unplugged" "$1" || return 0
+  closed_handles "holding $HELD" unplugged || return 0
+  unplugged=$handles
   say "PLUG THE SAME STICK IN AGAIN NOW. The tablet asks whether to open bcachefs reader for the" \
     "USB device: tap \"OK\" (in a list of apps: bcachefs reader, just once). If it asks nothing" \
     "within 10 s, open the app bcachefs reader by its icon and tap \"Allow\" or \"OK\"." \
     "Do not close the app or swipe it away; never accept to set up or format the stick (G30)."
   replug_step "step: replugged" "$1" || return 0
+  closed_handles unplugged replugged || return 0
+  # Another app may hold a descriptor of the stick too: one handle in both is the check's.
+  both=$(comm -12 <(echo "$unplugged") <(echo "$handles"))
+  if [[ -z "$both" ]]; then
+    problem "the closed handle read after the replug (${handles//$'\n'/ }) is not the one read after" \
+      "the unplug (${unplugged//$'\n'/ })"
+    return 0
+  fi
   say "leave the stick in: $HELD is read whole"
   replug_step "done: ok" "$1" || return 0
   retry pull_check replug || { problem "adb does not answer: the check's result was not pulled"; return 0; }
@@ -520,7 +548,8 @@ replug_steps() {
     problem "$HELD opened again differs from $EXPECT (diff above: < expected, > the provider)"
   fi
   if [[ "$(grep -cxE $'old descriptor after (unplug|replug)\tEIO' "$OUT.replug.result")" -eq 2 ]]; then
-    echo "usb-provider-smoke: ok: the old descriptor failed with EIO after the unplug and after the replug"
+    echo "usb-provider-smoke: ok: the old descriptor failed with EIO after the unplug and after the replug," \
+      "each time because its volume was closed (handle ${both//$'\n'/ })"
   else
     problem "the result does not say that the old descriptor failed twice with EIO"
   fi
