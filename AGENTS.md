@@ -113,6 +113,7 @@ What to read before a kind of change:
 | **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the tablet tests and hosted CI, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
+| Tests of the engine patches | `scripts/engine-tests.sh`: the 11 tests of patches 0011 to 0019 (G37), each by its full name; fails also when one of them did not run |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents, links, roles and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |
@@ -121,7 +122,7 @@ What to read before a kind of change:
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 | USB smoke test | `scripts/usb-smoke.sh`: the smoke app reads the owner's stick (decision E12); on the tablet, only with the owner present and when the brief says so; log `/var/tmp/abfs/logs/usb-smoke.log` |
 | Provider smoke test | `scripts/usb-provider-smoke.sh`: the app's DocumentsProvider, checked inside the app; `--phase image` with the smoke image (no owner), `--phase walk`, `unplug`, `both` or `replug` (a file held open over an unplug and a replug) with the owner's stick (owner present); on the tablet only when the brief says so; log `/var/tmp/abfs/logs/usb-provider-smoke.log` |
-| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes (not for documents alone), never from here. SonarCloud's quality gate wants 80% coverage of new code: bring unit tests with new Rust |
+| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check, engine patch and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes (not for documents alone), never from here. SonarCloud's quality gate wants 80% coverage of new code: bring unit tests with new Rust |
 
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](docs/android-build.md). The Java gate is Android lint (`lintDebug`,

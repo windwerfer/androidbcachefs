@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-22: taken by session engine-tests
+
+- **The gate names each of the 11 tests** (`scripts/engine-tests.sh`) and compares the number that passed with
+  the number named. A cargo filter that matches nothing passes, and a list read from `patches/` would shrink
+  with a dropped patch without a word. The price: a new engine fix adds its test's name by hand.
+- **Only the tests of patches 0011 to 0019,** as the brief says. The tests of our block-source patches (0006 to 0009)
+  still run in no gate; adding them is a line each in the same script.
+- **In hosted CI it is a step of the host job,** which has the engine's packages and cache and a libblkid new
+  enough for the tests' format.
+
 ## 2026-12-22: taken by session damage-state
 
 - **The engine's error counts are the main source of the damage state** (`tools/fs-read/src/damage.rs`,

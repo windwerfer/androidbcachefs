@@ -62,7 +62,7 @@ Withdrawn: it concerned tooling outside this repository.
   device, and the canary ran end to end ([works](works.md#upstream-canary)).
 - **Hosted CI, 2026-12-20** (owner decision that day, session g9-ci-sonarcloud), mirroring
   winbcachefs: `.github/workflows/ci.yml` (docs-check, keyutils-check, actionlint, lint.sh, the
-  host `cargo check` and `tools/` unit tests, host-smoke.sh; audit and SonarCloud called),
+  host `cargo check`, `engine-tests.sh` and `tools/` unit tests, host-smoke.sh; audit and SonarCloud called),
   `build.yml` (android-ndk.sh, android-check.sh, android-build.sh; the two APKs uploaded),
   `sonarcloud.yml` (`scripts/sonar-reports.sh`: clippy JSON and lcov of `tools/`), `codeql.yml`
   (Rust, Java, Python, Actions; `bcachefs-tools/` ignored), `audit.yml` (cargo audit on both
@@ -180,7 +180,7 @@ Withdrawn: it concerned tooling outside this repository.
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
-  which patches 0012 to 0019 bring (G37). They make their own images. No gate here runs them.
+  which patches 0012 to 0019 bring (G37). They make their own images. `scripts/engine-tests.sh` runs them, in `scripts/ci.sh` and in hosted CI.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
   now (owner, 2026-12-16).
@@ -430,7 +430,8 @@ Withdrawn: it concerned tooling outside this repository.
 - **A lost root nobody records, not from the patches:** the dirents root of a clean image relabelled as another
   btree (E11): the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
   Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
-- The tests of these patches run in no gate here; the command is in works.md.
+- The 11 tests of these patches run in a gate since 2026-12-22, `scripts/engine-tests.sh` ([works](works.md#engine)),
+  on the host only. The hosted step has not run yet: it does after the owner's next push.
 
 ## G38: a read of a damaged disk succeeds with wrong answers (E3)
 - **Status:** detected, not shown to the user (2026-12-22). The engine still drops damaged keys, or uses

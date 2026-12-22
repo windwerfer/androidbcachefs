@@ -87,6 +87,8 @@ jobs:
       - name: cargo check -p bcachefs-kernel (bcachefs-tools)
         working-directory: bcachefs-tools
         run: cargo check --locked -p bcachefs-kernel
+      - name: The tests of the engine patches (engine-tests)
+        run: scripts/engine-tests.sh
       # RUSTC_BOOTSTRAP as scripts/lib.sh's ENGINE_RUSTC_BOOTSTRAP (tools-sync.sh checks it
       # against upstream's .cargo/config.toml, which a build in tools/ does not read).
       - name: tools/ unit tests

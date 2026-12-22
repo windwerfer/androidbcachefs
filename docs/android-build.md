@@ -84,7 +84,7 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
    their advisories, G34) is redone on the new `Cargo.lock` with `cargo update -p NAME --precise`,
    or dropped once upstream's lock is at or past those versions. Patches 0011 to 0019 are
    winbcachefs' 0004 to 0012, the same change in each ([gaps](gaps.md) G37): drop one once upstream
-   has its fix; 0014 and 0017 to 0019 belong together, in order.
+   has its fix, and keep the names in `scripts/engine-tests.sh` in step; 0014 and 0017 to 0019 belong together, in order.
 3. `scripts/export-patches.sh`, and read `git diff patches/`.
 4. `tools/`: let cargo update `Cargo.lock` as little as it needs (`cargo metadata`), copy a changed
    `[patch.crates-io]` entry from upstream, until `scripts/tools-sync.sh` passes.
