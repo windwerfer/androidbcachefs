@@ -10,11 +10,12 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B with the real stick
   (`Provider.release`, symlinks to directories; ROADMAP goal 5).
-- **Running:** the review and the detector below. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
+- **Running:** the detector below. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*);
   builds, tests and fuzz runs go through `heavy.sh` (AGENTS.md section 2).
 - **First job, from the owner (2026-12-22), the shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`):
-  E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. To do: a separate
-  review (running), then our column there, then tell the owner to push; a gate that runs the patches' tests.
+  E1, E2, E4 to E8 are fixed by patches 0011 to 0019 (4cf89c2, G37); `scripts/ci.sh` passed at 2ed8c1a. Reviewed: no
+  regression, but a panic and a silent loss they do not cover (G37), not in the shared list yet. To do: a fix for the panic
+  (ask winbcachefs' manager first, through the owner), a gate that runs the patches' tests.
   E9 is being fixed by winbcachefs, not here.
 - **E3: our app is affected and tells nobody** (2026-12-22, `abfs-host-smoke`, 134 runs with one flipped bit in btree
   nodes of the smoke image: 8 gave a wrong answer with exit 0, 25 more an error only at close). `btree_lost_data` is not

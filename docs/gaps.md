@@ -419,6 +419,15 @@ Withdrawn: it concerned tooling outside this repository.
 - **A damaged snapshots root refuses the whole image** with patch 0017 (winbcachefs' 0010), also when
   the filesystem has no snapshots; winbcachefs could read such an image before. With the app's
   options the one tried here was refused before the patch too (`fsck_errors_not_fixed`).
+- **Patch 0018 newly refuses** a root of alloc, lru, freespace and others whose seq is in the last 256 values;
+  before, the image opened and failed only at close (42 crafted cases in the review).
+- **A panic remains, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
+  one below 63 (seen with 40 and 62) panics in `fs/btree/check_topology.rs:600`, "a root, after
+  topology_check_root()". One flipped bit is enough if the checksum is made again or absent. 152 of 3,816 damaged
+  copies, all of this kind; no fix yet. Image: `/var/tmp/abfs/findings/CRASH-smoke-clean_root17_id40.img`.
+- **A lost root nobody records, not from the patches:** the dirents root of a clean image relabelled as another
+  btree: the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
+  Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
 - **Still open after the patches:** the engine records a lost btree, but nothing in `tools/` looks at
   that record (E3).
 - The tests of these patches run in no gate here; the command is in works.md.
