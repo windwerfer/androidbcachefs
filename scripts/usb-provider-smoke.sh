@@ -535,15 +535,16 @@ closed_handles() {
   return 1
 }
 
-# The check's steps, each with what the owner does next; stops at the first that fails.
+# The check's steps, each with what the owner does next (the 5 minutes: ProviderCheck's WAIT_MS); stops at the first that fails.
 replug_steps() {
   local lines='' handles unplugged both shown=0
   replug_step "step: holding $HELD" "$1" || return 0
-  say "UNPLUG THE STICK NOW, and wait for the next line here before plugging it in again"
+  say "UNPLUG THE STICK NOW (within 5 minutes; the tablet stays unlocked), and wait for the next line here before plugging it in again"
   replug_step "step: unplugged" "$1" || return 0
   closed_handles "holding $HELD" unplugged || return 0
   unplugged=$handles
-  say "PLUG THE SAME STICK IN AGAIN NOW. The tablet asks whether to open bcachefs reader for the" \
+  say "PLUG THE SAME STICK IN AGAIN NOW (it must be open within 5 minutes; keep the tablet" \
+    "unlocked). The tablet asks whether to open bcachefs reader for the" \
     "USB device: tap \"OK\" (in a list of apps: bcachefs reader, just once). If it asks nothing" \
     "within 10 s, open the app bcachefs reader by its icon and tap \"Allow\" or \"OK\"." \
     "Do not close the app or swipe it away; never accept to set up or format the stick (G30)."
@@ -574,6 +575,7 @@ replug_steps() {
 
 phase_replug() {
   echo "usb-provider-smoke: == phase replug =="
+  say "keep the tablet's screen on and unlocked until this phase ends"
   open_stick
   [[ -n "$ROOT_ID" ]] || return 0
   local pid

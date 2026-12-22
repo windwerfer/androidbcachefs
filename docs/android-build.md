@@ -172,10 +172,14 @@ quarter of the file (it must fail with `EIO`) and logs `step: unplugged`; waits 
 back, reads the old descriptor at half the file (`EIO` again), logs `step: replugged`, and reads the
 file whole through a new open of the same document id. Each wait ends after 300 s with a failure.
 The script prompts the owner at each step, never stops the app in between, and fails if its pid
-changes or a descriptor's release logs an error.
+changes or a descriptor's release is seen to log an error. An `EIO` alone proves nothing: for each
+of the two reads the app must have logged `Gone: handle N: its volume was closed`, with the same N.
+A failed open after the replug is shown at once, and the wait goes on.
 
 On the replug the permission given before is gone (Android drops it with the device). Because of the
-attach filter Android itself asks whether to open the app for the device, whatever is in front; "OK"
+attach filter Android itself asks whether to open the app for the device, also with another app in
+front, unless the tablet's set-up is not finished or an app that may manage USB is in front and
+holds such questions back; "OK"
 gives the permission and starts `MainActivity` in the running process (`onNewIntent` if it is there),
 which opens the stick with no second question. Dismissed, nothing opens until the app is started by
 its icon, which asks for the permission. "Always open" makes later plug-ins open with no question.
