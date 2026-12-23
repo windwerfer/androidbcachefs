@@ -180,7 +180,7 @@ Withdrawn: it concerned tooling outside this repository.
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
-  which patches 0012 to 0019 bring (G37). They make their own images. `scripts/engine-tests.sh` runs
+  which patches 0012 to 0019 bring, damaged child pointers in the one of 0020 (G37). They make their own images. `scripts/engine-tests.sh` runs
   them and the block source's own (patches 0006 and 0007), in `scripts/ci.sh` and in hosted CI.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
@@ -403,10 +403,9 @@ Withdrawn: it concerned tooling outside this repository.
   breaking `isChildDocument`.
 
 ## G37: engine bugs on damaged disks, shared with the other ports
-- **Status:** E1, E2 and E4 to E8 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
-  patches 0011 to 0019, winbcachefs' 0004 to 0012 (2026-12-22). E3 (damaged keys dropped while a
-  read reports success) is open in the engine and detected beside it (G38). E9 (a damaged child
-  pointer keeps a walk busy for ever) is open.
+- **Status:** E1, E2 and E4 to E9 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
+  patches 0011 to 0020, winbcachefs' 0004 to 0013 (2026-12-22, 0020 on 2026-12-23). E3 (damaged keys dropped while a
+  read reports success) is open in the engine and detected beside it (G38).
 - Before the patches our own read path was affected ([works](works.md#engine)):
 
 | Bug | Our patch | Before it |
@@ -418,6 +417,7 @@ Withdrawn: it concerned tooling outside this repository.
 | E6, a journal entry that ends partway through an element | 0015 | panic, `journal/validate.rs:318` |
 | E7, the entry replayed for want of a flush is not validated | 0016 | assertion, `alloc/accounting_mem.rs:531`; seen in the engine's test only, with the app's options the open ended in an error |
 | E8, damaged btree roots | 0014, 0017 to 0019 | panics, `btree/cache/state.rs:166`, `btree/interior/root.rs:251`, `btree/read.rs:1005`; some lost roots not recorded |
+| E9, a child pointer that names another cached node | 0020 | a walk that never ends, or a panic, `btree/iter.rs:694`; now an error |
 
 - **A damaged snapshots root refuses the whole image** with patch 0017 (winbcachefs' 0010), also when
   the filesystem has no snapshots; winbcachefs could read such an image before. With the app's
@@ -431,7 +431,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **A lost root nobody records, not from the patches:** the dirents root of a clean image relabelled as another
   btree (E11): the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
   Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
-- The 11 tests of these patches run in a gate since 2026-12-22, `scripts/engine-tests.sh` ([works](works.md#engine)),
+- The 12 tests of these patches run in a gate since 2026-12-22, `scripts/engine-tests.sh` ([works](works.md#engine)),
   with the 17 of the block source (patches 0006 and 0007), on the host only. The hosted step has not run yet: it does after the owner's next push.
 - **The gate does not notice when the fix of patch 0011 (E1) is undone:** 0011 brings no test, and
   `unclean_image_opens` (0014), which replays a journal, passed without the fixes too. The patches are not changed for it:
@@ -466,8 +466,7 @@ Withdrawn: it concerned tooling outside this repository.
   same. 1 of 104 flips was silent: `/large-5m.bin` wrong, bit 0 of byte 1525 of an extents node.
 - **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
   btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
-  root relabelled as an unused btree, panics: there is no state to ask. E9, an endless walk: the call
-  does not return.
+  root relabelled as an unused btree, panics: there is no state to ask.
 - **Not known to the state:**
   - damage in what was not read yet: no state means "nothing met", never "healthy";
   - what the engine finds only while it closes the filesystem (it is in the engine's log);
