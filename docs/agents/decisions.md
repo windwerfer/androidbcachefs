@@ -6,6 +6,22 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: damaged files behave the same on Windows, Android and macOS (R1 to R8)
+
+Owner decision (Thomas, 2026-12-23), adds to "damaged files: an error by default, two rescue modes in the settings" below.
+
+- R1: damage never looks like success; an answer that may be wrong or incomplete comes with an error the user sees.
+- R2: by default a damaged file is not copied, not even its beginning; all others are. Never silent zeroes.
+- R3: at the end the user learns which files were not copied or not completely, what was lost before what was skipped.
+- R4: rescue only on request: all that can be read, gaps are zeroes at their place, the user learns how much is missing.
+- R5: ignoring checksums is a separate second choice, never part of rescue alone, with a warning in plain words.
+- R6: a rescued file is called `NAME.incomplete`, never by its real name.
+- R7: nothing is overwritten, nothing is repaired; the disk is only read.
+- R8: the same words everywhere: damaged, incomplete, rescue, ignore checksums; the guide says: copy a dying disk with
+  `ddrescue` first.
+
+Where the app cannot meet a rule because another app does the copying, it says "cannot" and why; the rule stays.
+
 ## 2026-12-23: the cloud computer may take Maven files from Google's copy
 
 Owner decision (Thomas, 2026-12-23), adding to "a cloud environment for each project" below. Maven Central refuses the
