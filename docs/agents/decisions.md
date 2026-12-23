@@ -6,6 +6,14 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: the guide says: rescue first, repair only a copy
+
+Agreed for all three systems (Thomas, 2026-12-23), after winbcachefs' test in a Linux VM; fills in what "two kinds of doubtful
+files" below left open. With one copy of the index, `bcachefs fsck` mended nothing in 18 of 18 damaged images, and a normal mount
+on Linux or `fsck -y` writes the damaged block again with a valid checksum: afterwards no reader can notice the damage. So the
+app's message and the guide say: rescue your files first, before the disk is used or repaired on a Linux computer; repair only
+a copy. Only for a disk that keeps two copies of its index the tip is a Linux computer, and then `bcachefs scrub`.
+
 ## 2026-12-23: the details of the rescue design are approved
 
 Owner decision (Thomas, 2026-12-23): yes to the three details of the zip (a text file of what is missing, its size shown before

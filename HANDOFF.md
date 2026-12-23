@@ -10,7 +10,7 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
 - **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens (before, it was
-  refused), any size, by patch 0021 (E15); patch 0020 fixes E9. `read_entire_journal` stays for journals up to 64 MiB (choices). No worker runs.
+  refused), any size, by patch 0021 (E15); patch 0020 fixes E9. `read_entire_journal` stays for journals up to 64 MiB (choices). Running: D2.
   Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). E11 stays silent, E14 is
@@ -22,7 +22,7 @@ other apps, read-only. The project now runs with a manager and workers
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: its HEAD of 2026-12-23.
-- **Uncommitted:** nothing.
+- **Uncommitted:** what D2's worker is writing.
 
 ## Exact next step
 Brief D2 of [plan-damage](docs/agents/plan-damage.md), section 0 first: tell damaged files from those that cannot be verified, and fail
