@@ -9,19 +9,18 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (2026-12-23):** a review of the detector (`/var/tmp/abfs/review-e3`); a plan for showing damage and the rescue
-  modes (`docs/agents/plan-damage.md`). Done: `scripts/engine-tests.sh` (28 tests of patches 0006, 0007, 0011 to 0019) and
-  `scripts/cloud-setup.sh`. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
+- **Running (2026-12-23):** a review of the detector (`/var/tmp/abfs/review-e3`). Done: `scripts/engine-tests.sh` (28 tests of
+  patches 0006, 0007, 0011 to 0019). Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
   (G37), reviewed. Open: E9 (winbcachefs fixes it), E10 (panic) and E11 (silent loss), found here, no fix;
   reproduce with `/var/tmp/abfs/findings/try.sh`. The owner has not said who fixes E10; winbcachefs' manager was proposed.
 - **E3, damage while reading:** the detector is in `fs-read` (9f91a6b, G38); `scripts/ci.sh` passed at fbb3985. The app does
-  not show it yet. Next: a plan for telling the user by decisions.md (2026-12-22, damaged files): a damaged file's read
-  fails, a damaged folder opens with a warning, two rescue modes in the settings. The state is per volume and does not
-  name the file: the plan must solve that. Copy nothing from winbcachefs' `lost-data` before it is merged.
-- **Cloud computer:** host tests agree with ours; `android-build` there stops at Maven Central's 429. Files come through
-  the artifact "abfs exchange" (decisions.md).
+  not show it yet. The plan for showing it, and for rescue, is `docs/agents/plan-damage.md` (rules R1 to R8, decisions 2026-12-23);
+  its four questions wait for the owner, steps D1 to D3 do not depend on them. Copy nothing from winbcachefs' `lost-data`
+  before it is merged. To look into: the engine panic at `btree/iter.rs:694` the planner's probe met (`/var/tmp/abfs/plan-damage`).
+- **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
+  `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** 8fe339e is reviewed; later commits after the detector's review. `bcachefs-test-images`: 373f3a2.
 - **Uncommitted:** nothing.
 
