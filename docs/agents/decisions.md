@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: getting deleted files back is on the roadmap
+
+Owner decision (Thomas, 2026-12-23), settles what the entry below leaves open: undelete is wanted and will be built, after the
+recovery of damaged files or whenever there is time. It has no priority. First the trial of `journal_rewind`.
+
 ## 2026-12-23: a list of the damaged files in the app, with view and download
 
 Owner decision (Thomas, 2026-12-23): a button on the app's screen opens the list of damaged files.
