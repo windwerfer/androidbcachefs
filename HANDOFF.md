@@ -9,7 +9,9 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (2026-12-23):** plan-damage D1 (open with `norecovery`; engine patch 0020 = winbcachefs' 0013 for E9). Then D2.
+- **Running (2026-12-23):** D1 of plan-damage is done (e44ce8d, 8 gates): the app opens with `norecovery`, and a stick pulled out
+  in the middle of a write opens (before, it was refused); patch 0020 fixes E9. Now a one-line engine patch, 0021, so that this holds
+  for journals above 64 MiB too (sticks over 8 GiB); it goes into the shared list as E15. Then D2.
   Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
@@ -22,7 +24,7 @@ other apps, read-only. The project now runs with a manager and workers
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: a219516.
-- **Uncommitted:** what D1's worker is writing.
+- **Uncommitted:** what the worker of 0021 is writing.
 
 ## Exact next step
 After E3: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
