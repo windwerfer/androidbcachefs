@@ -15,9 +15,9 @@ other apps, read-only. The project now runs with a manager and workers
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **D2 is built, not accepted** (7b8d012, 3477980, 429f604, a546a7f): a file that cannot be trusted is refused at its open. By its worker's
   report no wrong file was given out in 2,013 flips. Missing: `scripts/ci.sh`, most of winbcachefs' images, an independent review.
-- **The disk under `/var/tmp` dropped out on 2026-12-23** (a USB disk, back under a new device name, the old mount dead: input/output
-  errors). It holds all builds, images, logs and the lock of `heavy.sh`: nothing can be built until the owner has mounted it again.
-- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). no engine fix
+- **The disk under `/var/tmp` dropped out on 2026-12-23** (USB, too little power with a second drive on the same hub); mounted again the
+  same evening, the owner's scrub found no errors. It holds all builds, images, logs and the lock of `heavy.sh`.
+- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). No engine fix
   for E11 (D2 notices part of it) nor for E12 to E14, opens that never end, which `norecovery` avoids or ends.
 - **E3, damage while reading:** the detector is in `fs-read` (G38), reviewed, its seven findings fixed at a9b8fab, where all
   8 gates of `scripts/ci.sh` passed; the fixes were checked by the manager, not reviewed again. D2 uses it in the app: the plan
@@ -28,9 +28,9 @@ other apps, read-only. The project now runs with a manager and workers
 - **Uncommitted:** nothing.
 
 ## Exact next step
-1. `ls /var/tmp/abfs` works again (else stop and tell the owner). Then `heavy.sh scripts/ci.sh`, and `sound2.sh` and `cost.sh` in
-   `/var/tmp/abfs/d2/scripts` if they survived; correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog).
-2. A review of D2 by a worker who did not build it: it decides which files are refused. Then name the commit to push to the owner.
+1. Running: `scripts/ci.sh` at 76046a0 (`/var/tmp/abfs/logs/d2-ci.log`) and an independent review of D2 (`/var/tmp/abfs/d2-review`), which
+   also runs the builder's `sound2.sh` and `cost.sh`. Then correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog).
+2. Fix what the review finds, then name the commit to push to the owner.
 3. D3 and D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first.
 
 Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
