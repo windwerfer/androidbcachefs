@@ -112,9 +112,8 @@ fn journal_bytes(sb: &Sb) -> u64 {
 }
 
 /// Whether the engine is to keep every journal entry it reads (`read_entire_journal`): the
-/// filesystem was not shut down, and its journals take @bytes. An unplugged writer may leave the
-/// newest entry half written; the engine then goes back to the one before, but has by default
-/// dropped what only that one needs, and refuses the disk (docs/gaps.md G38).
+/// filesystem was not shut down, and its journals take @bytes. By default the engine reads no
+/// journal of a member whose superblock lists none, and refuses such a disk (docs/gaps.md G38).
 fn needs_whole_journal(clean: bool, bytes: u64) -> bool {
     !clean && bytes <= WHOLE_JOURNAL_MAX
 }

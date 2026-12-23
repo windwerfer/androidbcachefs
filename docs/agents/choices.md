@@ -5,6 +5,14 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-23: taken by session journal-torn (engine patch 0021, G38)
+
+- **The checksum decides in `entry_add()` alone:** `last_seq` counts only from an entry with a good one. Reading whole and dropping
+  later would hold the journal in memory; this drops as before, only never by a torn entry's word.
+- **`read_entire_journal` stays as it is,** though the patch replaces it for torn entries: without it one image of 73 sound and
+  unclean ones, `clean-bit-cleared`, is refused, and it gave right answers with it. Narrower is possible, only when
+  the superblock lists no journal (`has_journal()`): not tried.
+
 ## 2026-12-23: taken by session damage-d1 (plan-damage D1)
 
 - **`read_entire_journal` only for a filesystem not shut down, and only up to 64 MiB of journal.** The option makes the engine
