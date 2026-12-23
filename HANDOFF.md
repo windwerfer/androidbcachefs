@@ -31,7 +31,7 @@ other apps, read-only. The project now runs with a manager and workers
 1. `scripts/ci.sh` at b113b77 **failed** in host-smoke's damage test (7 gates passed): with the last key of an extents node gone and the
    checksum right, an entry is missing from the root folder without a sign (`images/damage.log`). The builder's last run had it too; the
    test counts only files. An independent review of D2 runs (`/var/tmp/abfs/d2-review`), looks into this too and runs `sound2.sh`, `cost.sh`.
-2. Fix both, `ci.sh` again, correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog), then name the commit to push to the owner.
+2. Fix both, `ci.sh` again, correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog), then name the commit to push to the owner. Put the confirmed finding (a lost link target) into the shared notes.
 3. D3 and D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first.
 
 Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
