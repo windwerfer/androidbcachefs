@@ -24,7 +24,8 @@ other apps, read-only. The project now runs with a manager and workers
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** 8fe339e is reviewed; later commits after the detector's review. `bcachefs-test-images`: 373f3a2.
-- **Uncommitted:** nothing.
+- **Uncommitted, keep:** the detector's fixes (8 files; copy `/var/tmp/abfs/e3-fix/uncommitted/worktree.diff`). Their worker was
+  stopped at a usage limit, before its last measurements and `ci.sh`.
 
 ## Exact next step
 After E3: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
