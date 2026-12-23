@@ -9,23 +9,20 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (2026-12-23):** the detector's review said "accept after fixes" (failed device reads count as "not
-  damage" while answers are wrong; `/var/tmp/abfs/review-e3`): one worker fixes it, the review's new engine
-  bugs are E12 to E14 there (B was E9). Then plan-damage D1, with winbcachefs' patch 0013. Done: `scripts/engine-tests.sh` (28 tests of
-  patches 0006, 0007, 0011 to 0019). Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
+- **Running (2026-12-23):** plan-damage D1 (open with `norecovery`; engine patch 0020 = winbcachefs' 0013 for E9). Then D2.
+  Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
   (G37), reviewed. Open: E9 (winbcachefs fixes it), E10 (panic) and E11 (silent loss), found here, no fix;
   reproduce with `/var/tmp/abfs/findings/try.sh`. The owner has not said who fixes E10; winbcachefs' manager was proposed.
-- **E3, damage while reading:** the detector is in `fs-read` (9f91a6b, G38); `scripts/ci.sh` passed at fbb3985. The app does
-  not show it yet. The plan for showing it, and for rescue, is `docs/agents/plan-damage.md` (rules R1 to R8, decisions 2026-12-23);
-  revised for the strict rule (its section 0). All its questions are answered (decisions 2026-12-23). Copy nothing from winbcachefs' `lost-data`
-  before it is merged.
+- **E3, damage while reading:** the detector is in `fs-read` (G38), reviewed, its seven findings fixed at a9b8fab, where all
+  8 gates of `scripts/ci.sh` passed; the fixes were checked by the manager, not reviewed again. The app does not show it yet: the plan
+  is `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
+- **Engine bugs E12 to E14** (opens that never end) are in the shared list, no fix; `norecovery` avoids or ends them.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
-- **To push (owner):** 8fe339e is reviewed; later commits after the detector's review. `bcachefs-test-images`: 373f3a2.
-- **Uncommitted, keep:** the detector's fixes (8 files; copy `/var/tmp/abfs/e3-fix/uncommitted/worktree.diff`). Their worker was
-  stopped at a usage limit, before its last measurements and `ci.sh`.
+- **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: a219516.
+- **Uncommitted:** what D1's worker is writing.
 
 ## Exact next step
 After E3: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
