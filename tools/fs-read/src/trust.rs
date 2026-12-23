@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Whether one file or folder can be trusted (docs/agents/plan-damage.md, D2). [`Damage`] says
+//! that something on the disk is wrong; this says whose answers it can touch, without reading any
+//! data: the btree nodes on the way to the inode and to what hangs on it, then the extents against
+//! what the inode says of them. Which nodes count, and why: docs/agents/choices.md, 2026-12-23.
+//!
+//! [`Damage`]: crate::Damage
+
+use std::ffi::OsStr;
+use std::ops::{ControlFlow, Range};
+use std::sync::atomic::Ordering::Relaxed;
+
+use bcachefs_kernel::btree::bkey::prelude::*;
+use bcachefs_kernel::btree::bkey::{BkeyI, BkeySC, POS_MIN, SPOS_MAX, pos, spos};
+use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, BtreeNodeIter};
+use bcachefs_kernel::btree_trans;
+use bcachefs_kernel::data::extents::{Allocation, BkeyVExtents};
+use bcachefs_kernel::data::ptrs::{BkeyVPtrs, BtreePtrs};
+use bcachefs_kernel::data::reflink::Indirect;
+use bcachefs_kernel::data::reflink_format::ReflinkP;
+use bcachefs_kernel::errcode::BchError;
+use bcachefs_kernel::format::{BTREE_MAX_DEPTH, Bpos, Btree, Error as LostData};
+use bcachefs_kernel::fs::{Fs, FsFlag};
+use bcachefs_kernel::posix::dirent;
+use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
+use bcachefs_kernel::posix::inode_format::InodeFlags;
+use bcachefs_kernel::posix::logged_ops_format::{LoggedOpFinsert, LoggedOpTruncate, LoggedOpsInum};
+use bcachefs_kernel::snapshots::subvolume;
+use bcachefs_kernel::util::errno::Errno;
+
+use crate::damage::{Origin, Sign, btree_name};
+use crate::{Error, Result, SECTOR_BYTES, SubvolInum, Volume};
+
+/// What is wrong with an answer. The later one wins if several are true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DoubtKind {
+    /// Something on the way could not be read: a cable, an unplugged device or a bad sector.
+    /// Neither sound nor damaged as far as is known.
+    Unread,
+    /// It looks whole, but a btree node on the way to it, or the journal, failed its checksum and
+    /// has no good copy.
+    Unverified,
+    /// Something of it is missing or wrong.
+    Damaged,
+}
+
+/// Why a file or folder cannot be trusted.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Doubt {
+    pub kind: DoubtKind,
+    /// The first thing found of that kind, for the log.
+    pub why: String,
+}
+
+/// Why a judgement ended early.
+enum Stop {
+    /// A node cannot be read: noted, and what is below it cannot be asked.
+    Noted,
+    /// There is no such inode. By its number alone that is no damage: a file deleted since.
+    Missing(BchError),
+    Engine(BchError),
+}
+
+impl From<BchError> for Stop {
+    fn from(e: BchError) -> Stop {
+        Stop::Engine(e)
+    }
+}
+
+type Judged<T> = std::result::Result<T, Stop>;
+
+/// What the extents of a file say of it.
+#[derive(Default)]
+struct Extents {
+    /// The sectors allocated: what the inode counts in `bi_sectors`.
+    sectors: u64,
+    /// Where data ends that lies past the file's last block.
+    past_end: Option<u64>,
+    /// The engine replaced a key by one that says its data is lost.
+    lost: bool,
+    /// The ranges of the reflink btree it points to.
+    shared: Vec<Range<u64>>,
+}
+
+/// One question, on its way through the btrees.
+struct Judge<'v> {
+    vol: &'v Volume,
+    fs: &'v Fs,
+    found: Option<Doubt>,
+}
+
+/// @ranges sorted, those that touch or overlap as one.
+fn joined(mut ranges: Vec<Range<u64>>) -> Vec<Range<u64>> {
+    ranges.sort_by_key(|r| r.start);
+    let mut out: Vec<Range<u64>> = Vec::new();
+    for r in ranges {
+        match out.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+/// The sector the last block of a file of @size bytes ends at, in blocks of @block bytes. Nothing
+/// is past the end of a size that cannot be rounded up.
+fn last_sector(size: u64, block: u64) -> u64 {
+    size.checked_next_multiple_of(block).unwrap_or(u64::MAX) / SECTOR_BYTES
+}
+
+impl Judge<'_> {
+    fn add(&mut self, kind: DoubtKind, why: impl Into<String>) {
+        if self.found.as_ref().is_none_or(|d| d.kind < kind) {
+            self.found = Some(Doubt {
+                kind,
+                why: why.into(),
+            });
+        }
+    }
+
+    /// Whether a read of the volume failed, ever.
+    fn read_failed(&self) -> bool {
+        self.vol.watch.borrow().read_failed(self.fs)
+    }
+
+    /// @why is damage, or if a read failed perhaps only that.
+    fn add_failure(&mut self, why: impl Into<String>) {
+        let kind = if self.read_failed() {
+            DoubtKind::Unread
+        } else {
+            DoubtKind::Damaged
+        };
+        self.add(kind, why);
+    }
+
+    /// The btree @btree has the root it had.
+    fn root(&mut self, btree: Btree) -> Judged<()> {
+        let error = self.fs.btree.cache.roots.error(btree.0).is_some();
+        if error || self.vol.watch.borrow().rootless().contains(&btree) {
+            self.add_failure(format!("btree {} lost its root", btree_name(btree.0)));
+            return Err(Stop::Noted);
+        }
+        Ok(())
+    }
+
+    /// Whether a read failed at one of the places @key, a node's, says it is.
+    fn node_unread(&self, key: &BkeyI) -> bool {
+        let watch = self.vol.watch.borrow();
+        let Some(failed) = watch.failed() else {
+            return watch.read_failed(self.fs);
+        };
+        let bytes = u64::from(self.fs.btree_sectors()) * SECTOR_BYTES;
+        let key = BkeySC::from(key)
+            .arm::<BtreePtrs>()
+            .expect("a btree node's key, its pointer");
+        key.ptrs(self.fs).any(|ptr| {
+            let at = ptr.offset() * SECTOR_BYTES;
+            let members = self.vol.members.iter().enumerate();
+            members
+                .filter(|(_, member)| member.number == ptr.dev())
+                .any(|(source, _)| failed.over(source, &(at..at + bytes)))
+        })
+    }
+
+    /// The nodes of @btree, from the root down to the leaves, that a walk over the keys @start to
+    /// @end goes through. Each is read if it is not in memory, so the answer does not depend on
+    /// what was read or evicted before.
+    fn nodes(&mut self, btree: Btree, start: Bpos, end: Bpos) -> Judged<()> {
+        self.root(btree)?;
+        let trans = btree_trans!(self.fs);
+        for level in (0..BTREE_MAX_DEPTH).rev() {
+            let mut iter =
+                BtreeNodeIter::new(&trans, btree, start, 0, level, BtreeIterFlags::READ_ERRORS);
+            let mut unreadable = false;
+            iter.for_each(&trans, |node| {
+                let what = |says: &str| format!("a node of btree {} {says}", btree_name(btree.0));
+                if node.flags.read_error(Relaxed) {
+                    unreadable = true;
+                    if self.node_unread(node.key()) {
+                        self.add(DoubtKind::Unread, what("could not be read"));
+                    } else {
+                        self.add(DoubtKind::Damaged, what("is not one"));
+                    }
+                } else if node.flags.need_rewrite_error(Relaxed) {
+                    self.add(DoubtKind::Unverified, what("failed its checks"));
+                }
+                Ok(if node.key().k.p >= end {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                })
+            })?;
+            if unreadable {
+                return Err(Stop::Noted);
+            }
+        }
+        Ok(())
+    }
+
+    /// The snapshot the subvolume @subvol is read in. The whole btree of snapshots counts: it says
+    /// which version of a key is seen.
+    fn snapshot(&mut self, subvol: u32) -> Judged<u32> {
+        let at = pos(0, subvol.into());
+        self.nodes(Btree::subvolumes, at, at)?;
+        self.nodes(Btree::snapshots, POS_MIN, SPOS_MAX)?;
+        let trans = btree_trans!(self.fs);
+        Ok(trans.lockrestart_do(|t| subvolume::lookup(t, subvol).map(|s| s.snapshot()))?)
+    }
+
+    /// The inode @inum.
+    fn inode(&mut self, inum: SubvolInum) -> Judged<InodeUnpacked> {
+        let at = |snapshot| spos(0, inum.inum, snapshot);
+        self.nodes(Btree::inodes, at(0), at(u32::MAX))?;
+        Ok(inode::find_by_inum(self.fs, inum)?)
+    }
+
+    /// The nodes with every key of @inum in @btree, whose positions begin with the inode.
+    fn all_of(&mut self, btree: Btree, inum: u64) -> Judged<()> {
+        self.nodes(btree, spos(inum, 0, 0), spos(inum, u64::MAX, u32::MAX))
+    }
+
+    /// The data of @bi, seen in @snapshot.
+    fn data(&mut self, bi: &InodeUnpacked, snapshot: u32) -> Judged<()> {
+        self.all_of(Btree::extents, bi.bi_inum)?;
+        let last = last_sector(bi.bi_size, self.fs.block_bytes());
+        let extents = self.extents(bi.bi_inum, snapshot, last)?;
+        if extents.lost {
+            self.add(DoubtKind::Damaged, "its data is marked as lost");
+        }
+        if extents.sectors != bi.bi_sectors && !bi.flag(InodeFlags::i_sectors_dirty) {
+            self.add(
+                DoubtKind::Damaged,
+                format!(
+                    "{} sectors of data, its inode counts {}",
+                    extents.sectors, bi.bi_sectors
+                ),
+            );
+        }
+        if let Some(end) = extents.past_end
+            && !bi.flag(InodeFlags::i_size_dirty)
+            && !self.resized(bi.bi_inum)?
+        {
+            self.add(
+                DoubtKind::Damaged,
+                format!("data up to sector {end}, the file ends at {last}"),
+            );
+        }
+        for range in joined(extents.shared) {
+            self.shared(range)?;
+        }
+        Ok(())
+    }
+
+    /// What the extents of @inum say, seen in @snapshot, its last block ending at sector @last. The
+    /// sums and tests are fsck's own (posix/check_extents.rs, `count_inode_sectors`, `check_extent`).
+    fn extents(&self, inum: u64, snapshot: u32, last: u64) -> Judged<Extents> {
+        let trans = btree_trans!(self.fs);
+        let mut found = Extents::default();
+        let start = spos(inum, 0, snapshot);
+        let mut iter = BtreeIter::new(&trans, Btree::extents, start, BtreeIterFlags::TRIM);
+        iter.for_each_max(&trans, pos(inum, u64::MAX), |_, _, k| {
+            if k.is::<Allocation>() {
+                found.sectors += u64::from(k.k.size);
+            }
+            if k.k.p.offset > last && !k.extent_is_reservation(self.fs) {
+                found.past_end = Some(k.k.p.offset);
+            }
+            found.lost |= k.is::<LostData>();
+            if let Some(p) = k.arm::<ReflinkP>() {
+                let from = p.v().idx();
+                found.lost |= p.v().error();
+                found.shared.push(from..from + u64::from(k.k.size));
+            }
+            Ok(ControlFlow::<()>::Continue(()))
+        })?;
+        Ok(found)
+    }
+
+    /// Whether the writer was stopped while it changed the size of @inum: extents past its end are
+    /// then what the next writer would remove or move, not damage.
+    fn resized(&self, inum: u64) -> Judged<bool> {
+        let trans = btree_trans!(self.fs);
+        let ops = u64::from(LoggedOpsInum::LOGGED_OPS_INUM_logged_ops.0);
+        let mut iter = BtreeIter::new(
+            &trans,
+            Btree::logged_ops,
+            pos(ops, 0),
+            BtreeIterFlags::empty(),
+        );
+        let found = iter.for_each_max(&trans, pos(ops, u64::MAX), |_, _, k| {
+            let truncate = k.arm::<LoggedOpTruncate>().map(|op| op.v().inum.get());
+            let shift = k.arm::<LoggedOpFinsert>().map(|op| op.v().inum.get());
+            Ok(if truncate.or(shift) == Some(inum) {
+                ControlFlow::Break(true)
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+        Ok(found)
+    }
+
+    /// The shared extents at @range of the reflink btree: all there.
+    fn shared(&mut self, range: Range<u64>) -> Judged<()> {
+        self.nodes(
+            Btree::reflink,
+            spos(0, range.start, 0),
+            spos(0, range.end, u32::MAX),
+        )?;
+        let trans = btree_trans!(self.fs);
+        let mut at = range.start;
+        let mut iter = BtreeIter::new(
+            &trans,
+            Btree::reflink,
+            pos(0, range.start),
+            BtreeIterFlags::empty(),
+        );
+        iter.for_each_max(&trans, pos(0, u64::MAX), |_, _, k| {
+            if k.k.start_offset() > at || !k.is::<Indirect>() {
+                return Ok(ControlFlow::Break(()));
+            }
+            at = k.k.p.offset;
+            Ok(if at >= range.end {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+        if at < range.end {
+            self.add(DoubtKind::Damaged, "shared data it points to is missing");
+        }
+        Ok(())
+    }
+
+    /// The inode @inum and what hangs on it.
+    fn document(&mut self, inum: SubvolInum) -> Judged<()> {
+        let found = self
+            .snapshot(inum.subvol)
+            .and_then(|snapshot| Ok((snapshot, self.inode(inum)?)));
+        let (snapshot, bi) = found.map_err(|stop| match stop {
+            Stop::Engine(e) if e.matches(Errno::ENOENT) => Stop::Missing(e),
+            stop => stop,
+        })?;
+        if bi.bi_mode.is_dir() {
+            self.all_of(Btree::dirents, inum.inum)
+        } else if bi.bi_mode.is_reg() || bi.bi_mode.is_lnk() {
+            self.data(&bi, snapshot)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The entry @name of the directory @dir.
+    fn entry(&mut self, dir: SubvolInum, name: &OsStr) -> Judged<()> {
+        self.snapshot(dir.subvol)?;
+        let bi = self.inode(dir)?;
+        self.root(Btree::dirents)?;
+        let hash = bcachefs_kernel::posix::str_hash::hash_info_init(self.fs, &bi)?;
+        let trans = btree_trans!(self.fs);
+        let offset = trans.lockrestart_do(|t| {
+            let mut iter = BtreeIter::uninit(t.trans());
+            let none = BtreeIterFlags::empty();
+            let k = dirent::lookup_key(t, &mut iter, dir, &hash, name, none)?;
+            Ok(k.k.p.offset)
+        })?;
+        drop(trans);
+        self.nodes(
+            Btree::dirents,
+            spos(dir.inum, offset, 0),
+            spos(dir.inum, offset, u32::MAX),
+        )
+    }
+}
+
+impl Volume {
+    /// What speaks against the inode @inum and what hangs on it: a file's or symlink's data, a
+    /// directory's names. None: it can be trusted, except that the data itself is not read; a wrong
+    /// checksum there fails the read. Not judged: by which names it was found
+    /// ([`Volume::doubt_of_entry`]). An inode that is not there is an error, nothing else being
+    /// wrong.
+    pub fn doubt(&self, inum: SubvolInum) -> Result<Option<Doubt>> {
+        let what = || format!("judging {}:{}", inum.subvol, inum.inum);
+        self.judge(what, |judge| judge.document(inum))
+    }
+
+    /// What speaks against the entry @name of the directory @dir leading where it does: the
+    /// directory's own inode, and the entry. Not judged: the directory's other names, nor the way
+    /// to it.
+    pub fn doubt_of_entry(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<Doubt>> {
+        let what = || format!("judging {name:?} in {}:{}", dir.subvol, dir.inum);
+        self.judge(what, |judge| judge.entry(dir, name))
+    }
+
+    fn judge(
+        &self,
+        what: impl Fn() -> String,
+        ask: impl FnOnce(&mut Judge) -> Judged<()>,
+    ) -> Result<Option<Doubt>> {
+        // An older state is read: a wrong node may be a sound one, used again since.
+        if self
+            .whole
+            .as_ref()
+            .is_some_and(|d| d.kind == DoubtKind::Unread)
+        {
+            return Ok(self.whole.clone());
+        }
+        let mut judge = Judge {
+            vol: self,
+            fs: self.engine(),
+            found: None,
+        };
+        match ask(&mut judge) {
+            Ok(()) | Err(Stop::Noted) => {}
+            Err(Stop::Engine(e)) if e.matches(Errno::ENOMEM) => {
+                return self.noted(Err(Error::engine(what(), e)));
+            }
+            Err(Stop::Missing(e)) if judge.found.is_none() && !judge.read_failed() => {
+                return self.noted(Err(Error::engine(what(), e)));
+            }
+            Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
+        }
+        let found = judge.found;
+        self.noted(Ok(found.max(self.whole.clone())))
+    }
+
+    /// Whether a read of the journal failed: the state read may then be an older one.
+    fn journal_unread(&self) -> bool {
+        let watch = self.watch.borrow();
+        match watch.failed() {
+            Some(failed) => self
+                .members
+                .iter()
+                .enumerate()
+                .any(|(source, member)| member.journal.iter().any(|r| failed.over(source, r))),
+            None => {
+                let fs = self.engine();
+                !fs.flags.get(FsFlag::clean_recovery) && watch.read_failed(fs)
+            }
+        }
+    }
+
+    /// What the open met that no single file explains: a journal whose newest changes were not all
+    /// read, or not verified. Damage that the disk only recorded earlier is not one.
+    pub(crate) fn doubt_of_the_open(&self) -> Option<Doubt> {
+        let watch = self.watch.borrow();
+        let journal = |origin| {
+            let mut signs = watch.damage().signs(origin);
+            signs.any(|s| matches!(s, Sign::Error(name) if is_journal_error(name)))
+        };
+        if self.journal_unread() || journal(Origin::Unread) {
+            return Some(Doubt {
+                kind: DoubtKind::Unread,
+                why: "the journal could not be read whole".into(),
+            });
+        }
+        let unverified = self.engine().journal_keys_get().is_some_and(|journal| {
+            let mut replays = journal.value().replays();
+            replays.any(|(replay, _)| !replay.csum_good)
+        });
+        (unverified || journal(Origin::Found)).then(|| Doubt {
+            kind: DoubtKind::Unverified,
+            why: "a part of the journal failed its checks".into(),
+        })
+    }
+}
+
+/// Whether the engine's error @name is one of the journal's own.
+fn is_journal_error(name: &str) -> bool {
+    name.starts_with("jset_") || name.starts_with("journal_entr")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_wins_over_unverified_and_that_over_unread() {
+        let doubt = |kind| {
+            Some(Doubt {
+                kind,
+                why: "z".into(),
+            })
+        };
+        let kinds = [DoubtKind::Unread, DoubtKind::Unverified, DoubtKind::Damaged];
+        let mut below = None;
+        for kind in kinds {
+            assert_eq!(below.clone().max(doubt(kind)), doubt(kind));
+            below = doubt(kind);
+        }
+    }
+
+    #[test]
+    fn a_file_ends_with_its_last_block() {
+        for (size, end) in [(0, 0), (1, 8), (4096, 8), (4097, 16)] {
+            assert_eq!(last_sector(size, 4096), end, "{size}");
+        }
+        assert_eq!(last_sector(u64::MAX, 4096), u64::MAX / SECTOR_BYTES);
+    }
+
+    #[test]
+    fn ranges_that_touch_are_one() {
+        assert_eq!(joined(vec![8..16, 0..8, 32..40, 33..35]), [0..16, 32..40]);
+        assert!(joined(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn the_journals_errors_are_known_by_name() {
+        assert!(is_journal_error("journal_entries_missing"));
+        assert!(is_journal_error("jset_unknown_csum"));
+        assert!(!is_journal_error("bset_bad_csum"));
+    }
+}

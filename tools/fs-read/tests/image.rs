@@ -2,8 +2,8 @@
 //! `Volume` on the smoke image of scripts/make-test-image.sh, through a `FileSource` and through
 //! `UsbDisk<UsbSim>` at 512- and 4096-byte blocks: its label and UUID, and every entry of the tree
 //! the image was made from (`tree/` beside it) by stat, read_dir, lookup (and a missing name),
-//! read_at at offsets and lengths that cross blocks and the largest IO, and read_link; the calls
-//! refused on the wrong kind of inode; nothing written. Ignored unless run with `--ignored`, as it needs the image:
+//! read_at at offsets and lengths that cross blocks and the largest IO, and read_link; every one
+//! judged sound; the calls refused on the wrong kind of inode; nothing written. Ignored unless run with `--ignored`, as it needs the image:
 //! scripts/host-smoke.sh makes it and runs this with `ABFS_FS_READ_IMAGES` set to its directory.
 
 use std::ffi::{CString, OsStr, OsString};
@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
-use abfs_fs_read::{Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume};
+use abfs_fs_read::{DoubtKind, Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume};
 use abfs_usb_sim::{Event, SimHandle, UsbSim};
 use bcachefs_kernel::os::block_source::Aligned;
 
@@ -149,6 +149,10 @@ fn check_dir(vol: &mut Volume, dir: SubvolInum, tree: &Path, rel: &Path) -> usiz
             rel.display(),
             entry.name
         );
+        for doubt in [vol.doubt(entry.inum), vol.doubt_of_entry(dir, &entry.name)] {
+            let doubt = doubt.unwrap_or_else(|e| panic!("{:?}: {e}", entry.name));
+            assert_eq!(doubt, None, "{:?}: on a sound disk", entry.name);
+        }
         let rel = rel.join(&entry.name);
         let path = tree.join(&rel);
         let meta = fs::symlink_metadata(&path).unwrap();
@@ -219,6 +223,13 @@ fn check_volume(name: &str, dev: NamedSource, tree: &Path) {
         .stat(missing)
         .expect_err("stat of an inode that is not there");
     assert!(e.engine_error().is_some(), "{name}: {e}");
+    // By its number alone an inode that is not there is an error, no damage; a name that a listing
+    // gave and that is not there is.
+    let e = vol.doubt(missing).expect_err("no such inode to judge");
+    assert!(e.engine_error().is_some(), "{name}: {e}");
+    let gone = vol.doubt_of_entry(root, OsStr::new("no such entry"));
+    let kind = gone.unwrap().map(|doubt| doubt.kind);
+    assert_eq!(kind, Some(DoubtKind::Damaged), "{name}: a name gone");
 
     assert_eq!(vol.sectors_written(), 0, "{name}: sectors written");
     vol.close().unwrap_or_else(|e| panic!("{name}: {e}"));

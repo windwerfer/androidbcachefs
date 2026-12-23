@@ -10,9 +10,9 @@
 use std::cell::RefCell;
 use std::ffi::{CString, OsStr, OsString};
 use std::fmt;
+use std::ops::Range;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Once};
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
@@ -32,13 +32,15 @@ use bcachefs_kernel::util::vstructs::Validated;
 
 mod damage;
 mod read;
+mod trust;
 
-use damage::{Before, Watch};
+use damage::{Before, FailedReads, Watch};
 
 pub use bcachefs_kernel::os::block_source::NamedSource;
 pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 pub use damage::{Damage, Origin, Sign, State};
 pub use read::MAX_IO_SIZE;
+pub use trust::{Doubt, DoubtKind};
 
 /// What failed, and the engine's error if the engine gave one.
 #[derive(Debug, Clone)]
@@ -94,21 +96,22 @@ const SECTOR_BYTES: u64 = 512;
 /// holds what it reads in memory, and a journal takes 1/128 of a device by default.
 const WHOLE_JOURNAL_MAX: u64 = 64 << 20;
 
-/// The bytes the journal of the member whose superblock is @sb takes on it.
-fn journal_bytes(sb: &Sb) -> u64 {
-    let buckets = match sb.field::<SbFieldJournalV2>() {
-        Some(v2) => {
-            v2.d.iter()
-                .fold(0, |n: u64, run| n.saturating_add(run.nr.get()))
-        }
-        None => sb
-            .field::<SbFieldJournal>()
-            .map_or(0, |v1| v1.buckets.len() as u64),
+/// Where the journal of the member whose superblock is @sb is on it, in bytes.
+fn journal_ranges(sb: &Sb) -> Vec<Range<u64>> {
+    let member = sb_member(sb, sb.dev_idx.into());
+    let bucket = member.map_or(0, |m| u64::from(m.bucket_size.get())) * SECTOR_BYTES;
+    let at = |start: u64, nr: u64| {
+        let start = start.saturating_mul(bucket);
+        start..start.saturating_add(nr.saturating_mul(bucket))
     };
-    let sectors = sb_member(sb, sb.dev_idx.into()).map_or(0, |m| m.bucket_size.get());
-    buckets
-        .saturating_mul(sectors.into())
-        .saturating_mul(SECTOR_BYTES)
+    match (sb.field::<SbFieldJournalV2>(), sb.field::<SbFieldJournal>()) {
+        (Some(v2), _) => {
+            let runs = v2.d.iter();
+            runs.map(|run| at(run.start.get(), run.nr.get())).collect()
+        }
+        (None, Some(v1)) => v1.buckets.iter().map(|b| at(b.get(), 1)).collect(),
+        (None, None) => Vec::new(),
+    }
 }
 
 /// Whether the engine is to keep every journal entry it reads (`read_entire_journal`): the
@@ -119,14 +122,14 @@ fn needs_whole_journal(clean: bool, bytes: u64) -> bool {
 }
 
 /// What the open of the filesystem @label needs of the superblocks of its members @devs, before
-/// it: the key that unlocks it ([`key_for`]), and what the disk says of itself. Sets in @opts what
-/// depends on that.
+/// it: the key that unlocks it ([`key_for`]), what the disk says of itself, and its
+/// members. Sets in @opts what depends on that.
 fn look_before(
     label: &Path,
     devs: &[DevSpec<'_>],
     opts: &mut OptsGiven,
     passphrase: Option<&[u8]>,
-) -> Result<(Option<Key>, Before)> {
+) -> Result<(Option<Key>, Before, Vec<Member>)> {
     let mut supers = Vec::with_capacity(devs.len());
     for dev in devs {
         supers.push(read_super_dev(*dev, opts, None).map_err(|e| {
@@ -137,13 +140,20 @@ fn look_before(
         .first()
         .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
     let key = key_for(label, first.sb().crypt(), passphrase)?;
-    let journals = supers.iter().map(|s| journal_bytes(s.sb()));
-    let bytes = journals.fold(0, u64::saturating_add);
+    let members: Vec<Member> = supers
+        .iter()
+        .map(|s| Member {
+            number: s.sb().dev_idx,
+            journal: journal_ranges(s.sb()),
+        })
+        .collect();
+    let journals = members.iter().flat_map(|m| &m.journal);
+    let bytes = journals.fold(0, |n: u64, r| n.saturating_add(r.end - r.start));
     if needs_whole_journal(supers.iter().all(|s| s.sb().clean()), bytes) {
         opts.set_read_entire_journal(true);
     }
     let before = supers.iter().map(|s| Before::of(s.sb()));
-    Ok((key, Before::newest(before)))
+    Ok((key, Before::newest(before), members))
 }
 
 /// Whether a filesystem whose superblock has @crypt needs a passphrase to open: it is encrypted
@@ -190,11 +200,11 @@ fn key_for(
 /// `read_entire_journal` where [`needs_whole_journal`]. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
 /// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
-/// @failed says whether a read of a block source failed, if @devs are ones.
+/// @failed has the failed reads of @devs, if they are block sources.
 fn open_devs(
     label: &Path,
     devs: &[DevSpec<'_>],
-    failed: Option<Arc<AtomicBool>>,
+    failed: Option<Arc<FailedReads>>,
     passphrase: Option<&[u8]>,
 ) -> Result<Engine> {
     let mut opts = OptsGiven::default();
@@ -202,17 +212,31 @@ fn open_devs(
     opts.set_nochanges(true);
     opts.set_norecovery(true);
 
-    let (key, before) = look_before(label, devs, &mut opts, passphrase)?;
+    let (key, before, members) = look_before(label, devs, &mut opts, passphrase)?;
     let fs = OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
         .map_err(|e| Error::engine(format!("opening {}", label.display()), e))?;
-    Ok(Engine { fs, before, failed })
+    Ok(Engine {
+        fs,
+        before,
+        members,
+        failed,
+    })
+}
+
+/// A device of the filesystem.
+struct Member {
+    /// The number by which the filesystem's pointers name it.
+    number: u8,
+    /// Where its journal is, in bytes.
+    journal: Vec<Range<u64>>,
 }
 
 /// The engine open on a filesystem, for [`Volume::new`], and what the disk said before.
 pub struct Engine {
     fs: OpenFs,
     before: Before,
-    failed: Option<Arc<AtomicBool>>,
+    members: Vec<Member>,
+    failed: Option<Arc<FailedReads>>,
 }
 
 /// The engine opened read-only on the block sources @devs, the members of one filesystem, named
@@ -386,12 +410,21 @@ pub struct Volume {
     uuid: [u8; 16],
     buf: IoBuf,
     watch: RefCell<Watch>,
+    /// The devices given to the open, in that order.
+    members: Vec<Member>,
+    /// What speaks against every answer: found once, by the open.
+    whole: Option<Doubt>,
 }
 
 impl Volume {
     /// @engine, from [`open_engine`] or [`open_engine_path`], as a volume; closed if that fails.
     pub fn new(engine: Engine) -> Result<Volume> {
-        let Engine { fs, before, failed } = engine;
+        let Engine {
+            fs,
+            before,
+            members,
+            failed,
+        } = engine;
         let buf = match io_buf(MAX_IO_SIZE, Flags::empty()) {
             Ok(buf) => buf,
             Err(e) => {
@@ -407,14 +440,18 @@ impl Volume {
             let sb = sb.sb();
             (sb.label().to_vec(), sb.uuid().into_bytes())
         };
-        let vol = Volume {
+        let watch = Watch::new(before, failed, damage::rootless(&fs));
+        let mut vol = Volume {
             fs,
             label,
             uuid,
             buf,
-            watch: RefCell::new(Watch::new(before, failed)),
+            watch: RefCell::new(watch),
+            members,
+            whole: None,
         };
         vol.look();
+        vol.whole = vol.doubt_of_the_open();
         Ok(vol)
     }
 

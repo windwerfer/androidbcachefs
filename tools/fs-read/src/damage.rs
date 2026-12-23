@@ -9,13 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
-use bcachefs_kernel::format::{BTREE_ID_NR_MAX, Btree, Sb, SbFieldExt};
+use bcachefs_kernel::format::{BTREE_ID_NR_MAX, Btree, JsetEntryType, Sb, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
+use bcachefs_kernel::journal::read::entry_type;
 use bcachefs_kernel::os::block_source::{BlockSource, NamedSource, SourceError};
 use bcachefs_kernel::sb::counters_format::PersistentCounter;
 use bcachefs_kernel::sb::errors_format::SbErrorId;
@@ -232,10 +233,36 @@ fn is_device_error(name: &str) -> bool {
     name.starts_with("blk_sts_") || name == "data_lost_device_removed"
 }
 
-/// A block source whose failed reads are noted in @failed.
+/// The reads of block sources that failed: the source's number and the bytes asked for.
+#[derive(Debug, Default)]
+pub(crate) struct FailedReads(Mutex<BTreeSet<(usize, u64, u64)>>);
+
+impl FailedReads {
+    fn add(&self, source: usize, offset: u64, len: usize) {
+        let mut reads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        reads.insert((source, offset, offset.saturating_add(len as u64)));
+    }
+
+    /// Whether one failed.
+    pub(crate) fn any(&self) -> bool {
+        let reads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        !reads.is_empty()
+    }
+
+    /// Whether one of @source failed that had a byte of @range.
+    pub(crate) fn over(&self, source: usize, range: &Range<u64>) -> bool {
+        let reads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        reads
+            .range((source, 0, 0)..(source, range.end, 0))
+            .any(|&(_, _, end)| end > range.start)
+    }
+}
+
+/// The block source of this @number, whose failed reads are noted in @failed.
 struct Noted {
     source: Arc<dyn BlockSource>,
-    failed: Arc<AtomicBool>,
+    number: usize,
+    failed: Arc<FailedReads>,
 }
 
 impl BlockSource for Noted {
@@ -251,19 +278,20 @@ impl BlockSource for Noted {
         let read = self.source.read_at(offset, buf);
         // A range outside the device is a wrong pointer, not a failure of the device.
         if !matches!(read, Ok(()) | Err(SourceError::OutOfRange { .. })) {
-            self.failed.store(true, Relaxed);
+            self.failed.add(self.number, offset, buf.len());
         }
         read
     }
 }
 
-/// @devs, and what says whether a read of one has failed.
-pub(crate) fn noted(devs: &[NamedSource]) -> (Vec<NamedSource>, Arc<AtomicBool>) {
-    let failed = Arc::new(AtomicBool::new(false));
-    let noted = devs.iter().map(|dev| NamedSource {
+/// @devs, and what notes the reads of them that fail, by their place in @devs.
+pub(crate) fn noted(devs: &[NamedSource]) -> (Vec<NamedSource>, Arc<FailedReads>) {
+    let failed = Arc::new(FailedReads::default());
+    let noted = devs.iter().enumerate().map(|(number, dev)| NamedSource {
         name: dev.name.clone(),
         source: Arc::new(Noted {
             source: Arc::clone(&dev.source),
+            number,
             failed: Arc::clone(&failed),
         }),
     });
@@ -281,7 +309,7 @@ pub(crate) struct Before {
 }
 
 /// The name of btree @id: the engine files keys of a btree that cannot be as `BTREE_ID_NR_MAX`.
-fn btree_name(id: u32) -> &'static str {
+pub(crate) fn btree_name(id: u32) -> &'static str {
     Btree(id).name().unwrap_or("(unknown)")
 }
 
@@ -333,19 +361,62 @@ fn counted(text: &str) -> impl Iterator<Item = SbErrorId> {
     })
 }
 
+/// The btrees that hold something on every filesystem ever written: the root directory's inode, its
+/// lost+found, and subvolume 1 with its snapshot.
+const NEVER_EMPTY: [Btree; 4] = [
+    Btree::inodes,
+    Btree::dirents,
+    Btree::subvolumes,
+    Btree::snapshots,
+];
+
+/// The btrees of [`NEVER_EMPTY`] that lost their root and nothing says so (docs/gaps.md G37, E11):
+/// the disk names none, as when its record was relabelled as another btree's, and the engine made
+/// up an empty one. A btree is without a root until its first node is written, all its keys in the
+/// journal: such a one is not lost.
+pub(crate) fn rootless(fs: &Fs) -> Vec<Btree> {
+    if fs.flags.get(FsFlag::new_fs) {
+        return Vec::new();
+    }
+    let (mut leaves, mut above) = (BTreeSet::new(), BTreeSet::new());
+    if let Some(journal) = fs.journal_keys_get() {
+        for (_, jset) in journal.value().replays() {
+            for e in jset.start.iter() {
+                if entry_type(e) == JsetEntryType::btree_keys && e.u64s() != 0 {
+                    let keys = if e.level == 0 {
+                        &mut leaves
+                    } else {
+                        &mut above
+                    };
+                    keys.insert(u32::from(e.btree_id));
+                }
+            }
+        }
+    }
+    let no_root = |b: &Btree| fs.btree_id_root(b.0).is_none_or(|root| root.is_fake());
+    let lost = |b: &Btree| no_root(b) && (!leaves.contains(&b.0) || above.contains(&b.0));
+    NEVER_EMPTY.into_iter().filter(lost).collect()
+}
+
 /// The watch over an open volume's damage.
 pub(crate) struct Watch {
     before: Before,
-    /// Whether a read of one of its block sources failed; none if the engine opened a path itself,
-    /// whose own counts of failed reads are asked then.
-    failed: Option<Arc<AtomicBool>>,
+    /// The failed reads of its block sources; none if the engine opened a path itself, whose own
+    /// counts of failed reads are asked then.
+    failed: Option<Arc<FailedReads>>,
+    /// The btrees that lost their root in silence ([`rootless`]).
+    rootless: Vec<Btree>,
     /// How many errors the engine had thrown when its counts were last read.
     thrown: Option<u64>,
     damage: Damage,
 }
 
 impl Watch {
-    pub(crate) fn new(before: Before, failed: Option<Arc<AtomicBool>>) -> Watch {
+    pub(crate) fn new(
+        before: Before,
+        failed: Option<Arc<FailedReads>>,
+        rootless: Vec<Btree>,
+    ) -> Watch {
         let mut damage = Damage::default();
         for sign in &before.recorded {
             damage.add(sign.clone(), Origin::Recorded);
@@ -353,6 +424,7 @@ impl Watch {
         Watch {
             before,
             failed,
+            rootless,
             thrown: None,
             damage,
         }
@@ -364,7 +436,8 @@ impl Watch {
 
     /// What @fs, the volume's engine, knows now, added. Reads memory only.
     pub(crate) fn look(&mut self, fs: &Fs) {
-        let mut now: BTreeSet<Sign> = lost_btrees(|b| fs.btree_lost_data(b)).collect();
+        let lost = |b| fs.btree_lost_data(b) || self.rootless.contains(&b);
+        let mut now: BTreeSet<Sign> = lost_btrees(lost).collect();
         for (flag, name) in [
             (FsFlag::error, "error"),
             (FsFlag::topology_error, "topology_error"),
@@ -389,9 +462,17 @@ impl Watch {
         self.damage.merge(&self.before.recorded, now, read_failed);
     }
 
-    fn read_failed(&self, fs: &Fs) -> bool {
+    pub(crate) fn failed(&self) -> Option<&FailedReads> {
+        self.failed.as_deref()
+    }
+
+    pub(crate) fn rootless(&self) -> &[Btree] {
+        &self.rootless
+    }
+
+    pub(crate) fn read_failed(&self, fs: &Fs) -> bool {
         match &self.failed {
-            Some(failed) => failed.load(Relaxed),
+            Some(failed) => failed.any(),
             None => fs.members().any(|ca| {
                 let before = self.before.read_errors.get(usize::from(ca.dev_idx));
                 ca.errors[MemberErrorType::read].load(Relaxed) as u64 > before.copied().unwrap_or(0)
@@ -430,7 +511,7 @@ mod tests {
             recorded: set(std::slice::from_ref(&lost)),
             ..Before::default()
         };
-        let mut watch = Watch::new(before, None);
+        let mut watch = Watch::new(before, None, Vec::new());
         assert_eq!(watch.damage().state(), State::Damaged);
         assert!(!watch.damage().has(Origin::Found));
         let csum = Sign::Error("bset_bad_csum");
@@ -515,9 +596,19 @@ mod tests {
         let mut buf = [0; 512];
         assert!(source.read_at(0, &mut buf).is_ok());
         assert!(source.read_at(8192, &mut buf).is_err());
-        assert!(!failed.load(Relaxed));
+        assert!(!failed.any());
         assert_eq!(source.read_at(4096, &mut buf), Err(SourceError::Timeout));
-        assert!(source.read_at(0, &mut buf).is_ok() && failed.load(Relaxed));
+        assert!(source.read_at(0, &mut buf).is_ok() && failed.any());
+        for (source, range, over) in [
+            (0, 4096..4097, true),
+            (0, 0..8192, true),
+            (0, 4607..5000, true),
+            (0, 4608..8192, false),
+            (0, 0..4096, false),
+            (1, 4096..4097, false),
+        ] {
+            assert_eq!(failed.over(source, &range), over, "{source}: {range:?}");
+        }
     }
 
     #[test]
