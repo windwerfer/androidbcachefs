@@ -6,6 +6,12 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: the details of the rescue design are approved
+
+Owner decision (Thomas, 2026-12-23): yes to the three details of the zip (a text file of what is missing, its size shown before
+it starts, an unfinished one is deleted) and to the rest of the design as told to the owner. So what the entries of this day
+below mark as "filled in by the manager" is the owner's decision too.
+
 ## 2026-12-23: two kinds of doubtful files, a stick not removed safely, all rescued files as one zip
 
 Owner decisions (Thomas, 2026-12-23), the first four made for all three systems; they change the entries below.
