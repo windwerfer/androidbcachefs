@@ -224,7 +224,7 @@ D2 depends on D1; D4 on D2 and D3; D5 on D4; D6 on D3; D7 on D6; D8 on D4 and D6
 
 ## 9. Questions for the owner
 
-1. **A "check this disk" button?** It would read every file once and fill the list, so that R3 names also the damaged files
+1. *(Answered 2026-12-23: yes, and its result says what the user can do.)* **A "check this disk" button?** It would read every file once and fill the list, so that R3 names also the damaged files
    nobody copied. It takes as long as reading the whole disk. *Recommended: yes, after goal 6.* Without it R3 stays incomplete.
 2. **Rescue as an entry of its own beside the stick**, holding only damaged files, as a second step after the normal copy?
    *Recommended: yes.* It is the only way found that keeps R6 for files whose damage shows up in the middle.

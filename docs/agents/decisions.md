@@ -6,6 +6,20 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: a "check this disk" button, and what its result offers
+
+Owner decision (Thomas, 2026-12-23), question 1 of [plan-damage](plan-damage.md) section 9: yes, the app gets a check that
+reads the whole disk. When it is done, a notification tells how many files are damaged **and what the user can do**.
+
+- Later, with the older state (entry below), it also says how old the newest state is in which the damaged files are whole, for
+  example: "5 damaged files. A version of 2 weeks ago can be read." The user shall know: what I had then is still there,
+  only what came after may be lost.
+- The app says so only after it has read that older state and found the files whole, never from its date alone.
+
+Read in the engine the same day, not tried: `journal_rewind_info` lists the states one can go back to, with date and time; the
+engine keeps 4% of the disk's space undiscarded for it (`journal_rewind_discard_buffer_percent`). How far back that goes
+depends on how much was written since; nobody has measured it.
+
 ## 2026-12-23: damaged files: strict by default, only the damaged ones, an older state later
 
 Owner decisions (Thomas, 2026-12-23), made with the manager of winbcachefs for all three systems; add to R1 to R8 below.
