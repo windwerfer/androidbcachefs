@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-23: taken by session damage-d1 (plan-damage D1)
+
+- **`read_entire_journal` only for a filesystem not shut down, and only up to 64 MiB of journal.** The option makes the engine
+  keep every entry it finds, and skip its fast search of large journals. 1/128 of a 128 GiB stick is 1 GiB, more than an
+  app may use. The limit is a guess on the safe side, no measurement. A clean disk needs no journal.
+- **Not a second open after a refusal:** it would cost nothing on whole journals, but meets the same memory on a large one,
+  and has to guess from an error what went wrong. The engine's own fix (G38) would replace the option.
+- **The unclean test image is killed later** (`file-09000`, was `file-01000`): an early kill can leave only the first
+  flush, and without it there is no filesystem. The damage test now needs two.
+- **The test's cases of a sound disk with failed reads gain the journal's newest flush:** with `norecovery` an unreadable btree node
+  makes calls fail, no answer wrong, so the older cases alone no longer tried the rule.
+
 ## 2026-12-23: taken by session e3-fix (the review of the damage detector, G38)
 
 - **`Damage::state()` with three values replaces `is_damaged()`:** nothing met, unread, damaged. A yes or no hid that

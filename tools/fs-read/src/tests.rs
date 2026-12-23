@@ -272,3 +272,10 @@ fn a_lookup_that_finds_no_entry_is_none_and_other_failures_errors() {
     assert!(shown.starts_with("lookup of \"x\" in 1:4096: "), "{shown}");
     assert!(err.engine_error().is_some());
 }
+
+#[test]
+fn the_whole_journal_is_read_only_of_a_disk_in_use_and_only_a_small_one() {
+    assert!(needs_whole_journal(false, WHOLE_JOURNAL_MAX));
+    assert!(!needs_whole_journal(false, WHOLE_JOURNAL_MAX + 1));
+    assert!(!needs_whole_journal(true, 0));
+}

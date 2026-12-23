@@ -424,7 +424,9 @@ Withdrawn: it concerned tooling outside this repository.
   options the one tried here was refused before the patch too (`fsck_errors_not_fixed`).
 - **Patch 0018 newly refuses** a root of alloc, lru, freespace and others whose seq is in the last 256 values;
   before, the image opened and failed only at close (42 crafted cases in the review).
-- **A panic remains, E10, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
+- **`norecovery` (2026-12-23, plan-damage D1) keeps our open out of the reach of E10 and E12 to E14:** on the images of the
+  shared list E10 opens and says damaged, E12 and E13 end (7 of 7 did not before), E14's 8 opens ended.
+- **A panic in the engine, E10, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
   one below 63 (seen with 40 and 62) panics in `fs/btree/check_topology.rs:600`, "a root, after
   topology_check_root()". One flipped bit is enough if the checksum is made again or absent. 152 of 3,816 damaged
   copies, all of this kind; no fix yet. Image: `/var/tmp/abfs/findings/CRASH-smoke-clean_root17_id40.img`.
@@ -466,7 +468,17 @@ Withdrawn: it concerned tooling outside this repository.
   same. 1 of 104 flips was silent: `/large-5m.bin` wrong, bit 0 of byte 1525 of an extents node.
 - **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
   btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
-  root relabelled as an unused btree, panics: there is no state to ask.
+  root relabelled as an unused btree, opens since `norecovery` and says damaged.
+- **Opened with `norecovery` since 2026-12-23** (plan-damage D1): the recovery passes no longer repair in memory, and hide,
+  what is damaged. Sound disks, older formats and unclean ones answer as before ([works](works.md#host-smoke-test)).
+- **An unplugged stick whose newest journal flush is half written** was refused (`fsck_errors_not_fixed`), here with every
+  option but `read_entire_journal`: the engine believes the torn entry's `last_seq` and drops the older entries before it
+  knows that it must go back to them (`journal/read.rs`, `entry_add()`). Of 28 unclean images where an older flush
+  holds a filesystem, 21 were refused; with the option all 28 give the answers of the disk without that entry.
+  **Open: journals over 64 MiB** (by default devices over 8 GiB), where the option is not set, as the engine
+  would hold the whole journal in memory (1/128 of the device; how much it needs is not measured). There such a stick
+  is still refused. A change of one line in the engine, not to take `last_seq` from an entry whose checksum is wrong,
+  gave the same 28 right answers without the option (tried in a scratch copy, not a patch yet).
 - **Not known to the state:**
   - damage in what was not read yet: no state means "nothing met", never "healthy";
   - what the engine finds only while it closes the filesystem (it is in the engine's log);

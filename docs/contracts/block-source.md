@@ -57,8 +57,12 @@ Through the trait the engine opens nothing itself. Read-only rests on these laye
    the engine's flush, D6) fails before the source is called, and is said once per device
    ("read-only source: op N refused"). A write with data is refused, `REQ_PREFLUSH` or not.
 4. **One constructor:** every open of the engine goes through one function, never a second copy of
-   the options: `open_devs` in `tools/smoke-walk` sets `read_only` and `nochanges` (no write asked
-   of a device, no journal replay that writes back) and calls `read_super_dev` and
+   the options: `open_devs` in `tools/fs-read` sets `read_only` and `nochanges` (no write asked
+   of a device, nothing written back) and `norecovery` (the journal's keys are read, none is replayed,
+   and no recovery pass repairs in memory what is damaged, which hides the damage and can keep the
+   open from ending). For a filesystem not shut down whose journals take at most 64 MiB it also sets
+   `read_entire_journal`: else a half-written newest journal entry makes the engine refuse a disk that
+   was only unplugged ([gaps](../gaps.md) G38). It calls `read_super_dev` and
    `OpenFs::open_devs`; `open_engine` (sources) and `read_image` (a path, which the engine opens
    `O_RDONLY` with these options) both call it. After a walk the engine's own write counter
    (`io_done`) must be 0.
@@ -104,6 +108,7 @@ A source's constructor and its *read at* return a `Result`. The error says which
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-23 | plan-damage D1 | Read-only layer 4: the open options `norecovery` and `read_entire_journal`; the constructor is in `tools/fs-read` (factual) |
 | 2026-12-20 | none: the brief (g5-s10-cleanup) | Read-only layer 5: the USB transport (factual) |
 | 2026-12-20 | owner approved (plan-goal5 S3) | Checks: the USB source's host tests |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 44) | Error model: the `Geometry` kind |

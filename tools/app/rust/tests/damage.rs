@@ -13,7 +13,11 @@
 //! - the same after a read of file data failed, the flip in a node's last bset, which is then
 //!   missing. As above: the failed read does not explain it;
 //! - each such node of the unclean image unreadable, for good and the first time only. A wrong
-//!   answer needs the failed read known by then, and the sound disk is never called damaged.
+//!   answer needs the failed read known by then, and the sound disk is never called damaged;
+//! - the same with the place of the newest flush in its journal, without which an older state is read.
+//!
+//! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
+//! no damage, and every answer as if it had never been written.
 //!
 //! That another call failed, or that it is known later, does not count. A wrong answer before a
 //! time limit is judged like any other.
@@ -47,7 +51,7 @@ use abfs_fs_read::{Damage, NamedSource, Origin, State};
 use bcachefs_kernel::data::checksum::csum_vstruct;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Sb, SbFeatures, SbFieldType, SbHead,
+    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Jset, Sb, SbFeatures, SbFieldType, SbHead,
 };
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
 use bcachefs_kernel::sb::errors_format::SbErrorId;
@@ -153,7 +157,7 @@ impl BlockSource for Overlay {
 }
 
 /// What a walk saw: each directory's rows and each file's bytes, by path.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Tree {
     dirs: BTreeMap<String, Vec<String>>,
     files: BTreeMap<String, Vec<u8>>,
@@ -387,6 +391,67 @@ fn check_unclean(image: &Path, source: &Path) -> Vec<u64> {
     std::mem::take(&mut *reads.lock().unwrap())
 }
 
+/// An entry of the journal: where, and how long.
+struct Entry {
+    seq: u64,
+    flush: bool,
+    at: usize,
+    len: usize,
+}
+
+/// The entries of @image's journal by their number, found by the filesystem's journal magic.
+fn journal(image: &[u8]) -> Vec<Entry> {
+    let magic = cast_plain::<SbHead>(&image[SB_AT..]).unwrap().jset_magic();
+    let mut entries: Vec<Entry> = (0..image.len())
+        .step_by(SECTOR)
+        .filter_map(|at| {
+            let jset = Jset::<Unvalidated>::from_bytes(&image[at..]).ok()?;
+            (jset.magic.get() == magic).then(|| Entry {
+                seq: jset.seq.get(),
+                flush: !jset.no_flush(),
+                at,
+                len: size_of_val(jset),
+            })
+        })
+        .collect();
+    entries.sort_by_key(|e| e.seq);
+    entries
+}
+
+/// The unclean @image with the newest flush of its journal half written, and nothing after it: the
+/// answers are those of the image without that entry, and nothing says damage.
+fn check_torn(image: &Path, journal: &[Entry]) {
+    let newest = journal.iter().rposition(|e| e.flush).unwrap();
+    let gone = |e: &Entry| (e.at as u64, vec![0; e.len]);
+    let read = |what: &str, last: Patch| {
+        let mut patches: Vec<Patch> = journal[newest + 1..].iter().map(gone).collect();
+        patches.push(last);
+        let faults = Faults {
+            patches,
+            ..Faults::default()
+        };
+        let seen = walk(image, faults, None, &Arc::default(), None)
+            .unwrap_or_else(|e| panic!("unclean, newest flush {what}: {e}"));
+        assert!(seen.errors.is_empty(), "{what}: {:?}", seen.errors);
+        assert_eq!(seen.damage, Damage::default(), "newest flush {what}");
+        seen.tree
+    };
+    let newest = &journal[newest];
+    let never = read("never written", gone(newest));
+    // From a sector on: a device writes whole ones.
+    let half = (newest.len / 2).next_multiple_of(SECTOR);
+    assert!(half < newest.len, "an entry of {} bytes", newest.len);
+    let rest = ((newest.at + half) as u64, vec![0; newest.len - half]);
+    assert!(
+        read("half written", rest) == never,
+        "unclean: the newest flush half written: not the answers without it"
+    );
+    println!(
+        "damage: unclean, newest flush half written: ok: {} files as without it, no damage shown",
+        never.files.len()
+    );
+}
+
 /// A superblock that says each kind of error happened once: the errors_v2 section, which a new
 /// filesystem has empty, filled.
 fn with_history(sb: &mut Vec<u8>) {
@@ -564,15 +629,17 @@ fn bset_lost(image: &[u8], reads: &[u64], nodes: &[Node], node: &Node) -> Option
     Some(case)
 }
 
-/// @node cannot be read: at all, or the first time.
-fn unreadable(node: &Node) -> [Case; 2] {
-    let at = node.at as u64;
+/// [`unreadable`], for @node.
+fn unreadable_node(node: &Node) -> [Case; 2] {
+    let what = format!("{} node at {}, level {}", name(node), node.at, node.level);
+    unreadable(&what, node.at)
+}
+
+/// @what, at @at, cannot be read: at all, or the first time.
+fn unreadable(what: &str, at: usize) -> [Case; 2] {
+    let at = at as u64;
     [(vec![at], vec![], "ever"), (vec![], vec![at], "once")].map(|(bad, bad_once, when)| Case {
-        what: format!(
-            "{} node at {at}, level {}, unreadable {when}",
-            name(node),
-            node.level
-        ),
+        what: format!("{what}, unreadable {when}"),
         faults: Faults {
             bad,
             bad_once,
@@ -1060,14 +1127,19 @@ fn main() -> ExitCode {
     drop(many_bytes);
 
     let unclean_bytes = std::fs::read(&unclean).unwrap();
+    let entries = journal(&unclean_bytes);
+    check_torn(&unclean, &entries);
+    let newest = entries.iter().rfind(|e| e.flush).unwrap();
+    let flush = format!("newest flush of the journal at {}", newest.at);
     let cases: Vec<Case> = nodes(&unclean_bytes, &unclean_reads)
         .iter()
         .filter(|n| BTREES.contains(&n.btree))
-        .flat_map(unreadable)
+        .flat_map(unreadable_node)
+        .chain(unreadable(&flush, newest.at))
         .collect();
     drop(unclean_bytes);
     let mut unread = Counts::new();
-    let name = "unclean, nodes unreadable";
+    let name = "unclean, nodes or the newest flush unreadable";
     run(name, &unclean, Rule::Sound, &cases, &mut unread);
 
     let n = |counts: &Counts, end| counts.get(&end).copied().unwrap_or(0);

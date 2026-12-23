@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Once};
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
-use bcachefs_kernel::format::{Key, SbFieldCrypt};
+use bcachefs_kernel::format::{Key, Sb, SbFieldCrypt, SbFieldJournal, SbFieldJournalV2};
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{IoBuf, io_buf};
@@ -25,6 +25,7 @@ use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::posix::{dirent, inode, str_hash};
 use bcachefs_kernel::sb::io::{DevSpec, read_super_dev};
+use bcachefs_kernel::sb::members::sb_member;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 use bcachefs_kernel::util::alloc::Flags;
 use bcachefs_kernel::util::vstructs::Validated;
@@ -87,8 +88,40 @@ pub fn init() {
     INIT.call_once(bcachefs_kernel::os::shrinker::linux_shrinkers_init);
 }
 
+/// The bytes of a sector, the unit of a member's `bucket_size`.
+const SECTOR_BYTES: u64 = 512;
+/// The largest journal, of all members together, read whole ([`needs_whole_journal`]): the engine
+/// holds what it reads in memory, and a journal takes 1/128 of a device by default.
+const WHOLE_JOURNAL_MAX: u64 = 64 << 20;
+
+/// The bytes the journal of the member whose superblock is @sb takes on it.
+fn journal_bytes(sb: &Sb) -> u64 {
+    let buckets = match sb.field::<SbFieldJournalV2>() {
+        Some(v2) => {
+            v2.d.iter()
+                .fold(0, |n: u64, run| n.saturating_add(run.nr.get()))
+        }
+        None => sb
+            .field::<SbFieldJournal>()
+            .map_or(0, |v1| v1.buckets.len() as u64),
+    };
+    let sectors = sb_member(sb, sb.dev_idx.into()).map_or(0, |m| m.bucket_size.get());
+    buckets
+        .saturating_mul(sectors.into())
+        .saturating_mul(SECTOR_BYTES)
+}
+
+/// Whether the engine is to keep every journal entry it reads (`read_entire_journal`): the
+/// filesystem was not shut down, and its journals take @bytes. An unplugged writer may leave the
+/// newest entry half written; the engine then goes back to the one before, but has by default
+/// dropped what only that one needs, and refuses the disk (docs/gaps.md G38).
+fn needs_whole_journal(clean: bool, bytes: u64) -> bool {
+    !clean && bytes <= WHOLE_JOURNAL_MAX
+}
+
 /// What the open of the filesystem @label needs of the superblocks of its members @devs, before
-/// it: the key that unlocks it ([`key_for`]), and what the disk says of itself.
+/// it: the key that unlocks it ([`key_for`]), and what the disk says of itself. Sets in @opts what
+/// depends on that.
 fn look_before(
     label: &Path,
     devs: &[DevSpec<'_>],
@@ -105,6 +138,11 @@ fn look_before(
         .first()
         .ok_or_else(|| Error::new(format!("{}: no device to open", label.display())))?;
     let key = key_for(label, first.sb().crypt(), passphrase)?;
+    let journals = supers.iter().map(|s| journal_bytes(s.sb()));
+    let bytes = journals.fold(0, u64::saturating_add);
+    if needs_whole_journal(supers.iter().all(|s| s.sb().clean()), bytes) {
+        opts.set_read_entire_journal(true);
+    }
     let before = supers.iter().map(|s| Before::of(s.sb()));
     Ok((key, Before::newest(before)))
 }
@@ -148,7 +186,9 @@ fn key_for(
 
 /// The engine opened read-only on @devs, the one place its options are made (block-source.md,
 /// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
-/// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
+/// written back; `norecovery`, so the journal's keys are read beside the btrees and no recovery pass
+/// repairs, in memory, what is damaged, which hides it and may never end (docs/gaps.md G38); and
+/// `read_entire_journal` where [`needs_whole_journal`]. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
 /// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
 /// @failed says whether a read of a block source failed, if @devs are ones.
@@ -161,6 +201,7 @@ fn open_devs(
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
+    opts.set_norecovery(true);
 
     let (key, before) = look_before(label, devs, &mut opts, passphrase)?;
     let fs = OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
