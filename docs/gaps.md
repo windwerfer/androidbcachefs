@@ -180,7 +180,7 @@ Withdrawn: it concerned tooling outside this repository.
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
-  which patches 0012 to 0019 bring, damaged child pointers in the one of 0020 (G37). They make their own images. `scripts/engine-tests.sh` runs
+  which patches 0012 to 0019 bring, damaged child pointers in the one of 0020, a half-written journal entry in that of 0021 (G37). They make their own images. `scripts/engine-tests.sh` runs
   them and the block source's own (patches 0006 and 0007), in `scripts/ci.sh` and in hosted CI.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
@@ -404,7 +404,7 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G37: engine bugs on damaged disks, shared with the other ports
 - **Status:** E1, E2 and E4 to E9 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
-  patches 0011 to 0020, winbcachefs' 0004 to 0013 (2026-12-22, 0020 on 2026-12-23). E3 (damaged keys dropped while a
+  patches 0011 to 0020, winbcachefs' 0004 to 0013 (2026-12-22, 0020 on 2026-12-23), E15 by 0021, our own. E3 (damaged keys dropped while a
   read reports success) is open in the engine and detected beside it (G38).
 - Before the patches our own read path was affected ([works](works.md#engine)):
 
@@ -418,6 +418,7 @@ Withdrawn: it concerned tooling outside this repository.
 | E7, the entry replayed for want of a flush is not validated | 0016 | assertion, `alloc/accounting_mem.rs:531`; seen in the engine's test only, with the app's options the open ended in an error |
 | E8, damaged btree roots | 0014, 0017 to 0019 | panics, `btree/cache/state.rs:166`, `btree/interior/root.rs:251`, `btree/read.rs:1005`; some lost roots not recorded |
 | E9, a child pointer that names another cached node | 0020 | a walk that never ends, or a panic, `btree/iter.rs:694`; now an error |
+| E15, a half-written newest journal flush | 0021 | the disk is refused, `fsck_errors_not_fixed` (G38) |
 
 - **A damaged snapshots root refuses the whole image** with patch 0017 (winbcachefs' 0010), also when
   the filesystem has no snapshots; winbcachefs could read such an image before. With the app's
@@ -471,14 +472,14 @@ Withdrawn: it concerned tooling outside this repository.
   root relabelled as an unused btree, opens since `norecovery` and says damaged.
 - **Opened with `norecovery` since 2026-12-23** (plan-damage D1): the recovery passes no longer repair in memory, and hide,
   what is damaged. Sound disks, older formats and unclean ones answer as before ([works](works.md#host-smoke-test)).
-- **An unplugged stick whose newest journal flush is half written** was refused (`fsck_errors_not_fixed`), here with every
-  option but `read_entire_journal`: the engine believes the torn entry's `last_seq` and drops the older entries before it
-  knows that it must go back to them (`journal/read.rs`, `entry_add()`). Of 28 unclean images where an older flush
-  holds a filesystem, 21 were refused; with the option all 28 give the answers of the disk without that entry.
-  **Open: journals over 64 MiB** (by default devices over 8 GiB), where the option is not set, as the engine
-  would hold the whole journal in memory (1/128 of the device; how much it needs is not measured). There such a stick
-  is still refused. A change of one line in the engine, not to take `last_seq` from an entry whose checksum is wrong,
-  gave the same 28 right answers without the option (tried in a scratch copy, not a patch yet).
+- **An unplugged stick whose newest journal flush is half written opens since engine patch 0021** (2026-12-23), whatever the
+  size of its journal, with the answers of the disk without that flush ([works](works.md#host-smoke-test)). The
+  engine took `last_seq` from the torn entry and dropped the older ones that the flush before it needs (E15, `entry_add()`).
+  - **`read_entire_journal` stays, for another state** (unclean, journals up to 64 MiB): a disk marked unclean whose superblock
+    lists no journal. The engine then reads no journal, finds no roots and refuses it. One image has that state, made by clearing the
+    clean bit by hand (winbcachefs' `clean-bit-cleared`). In the code read here (this pin, and the C of 2026-06) a writer
+    ties the two together, so it leaves no such disk; older writers were not looked at. With a journal over 64 MiB it is refused.
+  - A journal in which no flush has a good checksum is now kept in memory whole, up to 1/128 of the device: not measured.
 - **Not known to the state:**
   - damage in what was not read yet: no state means "nothing met", never "healthy";
   - what the engine finds only while it closes the filesystem (it is in the engine's log);
