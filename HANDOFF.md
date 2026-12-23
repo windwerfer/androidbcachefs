@@ -25,13 +25,13 @@ other apps, read-only. The project now runs with a manager and workers
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** pushed up to 6b83ca0; the commits after it wait for `scripts/ci.sh`. `bcachefs-test-images`: 8da1bcd (not checked).
-- **Uncommitted:** nothing.
+- **Uncommitted:** what that worker is writing.
 
 ## Exact next step
-1. `scripts/ci.sh` at b113b77 **failed** in host-smoke's damage test (7 gates passed): with the last key of an extents node gone and the
-   checksum right, an entry is missing from the root folder without a sign (`images/damage.log`). The builder's last run had it too; the
-   test counts only files. An independent review of D2 runs (`/var/tmp/abfs/d2-review`), looks into this too and runs `sound2.sh`, `cost.sh`.
-2. Fix both, `ci.sh` again, correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog), then name the commit to push to the owner. Put the confirmed finding (a lost link target) into the shared notes.
+1. The review of D2: accept after fixes. `scripts/ci.sh` failed too (damage test). A worker fixes both (logs `/var/tmp/abfs/logs/d2-fix`, the
+   review's probes `/var/tmp/abfs/d2-review/scripts`): links to folders not judged, a cut-off insert or collapse range, one bad link fails or
+   leaves a folder without a sign, an open handle not judged again, the test. The findings are in the shared `questions.md`.
+2. Check it (`ci.sh` twice, each silent case named), then name the commit to push to the owner. The owner then starts a new manager session.
 3. D3 and D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first.
 
 Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
