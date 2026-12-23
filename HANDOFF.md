@@ -9,7 +9,9 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (2026-12-23):** a review of the detector (`/var/tmp/abfs/review-e3`). Done: `scripts/engine-tests.sh` (28 tests of
+- **Running (2026-12-23):** the detector's review said "accept after fixes" (failed device reads count as "not
+  damage" while answers are wrong; `/var/tmp/abfs/review-e3`): one worker fixes it, one records the review's new engine bugs
+  in `../bcachefs-test-images`. Then plan-damage D1. Done: `scripts/engine-tests.sh` (28 tests of
   patches 0006, 0007, 0011 to 0019). Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
