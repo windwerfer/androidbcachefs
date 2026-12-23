@@ -441,7 +441,8 @@ Withdrawn: it concerned tooling outside this repository.
   they match winbcachefs'.
 
 ## G38: a read of a damaged disk succeeds with wrong answers (E3)
-- **Status:** detected, not shown to the user (2026-12-22). The engine still drops damaged keys, or uses
+- **Status:** detected, and since 2026-12-23 a file that cannot be trusted does not open (plan-damage D2); folders still
+  list without a word, and no text tells the user (D4, D5). The engine still drops damaged keys, or uses
   a node with a wrong checksum when there is no other copy, and answers with success: files are missing
   or full of zeroes. What the app does with it ([decision](agents/decisions.md), 2026-12-22: by default the
   read fails) is not built; until then it is one warning in the log.
@@ -456,6 +457,14 @@ Withdrawn: it concerned tooling outside this repository.
     that lost data), or found while reading (an error counted since the open, a btree marked lost, an error flag). The engine counts every failed check of a node, so the sign stays when the node leaves the
     cache. After a failed read only the kinds that bytes which did arrive can cause are damage (a list, decided
     for each of the 448 kinds of this pin).
+- **One file or folder** (`tools/fs-read/src/trust.rs`: `Volume::doubt`, `Volume::doubt_of_entry`; `api::doubt`, for a file or
+  folder without opening it): *damaged*, *unverified*, *unread*, or none. `api::open` refuses the three as `Damaged`,
+  `Unverified`, `Unread`, before a handle exists. Which nodes count: [choices](agents/choices.md), 2026-12-23.
+  - **Held back though right:** one marked node holds back every file it leads to, on a small disk all of them.
+  - **Not noticed for a file:** another extent of the same size showing through (an overwrite lost after a snapshot) under a
+    checksum that fits; data without checksums; an id opened before any folder listed it is judged without a folder entry.
+  - **A symlink whose target text is lost** under a fitting checksum is left out of its folder without a word.
+  - **Not made in a test:** data past the end of a file, and a size change that was cut off (`logged_ops`), which excuses it.
 - **The rule holds in the test:** an answer, a listing or a piece of a file, is judged when it is given: if it is
   wrong, the damage, or on a sound disk the failed read, is known by then ([works](works.md#host-smoke-test)).
 - **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
@@ -468,7 +477,8 @@ Withdrawn: it concerned tooling outside this repository.
 - **Not detected without metadata checksums** (`--metadata_checksum=none`, not the default): a plain flip can do the
   same. 1 of 104 flips was silent: `/large-5m.bin` wrong, bit 0 of byte 1525 of an extents node.
 - **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
-  btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
+  btree: the engine records nothing. For the four btrees that are never empty (dirents, inodes, subvolumes, snapshots) the
+  reader notices it since 2026-12-23 and says damaged; a lost extents root shows in each file's sector count. E10, a
   root relabelled as an unused btree, opens since `norecovery` and says damaged.
 - **Opened with `norecovery` since 2026-12-23** (plan-damage D1): the recovery passes no longer repair in memory, and hide,
   what is damaged. Sound disks, older formats and unclean ones answer as before ([works](works.md#host-smoke-test)).

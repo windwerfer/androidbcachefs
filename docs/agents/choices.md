@@ -5,6 +5,23 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-23: taken by session damage-d2 (plan-damage D2, G38)
+
+- **Nodes that count as "on the way" to a file:** the subvolume's key; all of the snapshots btree, which decides the version of a key
+  that is seen; the inode; every extents node of the inode, inner ones too; the reflink nodes it points to; and for each folder
+  entry it was listed as, the entry and the folder's inode, up to the root, since a wrong entry puts another file under a trusted
+  name. For a symlink also its target and the links passed. Of a folder above only the entry counts, not its other names.
+- **Not counted:** alloc, backpointers, lru, accounting, quotas, xattrs, stripes: a read does not take its bytes from them.
+- **The nodes are walked at each question** and read again if they left the cache, so the answer does not depend on it.
+  Nothing is remembered between questions.
+- **The journal counts for the whole disk:** an entry used with a wrong checksum, or missing ones, make every file
+  *unverified*; a failed read of the journal makes every file *unread*, as an older state may be shown.
+- **Damage only recorded on the disk earlier holds nothing back:** each file is judged by what is there now.
+- **A failed read is remembered by its place.** An unreadable node is *unread* only if a read failed there, else *damaged*. Other
+  engine errors are *unread* once any read failed: in doubt not "damaged".
+- **An id with no such inode is an error, not damage:** another app may hold the id of a file deleted since.
+- **Sector sum and end of file as fsck counts them** (`posix/check_extents.rs`), so space reserved past the end is no damage.
+
 ## 2026-12-23: taken by session journal-torn (engine patch 0021, G38)
 
 - **The checksum decides in `entry_add()` alone:** `last_seq` counts only from an entry with a good one. Reading whole and dropping
