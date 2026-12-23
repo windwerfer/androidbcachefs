@@ -50,6 +50,9 @@ the node over the file's inode or extents is marked `need_rewrite_error`):
 - **All as one zip** (owner, 2026-12-23): after the list of D10, a step of its own. Saved where the user chooses, with the folders of the
   disk and a text file of what is missing. Open: zips above 4 GB or with more than 65,535 files need the format's 64-bit form;
   own code or a crate (licence, section 5 of AGENTS.md); lines of code.
+- **For D1, reported by winbcachefs, not tried here:** a half-written newest journal entry makes the engine drop older ones too, and
+  a stick that was only pulled out looks damaged (46 of 60 of its unclean images). With the option `read_entire_journal` all 46 opened
+  without that. D1 tries it, and checks that the files are then right.
 - **Not removed safely** (owner, 2026-12-23): a step with the first screen of goal 6. To find out: which sign the disk gives, and
   whether the journal's newest entry holds a time on every disk.
 - **The list on the screen** (owner, 2026-12-23): name left, date of the previous version right, view and download for each file.
