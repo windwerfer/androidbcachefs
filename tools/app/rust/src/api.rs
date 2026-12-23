@@ -144,8 +144,9 @@ pub fn close(root_id: String) -> Result<()> {
     Ok(())
 }
 
-/// What is known of the damage of the volume @root_id, up to now. For Rust only: no JNI call has
-/// it, and no row or status text says it (docs/gaps.md G38).
+/// What is known of the damage of the volume @root_id, up to now; asked after a call, its `state()`
+/// says whether the answer can be trusted. For Rust only: no JNI call has it, and no row or status
+/// text says it (docs/gaps.md G38).
 pub fn damage(root_id: String) -> Result<Damage> {
     on_engine(move |r| r.damage(&root_id))
 }

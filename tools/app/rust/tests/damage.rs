@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Damaged btree nodes, and whether the app's calls say so (`api::damage`, docs/gaps.md G38). The
-//! undamaged images of scripts/make-test-image.sh, one that was never shut down among them, show
-//! no damage; one that says it has errors shows damage recorded; one unplugged mid-walk shows
-//! none. Then one bit is flipped in a node of the dirents, inodes and extents btrees, the nodes
-//! found by their magic among the reads of an undamaged walk: in the smoke image, and in the nodes
-//! the walk of the many image reads last. Every listing and every file is compared with the
-//! undamaged image's. The rule: when an answer is wrong, the damage is known or a call failed.
+//! Damaged btree nodes and failed reads, and whether the app's calls say so (`api::damage`,
+//! docs/gaps.md G38). The undamaged images of scripts/make-test-image.sh, one that was never shut
+//! down among them, show nothing; one that says it has errors shows damage recorded; one unplugged
+//! mid-walk says that reads failed.
+//!
+//! Then cases, each a walk whose every answer, a listing or a piece of a file, is compared with the
+//! undamaged image's, and if it differs the state is asked at once:
+//! - one bit flipped in a node of the dirents, inodes and extents btrees, on a disk whose superblock
+//!   says every kind of error happened before (its history, no damage), the nodes found by their
+//!   magic among the reads of an undamaged walk: in the smoke image, and in the nodes the walk of
+//!   the many image reads last. A wrong answer needs the damage known by then;
+//! - the same after a read of file data failed, the flip in a node's last bset, which is then
+//!   missing. As above: the failed read does not explain it;
+//! - each such node of the unclean image unreadable, for good and the first time only. A wrong
+//!   answer needs the failed read known by then, and the sound disk is never called damaged.
+//!
+//! That another call failed, or that it is known later, does not count. A wrong answer before a
+//! time limit is judged like any other.
 //! Flips whose node checksum was made again are counted and printed, not judged: such a node is
 //! what the disk says, and the engine can only refuse keys that make no sense.
 //!
@@ -17,7 +28,7 @@
 //! and runs this with `ABFS_APP_IMAGES` set to their directory. `ABFS_SOUND_IMAGES` may name
 //! more undamaged images, of other writers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
@@ -32,12 +43,14 @@ use abfs_app::api;
 use abfs_app::mime;
 use abfs_app::rows::Value;
 use abfs_block_source::FileSource;
-use abfs_fs_read::{Damage, NamedSource, Origin};
+use abfs_fs_read::{Damage, NamedSource, Origin, State};
 use bcachefs_kernel::data::checksum::csum_vstruct;
+use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Sb, SbFeatures, SbHead,
+    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Sb, SbFeatures, SbFieldType, SbHead,
 };
-use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
+use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
+use bcachefs_kernel::sb::errors_format::SbErrorId;
 use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain};
 
 /// Set for a child process: the image it runs cases on.
@@ -60,21 +73,38 @@ const SMOKE_REMADE: usize = 20;
 /// The nodes of each btree the walk of the many image reads last, and the flips in each.
 const LATE_NODES: usize = 2;
 const LATE_FLIPS: usize = 2;
+/// The nodes of the many image's dirents whose last bset is lost.
+const LOST_BSETS: usize = 2;
+/// The errno a failed read gives: EIO.
+const READ_ERROR: i32 = 5;
 
 const SB_AT: usize = 4096;
+/// Where a superblock has its length, a private field.
+const SB_U64S: usize = 124;
+/// When the errors of a history happened: in 2023.
+const HISTORY_TIME: u128 = 1_700_000_000;
 const SECTOR: usize = 512;
 const READ_SIZE: usize = 128 * 1024;
-/// How far past the undamaged file's end a file is read whose size is wrong: it may say anything.
-const READ_PAST: u64 = 1 << 20;
-
 /// Bytes put over an image's at an offset.
 type Patch = (u64, Vec<u8>);
 
-/// An image file with @patches over it, its reads kept, gone from read @gone_after on. The file is
-/// never changed.
+/// What is wrong with an image as a source gives it.
+#[derive(Debug, Clone, Default)]
+struct Faults {
+    patches: Vec<Patch>,
+    /// Offsets that cannot be read: a read over one fails.
+    bad: Vec<u64>,
+    /// The same, but only the first such read fails.
+    bad_once: Vec<u64>,
+}
+
+/// An image file with @faults, its reads kept, gone from read @gone_after on. The file is never
+/// changed.
 struct Overlay {
     image: FileSource,
-    patches: Vec<Patch>,
+    faults: Faults,
+    /// The offsets of `bad_once` that have failed.
+    failed: Mutex<BTreeSet<u64>>,
     reads: Arc<Mutex<Vec<u64>>>,
     gone_after: Option<usize>,
     gone: AtomicBool,
@@ -101,8 +131,16 @@ impl BlockSource for Overlay {
         if self.gone.load(Ordering::Relaxed) {
             return Err(SourceError::Gone);
         }
+        let range = offset..offset + buf.len() as u64;
+        let bad = self.faults.bad.iter().any(|at| range.contains(at));
+        let mut failed = self.failed.lock().unwrap();
+        let mut once = self.faults.bad_once.iter();
+        if bad || once.any(|at| range.contains(at) && failed.insert(*at)) {
+            return Err(SourceError::Io(IoCause::Os(READ_ERROR)));
+        }
+        drop(failed);
         self.image.read_at(offset, buf)?;
-        for (at, bytes) in &self.patches {
+        for (at, bytes) in &self.faults.patches {
             let from = (*at).max(offset);
             let to = (at + bytes.len() as u64).min(offset + buf.len() as u64);
             if from < to {
@@ -121,33 +159,25 @@ struct Tree {
     files: BTreeMap<String, Vec<u8>>,
 }
 
-/// A walk's answers that differ from the undamaged image's.
-#[derive(Default)]
-struct Wrong {
-    count: usize,
-    /// The first one, and the first the damage was not known at when it was given.
-    first: Option<String>,
-    unknown_then: Option<String>,
-}
-
 struct Walk<'a> {
     root: String,
     base: Option<&'a Tree>,
     tree: Tree,
     /// The directories above, by id: a symlink, or damage, may lead back into one.
     above: Vec<String>,
-    wrong: Wrong,
+    /// The lowest state a wrong answer was given at.
+    lowest: Option<State>,
     errors: Vec<String>,
 }
 
 impl Walk<'_> {
-    fn wrong(&mut self, what: String) {
-        self.wrong.count += 1;
-        let known = damage(&self.root).is_damaged();
-        if !known && self.wrong.unknown_then.is_none() {
-            self.wrong.unknown_then = Some(what.clone());
+    /// @what is wrong: the parent is told when the state is lower than at any wrong answer before.
+    fn wrong(&mut self, what: &str) {
+        let state = damage(&self.root).state();
+        if self.lowest.is_none_or(|lowest| state < lowest) {
+            self.lowest = Some(state);
+            tell(WRONG, state, what);
         }
-        self.wrong.first.get_or_insert(what);
     }
 
     fn dir(&mut self, id: String, path: &str) {
@@ -173,7 +203,7 @@ impl Walk<'_> {
             && *base != rows
         {
             let missing = base.iter().filter(|r| !rows.contains(r)).count();
-            self.wrong(format!(
+            self.wrong(&format!(
                 "{path}/: {missing} of {} rows missing or changed, {} rows",
                 base.len(),
                 rows.len()
@@ -192,41 +222,42 @@ impl Walk<'_> {
         self.above.pop();
     }
 
+    /// The file read to its end, or to the first piece that is wrong.
     fn file(&mut self, id: String, path: &str) {
         let base = self.base.and_then(|b| b.files.get(path));
-        let limit = base.map_or(u64::MAX, |b| b.len() as u64 + READ_PAST);
         let mut data = Vec::new();
         let opened = match api::open(id, "r") {
             Ok(opened) => opened,
             Err(e) => return self.errors.push(format!("{path}: {e}")),
         };
-        let read = loop {
-            if data.len() as u64 >= limit {
-                break Ok(());
+        loop {
+            let at = data.len();
+            let piece = match api::read(opened.handle, at as u64, READ_SIZE) {
+                Ok(piece) => piece,
+                Err(e) => {
+                    self.errors.push(format!("{path}: {e}"));
+                    break;
+                }
+            };
+            if let Some(base) = base {
+                let want = &base[at..base.len().min(at + READ_SIZE)];
+                if piece != want {
+                    let zeroes = piece.iter().filter(|b| **b == 0).count();
+                    self.wrong(&format!(
+                        "{path}: {} bytes at {at}, {zeroes} of them zero, not the {} there",
+                        piece.len(),
+                        want.len()
+                    ));
+                    break;
+                }
             }
-            match api::read(opened.handle, data.len() as u64, READ_SIZE) {
-                Ok(piece) if piece.is_empty() => break Ok(()),
-                Ok(piece) => data.extend_from_slice(&piece),
-                Err(e) => break Err(e),
+            if piece.is_empty() {
+                break;
             }
-        };
+            data.extend_from_slice(&piece);
+        }
         // A closed handle is the registry's own affair; its failure is a bug here.
         api::release(opened.handle).unwrap();
-        let sound = base.is_none_or(|b| match read {
-            Ok(()) => *b == data,
-            Err(_) => b.starts_with(&data),
-        });
-        if !sound {
-            let zeroes = data.iter().filter(|b| **b == 0).count();
-            let want = base.map_or(0, Vec::len);
-            self.wrong(format!(
-                "{path}: wrong bytes, {} of {want}, {zeroes} of them zero",
-                data.len()
-            ));
-        }
-        if let Err(e) = read {
-            self.errors.push(format!("{path}: {e}"));
-        }
         self.tree.files.insert(path.to_string(), data);
     }
 }
@@ -238,22 +269,22 @@ fn damage(root: &str) -> Damage {
 /// A walk's outcome and what was known of the damage before the close.
 struct Seen {
     tree: Tree,
-    wrong: Wrong,
     errors: Vec<String>,
     damage: Damage,
 }
 
-/// The image opened with @patches over it and walked, compared with @base. Err: it does not open.
+/// The image opened with @faults and walked, compared with @base. Err: it does not open.
 fn walk(
     image: &Path,
-    patches: Vec<Patch>,
+    faults: Faults,
     gone_after: Option<usize>,
     reads: &Arc<Mutex<Vec<u64>>>,
     base: Option<&Tree>,
 ) -> Result<Seen, String> {
     let source = Overlay {
         image: FileSource::open(image).unwrap(),
-        patches,
+        faults,
+        failed: Mutex::default(),
         reads: Arc::clone(reads),
         gone_after,
         gone: AtomicBool::new(false),
@@ -268,7 +299,7 @@ fn walk(
         base,
         tree: Tree::default(),
         above: Vec::new(),
-        wrong: Wrong::default(),
+        lowest: None,
         errors: Vec::new(),
     };
     walk.dir(format!("{root}:1:4096"), "");
@@ -276,7 +307,6 @@ fn walk(
     api::close(root).unwrap_or_else(|e| panic!("{e}"));
     Ok(Seen {
         tree: walk.tree,
-        wrong: walk.wrong,
         errors: walk.errors,
         damage,
     })
@@ -302,7 +332,11 @@ fn check_tree(name: &str, tree: &Tree, dir: &Path, path: &str) {
 /// damage. Its tree, and the offsets of the reads.
 fn undamaged(name: &str, image: &Path, patches: Vec<Patch>, source: &Path) -> (Tree, Vec<u64>) {
     let reads = Arc::default();
-    let seen = walk(image, patches, None, &reads, None).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let faults = Faults {
+        patches,
+        ..Faults::default()
+    };
+    let seen = walk(image, faults, None, &reads, None).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert!(seen.errors.is_empty(), "{name}: {:?}", seen.errors);
     check_tree(name, &seen.tree, source, "");
     assert_eq!(seen.damage, Damage::default(), "{name}: undamaged");
@@ -315,38 +349,92 @@ fn undamaged(name: &str, image: &Path, patches: Vec<Patch>, source: &Path) -> (T
 }
 
 /// The unclean image, a filesystem whose writer was killed: not damaged. What is in it is in
-/// @source, a file perhaps cut short; how much of it depends on when the kill came.
-fn check_unclean(image: &Path, source: &Path) {
+/// @source. A file is as its writer left it at some commit (bcachefs-tools/src/copy_fs.rs): it
+/// writes whole blocks, the last one filled up with zeroes, each write extends the size to its own
+/// end, and the file's real size comes last. So it has its real size, or ends with a block.
+/// Returns the offsets of the walk's reads.
+fn check_unclean(image: &Path, source: &Path) -> Vec<u64> {
     let bytes = std::fs::read(image).unwrap();
     let sb = cast_plain::<SbHead>(&bytes[SB_AT..]).unwrap();
     assert!(!sb.clean(), "unclean: its superblock says clean");
-    let seen = walk(image, Vec::new(), None, &Arc::default(), None)
+    let block = usize::from(sb.block_size.get()) * SECTOR;
+    let reads = Arc::default();
+    let seen = walk(image, Faults::default(), None, &reads, None)
         .unwrap_or_else(|e| panic!("unclean: {e}"));
     assert!(seen.errors.is_empty(), "unclean: {:?}", seen.errors);
     assert_eq!(seen.damage, Damage::default(), "unclean: undamaged");
     assert!(!seen.tree.files.is_empty(), "unclean: no file in it");
+    let mut unfinished = 0;
     for (path, data) in &seen.tree.files {
-        let want = std::fs::read(source.join(&path[1..])).unwrap_or_else(|e| panic!("{path}: {e}"));
-        assert!(want.starts_with(data), "unclean: {path}");
+        let mut want =
+            std::fs::read(source.join(&path[1..])).unwrap_or_else(|e| panic!("{path}: {e}"));
+        if data.len() != want.len() {
+            unfinished += 1;
+            want.resize(want.len().next_multiple_of(block), 0);
+            assert!(
+                data.len().is_multiple_of(block),
+                "unclean: {path}: {} bytes, no size its writer gave it",
+                data.len()
+            );
+            want.truncate(data.len());
+        }
+        assert!(want == *data, "unclean: {path}");
     }
     println!(
-        "damage: unclean: ok: undamaged, {} files, no damage shown",
+        "damage: unclean: ok: undamaged, {} files, {unfinished} of them unfinished, no damage shown",
         seen.tree.files.len()
     );
+    std::mem::take(&mut *reads.lock().unwrap())
+}
+
+/// A superblock that says each kind of error happened once: the errors_v2 section, which a new
+/// filesystem has empty, filled.
+fn with_history(sb: &mut Vec<u8>) {
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let put = |b: &mut [u8], at: usize, n: u32| b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    // A section begins with its length in u64s, then its type.
+    let mut at = size_of::<SbHead>();
+    while word(sb, at + 4) != SbFieldType::errors_v2.0 {
+        at += word(sb, at) as usize * size_of::<u64>();
+    }
+    assert_eq!(word(sb, at), 1, "it has a history");
+    // An entry: 16 bits the kind, 32 the count, 40 the last time, 40 the first.
+    let entries: Vec<u8> = (0..SbErrorId::ALL.len() as u128)
+        .flat_map(|id| (id | 1 << 16 | HISTORY_TIME << 48 | HISTORY_TIME << 88).to_le_bytes())
+        .collect();
+    let more = (entries.len() / size_of::<u64>()) as u32;
+    put(sb, at, 1 + more);
+    // The superblock's own length, `u64s`.
+    let u64s = word(sb, SB_U64S);
+    put(sb, SB_U64S, u64s + more);
+    let after = at + size_of::<u64>();
+    sb.splice(after..after, entries);
 }
 
 /// @image's superblocks with @change made and their checksums made again, as patches.
 fn superblocks(image: &[u8], change: impl Fn(&mut Sb<Unvalidated>)) -> Vec<Patch> {
+    superblocks_with(image, |_| (), change)
+}
+
+/// The same, with @grow first, which may insert whole sections' bytes.
+fn superblocks_with(
+    image: &[u8],
+    grow: impl Fn(&mut Vec<u8>),
+    change: impl Fn(&mut Sb<Unvalidated>),
+) -> Vec<Patch> {
     let layout = &cast_plain::<SbHead>(&image[SB_AT..]).unwrap().layout;
     layout.sb_offset[..layout.nr_superblocks.into()]
         .iter()
         .map(|at| {
             let at = at.get() as usize * SECTOR;
             let len = size_of_val(Sb::<Unvalidated>::from_bytes(&image[at..]).unwrap());
+            let mut grown = image[at..at + len].to_vec();
+            grow(&mut grown);
+            let len = grown.len();
             // The engine's types want their alignment, which a Vec<u8> does not promise.
             let mut room = vec![0u64; len.div_ceil(size_of::<u64>())];
             let bytes = bcachefs_kernel::util::vstructs::plain_bytes_mut(&mut room[..]);
-            bytes[..len].copy_from_slice(&image[at..at + len]);
+            bytes[..len].copy_from_slice(&grown);
             let sb = Sb::<Unvalidated>::from_bytes_mut(bytes).unwrap();
             change(sb);
             sb.csum = sb.checksum();
@@ -420,7 +508,19 @@ impl Rng {
 
 struct Case {
     what: String,
-    patches: Vec<Patch>,
+    faults: Faults,
+}
+
+impl Case {
+    fn patched(what: String, patches: Vec<Patch>) -> Case {
+        Case {
+            what,
+            faults: Faults {
+                patches,
+                ..Faults::default()
+            },
+        }
+    }
 }
 
 /// One bit of @node of @image flipped.
@@ -428,15 +528,57 @@ fn flip(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
     let (from, to) = node.bsets[rng.below(node.bsets.len())];
     let at = from + rng.below(to - from);
     let bit = rng.below(8);
-    Case {
-        what: format!(
+    Case::patched(
+        format!(
             "{} node at {}, byte {}, bit {bit}",
             name(node),
             node.at,
             at - node.at
         ),
-        patches: vec![(at as u64, vec![image[at] ^ 1 << bit])],
-    }
+        vec![(at as u64, vec![image[at] ^ 1 << bit])],
+    )
+}
+
+/// The last bset of @node of @image gone for the engine, a bit of its sequence number flipped, and
+/// before the node is met a read of file data that fails: the last of @reads before it that is
+/// read once and is none of @nodes. None if the node has one bset.
+fn bset_lost(image: &[u8], reads: &[u64], nodes: &[Node], node: &Node) -> Option<Case> {
+    let [_, .., (last, _)] = node.bsets[..] else {
+        return None;
+    };
+    let data = reads[..node.read].iter().rev().find(|&at| {
+        !nodes.iter().any(|n| n.at as u64 == *at) && reads.iter().filter(|r| *r == at).count() == 1
+    })?;
+    // A bset begins with its sequence number, after the checksum.
+    let at = last + size_of::<Csum>();
+    let mut case = Case::patched(
+        format!(
+            "read at {data} fails, {} node at {}, byte {}, bit 0",
+            name(node),
+            node.at,
+            at - node.at
+        ),
+        vec![(at as u64, vec![image[at] ^ 1])],
+    );
+    case.faults.bad.push(*data);
+    Some(case)
+}
+
+/// @node cannot be read: at all, or the first time.
+fn unreadable(node: &Node) -> [Case; 2] {
+    let at = node.at as u64;
+    [(vec![at], vec![], "ever"), (vec![], vec![at], "once")].map(|(bad, bad_once, when)| Case {
+        what: format!(
+            "{} node at {at}, level {}, unreadable {when}",
+            name(node),
+            node.level
+        ),
+        faults: Faults {
+            bad,
+            bad_once,
+            ..Faults::default()
+        },
+    })
 }
 
 /// [`flip`] past the checksum, and the checksum of its bset made again.
@@ -450,29 +592,30 @@ fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
         bytes[..to - from].copy_from_slice(&image[from..to]);
         bytes[at - from] ^= 1 << bit;
         let offset = (from - node.at) as u32;
-        // A flip in the bset's length leaves nothing to sum: another is drawn.
+        // A flip in the bset's length leaves nothing to sum, one to an encryption type no key:
+        // another is drawn.
         let csum = if offset == 0 {
             BtreeNodeFirstEntry::<Unvalidated>::from_bytes(bytes)
                 .ok()
-                .filter(|n| size_of_val(*n) == to - from)
+                .filter(|n| size_of_val(*n) == to - from && !n.keys.csum_type().is_encryption())
                 .map(|n| csum_vstruct(None, n.keys.csum_type(), n.keys.nonce(offset), n))
         } else {
             BtreeNodeEntry::<Unvalidated>::from_bytes(bytes)
                 .ok()
-                .filter(|n| size_of_val(*n) == to - from)
+                .filter(|n| size_of_val(*n) == to - from && !n.keys.csum_type().is_encryption())
                 .map(|n| csum_vstruct(None, n.keys.csum_type(), n.keys.nonce(offset), n))
         };
         let Some(csum) = csum else { continue };
         let sum = [csum.lo.get().to_le_bytes(), csum.hi.get().to_le_bytes()].concat();
-        return Case {
-            what: format!(
+        return Case::patched(
+            format!(
                 "{} node at {}, byte {}, bit {bit}, checksum made again",
                 name(node),
                 node.at,
                 at - node.at
             ),
-            patches: vec![(at as u64, vec![image[at] ^ 1 << bit]), (from as u64, sum)],
-        };
+            vec![(at as u64, vec![image[at] ^ 1 << bit]), (from as u64, sum)],
+        );
     }
 }
 
@@ -480,95 +623,120 @@ fn name(node: &Node) -> &'static str {
     node.btree.name().unwrap_or("?")
 }
 
+/// What a case's faults are to its answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// The disk is damaged: a wrong answer needs that known when it is given.
+    Damaged,
+    /// The disk is sound and a read fails: a wrong answer needs that known when it is given, and
+    /// nothing says damage.
+    Sound,
+}
+
+impl Rule {
+    /// The least a wrong answer must come with.
+    fn needs(self) -> State {
+        match self {
+            Rule::Damaged => State::Damaged,
+            Rule::Sound => State::Unread,
+        }
+    }
+}
+
 /// How a case ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum End {
-    /// The undamaged image's answers, no damage shown.
     Right,
-    /// The undamaged image's answers, damage shown.
+    /// The undamaged image's answers, damage or a failed read shown.
     RightKnown,
     /// No wrong answer, but calls that failed.
     Failed,
     /// It did not open.
     Refused,
-    /// Wrong answers, the damage known when the first was given.
+    /// Wrong answers, each with what the rule needs known.
     WrongKnown,
-    /// Wrong answers, the damage known only later in the walk.
-    WrongKnownLater,
-    /// Wrong answers, the damage not known, but another call failed.
-    WrongFailed,
-    /// Wrong answers and nothing says so.
+    /// A wrong answer, and nothing said so when it was given.
     WrongSilent,
-    /// The time limit.
+    /// A sound disk called damaged.
+    FalseAlarm,
+    /// The time limit, no answer before it wrong without being known.
     Timeout,
     /// The process died, or the engine panicked.
     Crash,
 }
 
-const ENDS: [(End, &str); 10] = [
-    (End::Right, "right"),
-    (End::RightKnown, "right, damage known"),
-    (End::Failed, "a call failed"),
-    (End::Refused, "not opened"),
-    (End::WrongKnown, "wrong, damage known"),
-    (End::WrongKnownLater, "wrong, damage known later"),
-    (End::WrongFailed, "wrong, only a call failed"),
-    (End::WrongSilent, "WRONG AND SILENT"),
-    (End::Timeout, "TIMEOUT"),
-    (End::Crash, "CRASH"),
-];
-
 fn end_text(end: End) -> &'static str {
-    ENDS.iter().find(|(e, _)| *e == end).unwrap().1
+    match end {
+        End::Right => "right",
+        End::RightKnown => "right, but known",
+        End::Failed => "a call failed",
+        End::Refused => "not opened",
+        End::WrongKnown => "wrong, known",
+        End::WrongSilent => "WRONG AND SILENT",
+        End::FalseAlarm => "SOUND, CALLED DAMAGED",
+        End::Timeout => "TIMEOUT",
+        End::Crash => "CRASH",
+    }
 }
 
-/// The child: walks the image undamaged, then a case for each line on stdin, the patches as
-/// `offset=hex` words, and answers each with a line.
+/// What a child tells its parent, each with a state and a note: a wrong answer, then one of the
+/// others as the case ends.
+const WRONG: &str = "wrong";
+const WALKED: &str = "walked";
+const CALL_FAILED: &str = "call failed";
+const REFUSED: &str = "refused";
+const CRASHED: &str = "crashed";
+
+fn tell(what: &str, state: State, note: &str) {
+    let note = note.replace(['\n', '\t'], " ");
+    println!("\n{TO_PARENT}{what}\t{state:?}\t{note}");
+}
+
+/// A line of [`tell`]'s.
+fn told(line: &str) -> (&str, State, &str) {
+    let mut words = line.splitn(3, '\t');
+    let mut word = || words.next().unwrap_or_else(|| panic!("{line}"));
+    let (what, state) = (word(), word());
+    let state = [State::NothingMet, State::Unread, State::Damaged]
+        .into_iter()
+        .find(|s| format!("{s:?}") == state)
+        .unwrap_or_else(|| panic!("{line}"));
+    (what, state, word())
+}
+
+/// The child: walks the image undamaged, then a case for each line on stdin, its faults as
+/// [`faults_text`] writes them.
 fn child(image: &Path) {
     let reads = Arc::default();
-    let base = walk(image, Vec::new(), None, &reads, None)
+    let base = walk(image, Faults::default(), None, &reads, None)
         .unwrap_or_else(|e| panic!("{e}"))
         .tree;
     println!("\n{TO_PARENT}ready");
     for line in std::io::stdin().lines() {
-        let patches = line.unwrap().split(' ').map(parse_patch).collect();
+        let faults = parse_faults(&line.unwrap());
         reads.lock().unwrap().clear();
-        let (end, note) = match walk(image, patches, None, &reads, Some(&base)) {
+        match walk(image, faults, None, &reads, Some(&base)) {
             // A panic in the open; one in a later call ends the walk's own next call.
-            Err(e) if e.contains("poisoned") => (End::Crash, e),
-            Err(e) => (End::Refused, e),
-            Ok(seen) => judge(&seen),
-        };
-        println!(
-            "\n{TO_PARENT}{}\t{}",
-            end_text(end),
-            note.replace(['\n', '\t'], " ")
-        );
-        if end == End::Crash {
-            return;
+            Err(e) if e.contains("poisoned") => {
+                tell(CRASHED, State::NothingMet, &e);
+                return;
+            }
+            Err(e) => tell(REFUSED, State::NothingMet, &e),
+            Ok(seen) => {
+                let what = if seen.errors.is_empty() {
+                    WALKED
+                } else {
+                    CALL_FAILED
+                };
+                tell(what, seen.damage.state(), &note(&seen));
+            }
         }
     }
 }
 
-fn judge(seen: &Seen) -> (End, String) {
-    let known = seen.damage.is_damaged();
-    let end = match (seen.wrong.count, known, seen.errors.is_empty()) {
-        (0, _, false) => End::Failed,
-        (0, true, true) => End::RightKnown,
-        (0, false, true) => End::Right,
-        (_, true, _) if seen.wrong.unknown_then.is_none() => End::WrongKnown,
-        (_, true, _) => End::WrongKnownLater,
-        (_, false, false) => End::WrongFailed,
-        (_, false, true) => End::WrongSilent,
-    };
+/// What failed and what was known at the end of a walk, on one line.
+fn note(seen: &Seen) -> String {
     let mut note = String::new();
-    for wrong in [&seen.wrong.unknown_then, &seen.wrong.first]
-        .into_iter()
-        .flatten()
-        .take(1)
-    {
-        write!(note, "{} wrong: {wrong}; ", seen.wrong.count).unwrap();
-    }
     if let Some(e) = seen.errors.first() {
         write!(note, "{} failed: {e}; ", seen.errors.len()).unwrap();
     }
@@ -577,21 +745,38 @@ fn judge(seen: &Seen) -> (End, String) {
             write!(note, "{}; ", seen.damage.line(origin)).unwrap();
         }
     }
-    (end, note)
+    note
 }
 
-fn patch_text((at, bytes): &Patch) -> String {
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{at}={hex}")
+/// @faults as words: `offset=hex` a patch, `!offset` a place never read, `?offset` one that fails
+/// once.
+fn faults_text(faults: &Faults) -> String {
+    let patches = faults.patches.iter().map(|(at, bytes)| {
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        format!("{at}={hex}")
+    });
+    let bad = faults.bad.iter().map(|at| format!("!{at}"));
+    let once = faults.bad_once.iter().map(|at| format!("?{at}"));
+    patches.chain(bad).chain(once).collect::<Vec<_>>().join(" ")
 }
 
-fn parse_patch(text: &str) -> Patch {
-    let (at, hex) = text.split_once('=').unwrap();
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect();
-    (at.parse().unwrap(), bytes)
+fn parse_faults(line: &str) -> Faults {
+    let mut faults = Faults::default();
+    for word in line.split(' ') {
+        if let Some(at) = word.strip_prefix('!') {
+            faults.bad.push(at.parse().unwrap());
+        } else if let Some(at) = word.strip_prefix('?') {
+            faults.bad_once.push(at.parse().unwrap());
+        } else {
+            let (at, hex) = word.split_once('=').unwrap();
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            faults.patches.push((at.parse().unwrap(), bytes));
+        }
+    }
+    faults
 }
 
 /// A child process for cases on an image, and its answers.
@@ -599,6 +784,8 @@ struct Runner {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
+    /// After a timeout or a crash: of no more use.
+    spent: bool,
 }
 
 impl Runner {
@@ -625,6 +812,7 @@ impl Runner {
             child,
             stdin,
             lines,
+            spent: false,
         };
         let ready = runner.lines.recv_timeout(START_LIMIT);
         assert_eq!(
@@ -636,19 +824,54 @@ impl Runner {
         runner
     }
 
-    /// @case's end; the child is of no more use after a timeout or a crash.
-    fn run(&mut self, case: &Case) -> (End, String) {
-        let words: Vec<String> = case.patches.iter().map(patch_text).collect();
-        writeln!(self.stdin, "{}", words.join(" ")).unwrap();
-        match self.lines.recv_timeout(CASE_LIMIT) {
-            Ok(line) => {
-                let (end, note) = line.split_once('\t').unwrap();
-                let end = ENDS.iter().find(|(_, text)| *text == end).unwrap().0;
-                (end, note.to_string())
-            }
-            Err(RecvTimeoutError::Timeout) => (End::Timeout, format!("over {CASE_LIMIT:?}")),
-            Err(RecvTimeoutError::Disconnected) => (End::Crash, "the process died".into()),
-        }
+    /// @case's end by @rule.
+    fn run(&mut self, case: &Case, rule: Rule) -> (End, String) {
+        writeln!(self.stdin, "{}", faults_text(&case.faults)).unwrap();
+        let limit = Instant::now() + CASE_LIMIT;
+        let mut lowest = State::Damaged;
+        let mut wrong = None;
+        let (end, state, note) = loop {
+            let left = limit.saturating_duration_since(Instant::now());
+            let line = match self.lines.recv_timeout(left) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => {
+                    break (
+                        End::Timeout,
+                        State::NothingMet,
+                        format!("over {CASE_LIMIT:?}"),
+                    );
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    break (End::Crash, State::NothingMet, "the process died".into());
+                }
+            };
+            let (what, state, note) = told(&line);
+            let end = match what {
+                WRONG => {
+                    lowest = state;
+                    wrong = Some(format!("wrong when {state:?}: {note}; "));
+                    continue;
+                }
+                WALKED if state == State::NothingMet => End::Right,
+                WALKED => End::RightKnown,
+                CALL_FAILED => End::Failed,
+                REFUSED => End::Refused,
+                CRASHED => End::Crash,
+                _ => panic!("{line}"),
+            };
+            break (end, state, note.to_string());
+        };
+        self.spent = matches!(end, End::Timeout | End::Crash);
+        let damaged = state == State::Damaged || (wrong.is_some() && lowest == State::Damaged);
+        let end = match end {
+            End::Crash => End::Crash,
+            _ if wrong.is_some() && lowest < rule.needs() => End::WrongSilent,
+            _ if rule == Rule::Sound && damaged => End::FalseAlarm,
+            End::Timeout => End::Timeout,
+            _ if wrong.is_some() => End::WrongKnown,
+            end => end,
+        };
+        (end, wrong.unwrap_or_default() + &note)
     }
 }
 
@@ -664,16 +887,16 @@ impl Drop for Runner {
 
 type Counts = BTreeMap<End, usize>;
 
-/// @cases run on @image and counted, each that is not plainly right or refused printed.
-fn run(name: &str, image: &Path, cases: &[Case], total: &mut Counts) {
+/// @cases run on @image, judged by @rule, printed and counted.
+fn run(name: &str, image: &Path, rule: Rule, cases: &[Case], total: &mut Counts) {
     let start = Instant::now();
     let mut counts = Counts::new();
-    let mut runner = None;
+    let mut runner: Option<Runner> = None;
     for case in cases {
-        let (end, note) = runner.get_or_insert_with(|| Runner::start(image)).run(case);
-        if matches!(end, End::Timeout | End::Crash) {
-            runner = None;
-        }
+        let (end, note) = runner
+            .get_or_insert_with(|| Runner::start(image))
+            .run(case, rule);
+        runner = runner.filter(|r| !r.spent);
         *counts.entry(end).or_default() += 1;
         *total.entry(end).or_default() += 1;
         println!(
@@ -751,9 +974,19 @@ fn main() -> ExitCode {
     }
     let smoke_bytes = std::fs::read(&smoke).unwrap();
     let (unclean, unclean_tree) = at("unclean", "unclean.img");
-    check_unclean(&unclean, &unclean_tree);
+    let unclean_reads = check_unclean(&unclean, &unclean_tree);
+
+    // Errors of long ago are no damage, and do not hide a new one of the same kind: the flips in the
+    // smoke image are made on this too.
+    let history = superblocks_with(&smoke_bytes, with_history, |_| ());
+    let with = "smoke, with a history of every kind of error";
+    undamaged(with, &smoke, history.clone(), &smoke_tree);
 
     let recorded = superblocks(&smoke_bytes, |sb| sb.set_has_errors(true));
+    let recorded = Faults {
+        patches: recorded,
+        ..Faults::default()
+    };
     let seen = walk(&smoke, recorded, None, &Arc::default(), None).unwrap();
     assert!(seen.errors.is_empty(), "{:?}", seen.errors);
     assert!(
@@ -767,10 +1000,10 @@ fn main() -> ExitCode {
     );
 
     let half = smoke_reads.len() / 2;
-    let seen = walk(&smoke, Vec::new(), Some(half), &Arc::default(), None).unwrap();
+    let seen = walk(&smoke, Faults::default(), Some(half), &Arc::default(), None).unwrap();
     assert!(!seen.errors.is_empty(), "unplugged and nothing failed");
-    assert!(!seen.damage.is_damaged(), "unplugged: {:?}", seen.damage);
-    println!("damage: unplugged at read {half}: ok: no damage shown");
+    assert_eq!(seen.damage.state(), State::Unread, "{:?}", seen.damage);
+    println!("damage: unplugged at read {half}: ok: reads failed, no damage shown");
 
     let mut rng = Rng(0);
     let (mut flips, mut sums) = (Counts::new(), Counts::new());
@@ -784,9 +1017,14 @@ fn main() -> ExitCode {
                 .collect()
         };
         let name = format!("smoke {}", name(of[0]));
-        run(&name, &smoke, &pick(SMOKE_FLIPS, flip), &mut flips);
+        let mut cases = pick(SMOKE_FLIPS, flip);
+        for case in &mut cases {
+            case.faults.patches.extend(history.iter().cloned());
+        }
+        run(&name, &smoke, Rule::Damaged, &cases, &mut flips);
         let name = format!("{name}, checksum made again");
-        run(&name, &smoke, &pick(SMOKE_REMADE, remade), &mut sums);
+        let cases = pick(SMOKE_REMADE, remade);
+        run(&name, &smoke, Rule::Damaged, &cases, &mut sums);
     }
     drop(smoke_bytes);
 
@@ -809,41 +1047,72 @@ fn main() -> ExitCode {
         let cases: Vec<Case> = (0..of.len() * LATE_FLIPS)
             .map(|i| flip(&mut rng, &many_bytes, of[i % of.len()]))
             .collect();
-        run(&name, &many, &cases, &mut flips);
+        run(&name, &many, Rule::Damaged, &cases, &mut flips);
     }
+    let cases: Vec<Case> = many_nodes
+        .iter()
+        .filter(|n| n.btree == Btree::dirents && n.level == 0)
+        .filter_map(|n| bset_lost(&many_bytes, &many_reads, &many_nodes, n))
+        .take(LOST_BSETS)
+        .collect();
+    let name = "many dirents, a read of data failed before";
+    run(name, &many, Rule::Damaged, &cases, &mut flips);
+    drop(many_bytes);
+
+    let unclean_bytes = std::fs::read(&unclean).unwrap();
+    let cases: Vec<Case> = nodes(&unclean_bytes, &unclean_reads)
+        .iter()
+        .filter(|n| BTREES.contains(&n.btree))
+        .flat_map(unreadable)
+        .collect();
+    drop(unclean_bytes);
+    let mut unread = Counts::new();
+    let name = "unclean, nodes unreadable";
+    run(name, &unclean, Rule::Sound, &cases, &mut unread);
 
     let n = |counts: &Counts, end| counts.get(&end).copied().unwrap_or(0);
     let mut fail = false;
-    for (end, why) in [
-        (End::WrongSilent, "a wrong answer and nothing said so"),
-        (End::Crash, "a crash"),
+    for (what, counts, bad) in [
+        (
+            "damaged",
+            &flips,
+            &[End::WrongSilent, End::FalseAlarm, End::Crash][..],
+        ),
+        (
+            "sound, a read failed",
+            &unread,
+            &[End::WrongSilent, End::FalseAlarm, End::Crash],
+        ),
+        ("checksum made again", &sums, &[End::Crash]),
     ] {
-        if n(&flips, end) > 0 {
-            println!("damage: FAIL: {} times {why}", n(&flips, end));
+        for &end in bad.iter().filter(|end| n(counts, **end) > 0) {
+            println!(
+                "damage: FAIL: {what}: {} times {}",
+                n(counts, end),
+                end_text(end)
+            );
             fail = true;
         }
     }
-    if n(&flips, End::WrongKnown) == 0 {
-        println!("damage: FAIL: no flip gave a wrong answer with the damage known: nothing tested");
-        fail = true;
-    }
-    if n(&sums, End::Crash) > 0 {
-        println!(
-            "damage: FAIL: {} crashes, checksum made again",
-            n(&sums, End::Crash)
-        );
-        fail = true;
+    for (what, counts) in [("damaged", &flips), ("sound, a read failed", &unread)] {
+        if n(counts, End::WrongKnown) == 0 {
+            println!("damage: FAIL: {what}: no answer was wrong: nothing tested");
+            fail = true;
+        }
     }
     if fail {
         return ExitCode::FAILURE;
     }
     println!(
-        "damage: rule: ok: {} flips, {} wrong answers, each with the damage known or a call \
-         failed; {} timeouts; checksum made again (not judged): {} cases, {} wrong and silent, \
-         {} timeouts",
+        "damage: rule: ok: {} cases of damage, {} with wrong answers, the damage known at each; \
+         {} of a sound disk with failed reads, {} with wrong answers, the failure known at each, \
+         none called damaged; {} timeouts; checksum made again (not judged): {} cases, {} wrong \
+         and silent, {} timeouts",
         flips.values().sum::<usize>(),
-        n(&flips, End::WrongKnown) + n(&flips, End::WrongKnownLater) + n(&flips, End::WrongFailed),
-        n(&flips, End::Timeout),
+        n(&flips, End::WrongKnown),
+        unread.values().sum::<usize>(),
+        n(&unread, End::WrongKnown),
+        n(&flips, End::Timeout) + n(&unread, End::Timeout),
         sums.values().sum::<usize>(),
         n(&sums, End::WrongSilent),
         n(&sums, End::Timeout)

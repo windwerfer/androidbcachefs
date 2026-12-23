@@ -147,7 +147,7 @@ was read (checksum error). So the word on the screen is not "clean" alone.
 | **Not unplugged cleanly** · "Recent changes are read from the journal; nothing is written to the disk." | `clean` is not set | `SbFlags0.clean` (`bcachefs-tools/fs/format.rs`; a hint, says its comment) |
 | **A check is due** · "Run a check on a Linux computer." | recovery passes are requested | ext section, `recovery_passes_required`. Can also follow a version change, so it is not called damage |
 | **Damage recorded** | `has_errors`, `has_topology_errors`, or trees with lost data | `SbFlags0`; ext section, `btrees_lost_data` |
-| **Damage found while reading** | the engine met an inconsistency, or a checksum error, since the plug-in, also when every call succeeded (E3, gap G38) | `api::damage`: the engine's error counts above those the disk had before the open, the btrees it marked lost since, and `Fs.flags` (`error`, `topology_error`, `errors_not_fixed`). The flags and failed calls alone miss most of it |
+| **Damage found while reading** | the engine met an inconsistency, or a checksum error, since the plug-in, also when every call succeeded (E3, gap G38) | `api::damage`: the engine's error counts, which start at none at the open, the btrees it marked lost since, and `Fs.flags` (`error`, `topology_error`, `errors_not_fixed`). The flags and failed calls alone miss most of it |
 | **Cannot be opened** and the reason | the superblock is readable, the open fails | the error of `open_engine` |
 | **Locked (encrypted)** beside any of the above | needs a passphrase | as today; state from the superblock only |
 

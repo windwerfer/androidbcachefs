@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Whether the engine met damage on an open volume (docs/gaps.md G38). The engine drops or accepts
-//! damaged btree data in memory and its reads go on with success, so its answers do not say it.
-//! What does: its error counts by kind, each check of a btree node that fails among them, which
-//! stay when the node leaves the cache and are compared here with those the disk had before the
-//! open; the btrees it flagged as having lost data; and the filesystem's error flags.
+//! Whether the answers of an open volume can be trusted (docs/gaps.md G38). The engine drops or
+//! accepts damaged btree data in memory, goes on without what it could not read, and its reads
+//! succeed, so its answers do not say it. What does: its error counts by kind, each check of a
+//! btree node that fails among them, which stay when the node leaves the cache; the btrees it
+//! flagged as having lost data, compared with those the disk named before the open; the
+//! filesystem's error flags; and whether a read of a device failed, which the engine does not
+//! always count (a journal bucket's header, journal/read.rs `peek_bucket`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{BTREE_ID_NR_MAX, Btree, Sb, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
-use bcachefs_kernel::sb::errors_format::{SbErrorId, SbFieldErrors, SbFieldErrorsV2};
+use bcachefs_kernel::os::block_source::{BlockSource, NamedSource, SourceError};
+use bcachefs_kernel::sb::counters_format::PersistentCounter;
+use bcachefs_kernel::sb::errors_format::SbErrorId;
 use bcachefs_kernel::sb::members::sb_member;
 use bcachefs_kernel::sb::members_format::MemberErrorType;
 use bcachefs_kernel::util::Printbuf;
 
-/// One thing known of the damage, for the log.
+/// One thing known, for the log.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sign {
     /// The btree of this name lost data: keys, a node or its root.
@@ -27,6 +33,8 @@ pub enum Sign {
     Error(&'static str),
     /// The filesystem's error flag of this name.
     Flag(&'static str),
+    /// A read of a device failed.
+    ReadFailed,
 }
 
 impl fmt::Display for Sign {
@@ -35,6 +43,7 @@ impl fmt::Display for Sign {
             Sign::LostBtree(name) => write!(f, "btree {name} lost data"),
             Sign::Error(name) => write!(f, "error {name}"),
             Sign::Flag(name) => write!(f, "flag {name}"),
+            Sign::ReadFailed => f.write_str("a read failed"),
         }
     }
 }
@@ -46,8 +55,8 @@ pub enum Origin {
     Recorded,
     /// Met since the open.
     Found,
-    /// Met since the open, but after a read of the device failed, which explains it: a cable or an
-    /// unplugged device. Not damage.
+    /// Met since the open, and a failed read of the device explains it: a cable, an unplugged
+    /// device or a bad sector. Not known to be damage.
     Unread,
 }
 
@@ -56,9 +65,21 @@ impl fmt::Display for Origin {
         f.write_str(match self {
             Origin::Recorded => "damage recorded on the disk before the open",
             Origin::Found => "damage found while reading",
-            Origin::Unread => "not read, the device failed",
+            Origin::Unread => "a read of the device failed, answers may be wrong",
         })
     }
+}
+
+/// What the answers of a volume are worth, those given and those to come. From [`State::Unread`]
+/// on, a call that succeeded may still be wrong: rows missing, zeroes for bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    /// Nothing met. Not a promise that the disk is healthy: what no call has read is not known.
+    NothingMet,
+    /// Something could not be read. The disk itself may be sound.
+    Unread,
+    /// The disk is damaged: recorded or found.
+    Damaged,
 }
 
 /// What is known of a volume's damage. A sign once in it stays, under its first origin.
@@ -68,9 +89,14 @@ pub struct Damage {
 }
 
 impl Damage {
-    /// Whether there is damage: recorded or found.
-    pub fn is_damaged(&self) -> bool {
-        self.has(Origin::Recorded) || self.has(Origin::Found)
+    pub fn state(&self) -> State {
+        if self.has(Origin::Recorded) || self.has(Origin::Found) {
+            State::Damaged
+        } else if self.has(Origin::Unread) {
+            State::Unread
+        } else {
+            State::NothingMet
+        }
     }
 
     /// Whether a sign came from @origin.
@@ -104,12 +130,9 @@ impl Damage {
                 continue;
             }
             let origin = match &sign {
-                Sign::Error(name) if IO_ERRORS.iter().any(|p| name.starts_with(p)) => {
-                    Origin::Unread
-                }
-                Sign::Error(name) if CONTENT_ERRORS.iter().any(|p| name.starts_with(p)) => {
-                    Origin::Found
-                }
+                Sign::ReadFailed => Origin::Unread,
+                Sign::Error(name) if is_device_error(name) => Origin::Unread,
+                Sign::Error(name) if is_content_error(name) => Origin::Found,
                 _ if read_failed => Origin::Unread,
                 _ => Origin::Found,
             };
@@ -125,25 +148,132 @@ const NOT_DAMAGE: [SbErrorId; 2] = [
     SbErrorId::compression_type_not_marked_in_sb,
 ];
 
-/// How the names of the errors start that a device's failure to read makes, never damage.
-const IO_ERRORS: [&str; 3] = ["blk_sts_", "data_read_io_err", "data_lost_device_removed"];
+/// The kinds of error that only bytes a device did deliver make: damage, also after another read
+/// failed. Decided for each kind the engine had at the pin of 2026-12-23, by where it is raised:
+/// - a btree node's own checks (btree/read.rs, btree/validate.rs), of what it holds;
+/// - a journal entry's (journal/validate.rs), and a key's (each type's `validate`);
+/// - a data extent's checksum, and its decompression with a checksum that fits.
+///
+/// Any other kind may follow from a failed read, and is damage only if none failed:
+/// - the wrong node at a place (`btree_node_bad_magic`, `_seq`, `_btree`, `_level`, `_min_key`,
+///   `_max_key`, `bset_bad_seq`): the journal's newest entries unread, the pointers before them
+///   are used, whose nodes may be freed and written over since;
+/// - a bset of a journal entry that was never finished (`bset_blacklisted_journal_seq`,
+///   `first_bset_...`) or of another version than the superblock's (`btree_node_bset_older_...`,
+///   `_newer_...`): sound, met when the scan for btree nodes finds a node its parent or root was
+///   unread for;
+/// - what the recovery passes and the triggers compare between btrees (missing, wrong, stale,
+///   unreachable), lost roots and nodes, missing journal entries, `data_read_io_err`;
+/// - kinds this list shares with such a check, as `snapshot_state_bad`.
+const CONTENT_ERRORS: &str = "
+    bset_unknown_csum bset_bad_csum bset_past_end_of_btree_node bset_wrong_sector_offset
+    bset_empty btree_node_data_missing btree_node_bset_after_end btree_node_unsupported_version
+    btree_node_bad_format btree_node_bkey_past_bset_end btree_node_bkey_bad_format
+    btree_node_bkey_bad_u64s btree_node_bkey_out_of_order
+    jset_unsupported_version jset_unknown_csum jset_last_seq_newer_than_seq jset_past_bucket_end
+    journal_entry_past_jset_end journal_entry_bkey_u64s_0 journal_entry_bkey_past_end
+    journal_entry_bkey_bad_format journal_entry_btree_root_bad_size
+    journal_entry_blacklist_bad_size journal_entry_blacklist_v2_bad_size
+    journal_entry_blacklist_v2_start_past_end journal_entry_usage_bad_size
+    journal_entry_data_usage_bad_size journal_entry_clock_bad_size journal_entry_clock_bad_rw
+    journal_entry_dev_usage_bad_size journal_entry_dev_usage_bad_pad
+    journal_entry_rewind_limit_bad_size journal_entry_rewind_bad_size
+    journal_entry_datetime_bad_size journal_entry_btree_root_bad_level
+    bkey_u64s_too_small bkey_invalid_type_for_btree bkey_extent_size_zero
+    bkey_extent_size_greater_than_offset bkey_size_nonzero bkey_snapshot_nonzero
+    bkey_snapshot_zero bkey_at_pos_max bkey_before_start_of_btree_node
+    bkey_after_end_of_btree_node bkey_val_size_nonzero bkey_val_size_too_small
+    alloc_v1_val_size_bad alloc_v2_unpack_error alloc_v3_unpack_error alloc_v4_val_size_bad
+    alloc_key_data_type_bad alloc_key_empty_but_have_data alloc_key_dirty_sectors_0
+    alloc_key_cached_inconsistency bucket_gens_val_size_bad backpointer_level_bad
+    backpointer_dev_bad lru_entry_at_time_0 btree_ptr_val_too_big btree_ptr_v2_val_too_big
+    btree_ptr_has_non_ptr extent_ptrs_invalid_entry extent_ptrs_no_ptrs extent_ptrs_too_many_ptrs
+    extent_ptrs_redundant_crc extent_ptrs_redundant_stripe extent_ptrs_unwritten
+    extent_ptrs_written_and_unwritten extent_reconcile_bad_pending extent_reconcile_bad_hipri
+    extent_reconcile_bad_replicas ptr_after_last_bucket ptr_before_first_bucket
+    ptr_spans_multiple_buckets ptr_cached_and_erasure_coded ptr_crc_uncompressed_size_too_small
+    ptr_crc_uncompressed_size_too_big ptr_crc_uncompressed_size_mismatch
+    ptr_crc_csum_type_unknown ptr_crc_compression_type_unknown ptr_crc_redundant
+    ptr_crc_nonce_mismatch ptr_stripe_redundant extent_flags_not_at_start
+    reservation_key_nr_replicas_invalid reflink_v_pos_bad stripe_pos_bad stripe_val_size_bad
+    stripe_csum_granularity_bad stripe_sectors_zero snapshot_tree_pos_bad snapshot_pos_bad
+    snapshot_parent_bad snapshot_children_not_normalized snapshot_child_duplicate
+    snapshot_child_bad snapshot_skiplist_not_normalized snapshot_skiplist_bad
+    snapshot_pad_nonzero subvol_pos_bad subvol_pad_nonzero inode_pos_inode_nonzero
+    inode_pos_blockdev_range inode_alloc_cursor_inode_bad inode_str_hash_invalid
+    inode_v3_fields_start_bad dirent_empty_name dirent_val_too_big dirent_name_too_long
+    dirent_name_embedded_nul dirent_name_dot_or_dotdot dirent_name_has_slash dirent_to_itself
+    quota_type_invalid xattr_val_size_too_small xattr_val_size_too_big xattr_invalid_type
+    xattr_name_invalid_chars reflink_p_front_pad_bad btree_ptr_v2_min_key_bad
+    btree_ptr_v2_written_0 subvol_snapshot_bad subvol_inode_bad alloc_key_io_time_bad
+    accounting_key_junk_at_end accounting_key_replicas_nr_devs_0
+    accounting_key_replicas_nr_required_bad accounting_key_replicas_devs_unsorted
+    accounting_key_version_0 accounting_key_nr_counters_wrong dirent_cf_name_too_big
+    dirent_stray_data_after_cf_name damage_entries_bad extent_ptrs_entry_past_end
+    accounting_key_replicas_past_end alloc_v4_inline_backpointers inline_data_csum_type_bad
+    reflink_p_idx_bad
+    data_read_csum_err_recovered data_read_csum_err
+    data_decompress_err_exceeded_max_encoded_extent data_decompress_err_lz4_old
+    data_decompress_err_lz4 data_decompress_err_gzip data_decompress_err_gzip_size_mismatch
+    data_decompress_err_zstd_src_len_bad data_decompress_err_zstd_size_mismatch
+    data_decompress_err_zstd_corruption_detected data_decompress_err_zstd_checksum_wrong
+    data_decompress_err_zstd_prefix_unknown data_decompress_err_zstd_src_size_wrong
+    data_decompress_err_zstd_dst_size_too_small data_decompress_err_zstd_unknown
+    data_decompress_err_unknown
+";
 
-/// How the names of the errors start that only bytes a device did deliver make: damage, also after
-/// another read failed. Any other may follow from what could not be read.
-const CONTENT_ERRORS: [&str; 5] = [
-    "bset_",
-    "btree_node_bad_",
-    "btree_node_bkey_",
-    "data_read_csum_err",
-    "data_decompress_err",
-];
+fn is_content_error(name: &str) -> bool {
+    CONTENT_ERRORS.split_whitespace().any(|n| n == name)
+}
+
+/// The kinds that say a device failed to read: what the block layer answered, or that the device
+/// was removed. Never damage by themselves.
+fn is_device_error(name: &str) -> bool {
+    name.starts_with("blk_sts_") || name == "data_lost_device_removed"
+}
+
+/// A block source whose failed reads are noted in @failed.
+struct Noted {
+    source: Arc<dyn BlockSource>,
+    failed: Arc<AtomicBool>,
+}
+
+impl BlockSource for Noted {
+    fn size(&self) -> u64 {
+        self.source.size()
+    }
+
+    fn logical_block_size(&self) -> u32 {
+        self.source.logical_block_size()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError> {
+        let read = self.source.read_at(offset, buf);
+        // A range outside the device is a wrong pointer, not a failure of the device.
+        if !matches!(read, Ok(()) | Err(SourceError::OutOfRange { .. })) {
+            self.failed.store(true, Relaxed);
+        }
+        read
+    }
+}
+
+/// @devs, and what says whether a read of one has failed.
+pub(crate) fn noted(devs: &[NamedSource]) -> (Vec<NamedSource>, Arc<AtomicBool>) {
+    let failed = Arc::new(AtomicBool::new(false));
+    let noted = devs.iter().map(|dev| NamedSource {
+        name: dev.name.clone(),
+        source: Arc::new(Noted {
+            source: Arc::clone(&dev.source),
+            failed: Arc::clone(&failed),
+        }),
+    });
+    (noted.collect(), failed)
+}
 
 /// What the superblock said before the open changed the engine's copy of it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Before {
     seq: u64,
-    /// How often each kind of error had happened, ever: history, not damage.
-    errors: BTreeMap<&'static str, u64>,
     /// The failed reads of each member, ever.
     read_errors: Vec<u64>,
     /// The damage it says it has.
@@ -171,22 +301,6 @@ impl Before {
     }
 
     pub(crate) fn of(sb: &Sb) -> Before {
-        let mut errors = BTreeMap::new();
-        let mut count = |id: SbErrorId, nr: u64| {
-            if let Some(name) = id.name() {
-                *errors.entry(name).or_default() += nr;
-            }
-        };
-        // Both sections, which the engine adds up (sb/errors.rs, to_cpu).
-        for e in sb
-            .field::<SbFieldErrorsV2>()
-            .map_or(&[][..], |f| &f.entries)
-        {
-            count(e.v.id(), e.v.nr().into());
-        }
-        for e in sb.field::<SbFieldErrors>().map_or(&[][..], |f| &f.entries) {
-            count(e.v.id(), e.v.nr());
-        }
         let read = MemberErrorType::read.0 as usize;
         let mut recorded = BTreeSet::new();
         if let Some(ext) = sb.field::<SbFieldExt>() {
@@ -201,7 +315,6 @@ impl Before {
         }
         Before {
             seq: sb.seq.get(),
-            errors,
             read_errors: (0..u32::from(sb.nr_devices))
                 .map(|i| sb_member(sb, i).map_or(0, |m| m.errors[read].get()))
                 .collect(),
@@ -210,29 +323,39 @@ impl Before {
     }
 }
 
-/// The engine's error counts, from its own text: `Fs::errors` is not public.
-/// A line is the error's name, its count and two times; one whose name this engine does not know
-/// is the disk's, and is skipped.
-fn parse_counts(text: &str) -> impl Iterator<Item = (&str, u64)> {
+/// The kinds in the engine's error counts, from its own text: `Fs::errors` is not public.
+/// A line is the error's name, its count and two times.
+fn counted(text: &str) -> impl Iterator<Item = SbErrorId> {
     text.lines().filter_map(|line| {
-        let mut words = line.split_whitespace();
-        Some((words.next()?, words.next()?.parse().ok()?))
+        let name = line.split_whitespace().next()?;
+        let mut ids = SbErrorId::ALL.iter();
+        ids.find(|id| id.name() == Some(name)).copied()
     })
 }
 
 /// The watch over an open volume's damage.
 pub(crate) struct Watch {
     before: Before,
+    /// Whether a read of one of its block sources failed; none if the engine opened a path itself,
+    /// whose own counts of failed reads are asked then.
+    failed: Option<Arc<AtomicBool>>,
+    /// How many errors the engine had thrown when its counts were last read.
+    thrown: Option<u64>,
     damage: Damage,
 }
 
 impl Watch {
-    pub(crate) fn new(before: Before) -> Watch {
+    pub(crate) fn new(before: Before, failed: Option<Arc<AtomicBool>>) -> Watch {
         let mut damage = Damage::default();
         for sign in &before.recorded {
             damage.add(sign.clone(), Origin::Recorded);
         }
-        Watch { before, damage }
+        Watch {
+            before,
+            failed,
+            thrown: None,
+            damage,
+        }
     }
 
     pub(crate) fn damage(&self) -> &Damage {
@@ -251,31 +374,49 @@ impl Watch {
                 now.insert(Sign::Flag(name));
             }
         }
-        let mut text = Printbuf::new();
-        fs.errors_to_text(&mut text);
-        for (name, nr) in parse_counts(text.as_str()) {
-            let Some(name) = SbErrorId::ALL
-                .iter()
-                .filter(|id| !NOT_DAMAGE.contains(id))
-                .filter_map(|id| id.name())
-                .find(|n| *n == name)
-            else {
-                continue;
-            };
-            if nr > self.before.errors.get(name).copied().unwrap_or(0) {
-                now.insert(Sign::Error(name));
-            }
+        // The counts are text, a line for each kind of error met. A check that fails throws an error
+        // once it is counted, or before the call that met it returns, so they are read only when one
+        // was thrown since; the number is taken first, for what comes meanwhile.
+        let thrown = fs.counter_read(PersistentCounter::error_throw);
+        if self.thrown.replace(thrown) != Some(thrown) {
+            now.extend(new_errors(fs));
         }
-        let read_failed = fs.members().any(|ca| {
-            let before = self.before.read_errors.get(usize::from(ca.dev_idx));
-            ca.errors[MemberErrorType::read].load(Relaxed) as u64 > before.copied().unwrap_or(0)
-        });
+        // Last: a failed read comes before its signs.
+        let read_failed = self.read_failed(fs);
+        if read_failed {
+            now.insert(Sign::ReadFailed);
+        }
         self.damage.merge(&self.before.recorded, now, read_failed);
     }
+
+    fn read_failed(&self, fs: &Fs) -> bool {
+        match &self.failed {
+            Some(failed) => failed.load(Relaxed),
+            None => fs.members().any(|ca| {
+                let before = self.before.read_errors.get(usize::from(ca.dev_idx));
+                ca.errors[MemberErrorType::read].load(Relaxed) as u64 > before.copied().unwrap_or(0)
+            }),
+        }
+    }
+}
+
+/// The kinds of error the engine met since the open. Its counts start at none: at this pin nothing
+/// loads those of the superblock, the disk's history (sb/io.rs, `sb_to_fs`), so there is none to
+/// take off. The damage test opens a disk with a history: were it loaded, that would show it as
+/// damage.
+fn new_errors(fs: &Fs) -> Vec<Sign> {
+    let mut text = Printbuf::new();
+    fs.errors_to_text(&mut text);
+    counted(text.as_str())
+        .filter(|id| !NOT_DAMAGE.contains(id))
+        .filter_map(|id| id.name().map(Sign::Error))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use bcachefs_kernel::os::block_source::check_range;
+
     use super::*;
 
     fn set(signs: &[Sign]) -> BTreeSet<Sign> {
@@ -285,11 +426,13 @@ mod tests {
     #[test]
     fn what_the_disk_said_is_recorded_and_what_came_since_is_found() {
         let lost = Sign::LostBtree("inodes");
-        let mut watch = Watch::new(Before {
+        let before = Before {
             recorded: set(std::slice::from_ref(&lost)),
             ..Before::default()
-        });
-        assert!(watch.damage().is_damaged() && !watch.damage().has(Origin::Found));
+        };
+        let mut watch = Watch::new(before, None);
+        assert_eq!(watch.damage().state(), State::Damaged);
+        assert!(!watch.damage().has(Origin::Found));
         let csum = Sign::Error("bset_bad_csum");
         let recorded = watch.before.recorded.clone();
         watch
@@ -306,51 +449,99 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_read_is_not_damage_and_damage_stays() {
+    fn a_failed_read_is_neither_nothing_nor_damage_and_damage_stays() {
         let lost = Sign::LostBtree("extents");
         let flag = Sign::Flag("error");
         let io = Sign::Error("blk_sts_removed");
-        let csum = Sign::Error("bset_bad_csum");
+        let missing = Sign::Error("btree_node_data_missing");
+        let blacklisted = Sign::Error("bset_blacklisted_journal_seq");
+        let failed = Sign::ReadFailed;
         let mut damage = Damage::default();
-        assert!(!damage.is_damaged());
-        damage.merge(&set(&[]), set(std::slice::from_ref(&io)), false);
-        assert!(!damage.is_damaged() && damage.has(Origin::Unread));
-        // Unplugged: the engine flags the btrees it could not read.
+        assert_eq!(damage.state(), State::NothingMet);
+        damage.merge(&set(&[]), set(std::slice::from_ref(&failed)), true);
+        assert_eq!(damage.state(), State::Unread);
+        // The engine flags the btrees it could not read, and scans for their nodes.
         damage.merge(&set(&[]), set(&[lost.clone(), io.clone()]), true);
-        assert!(!damage.is_damaged());
-        // Bytes the device did deliver, with a wrong checksum.
-        damage.merge(&set(&[]), set(&[csum.clone(), io.clone()]), true);
-        assert_eq!(damage.signs(Origin::Found).collect::<Vec<_>>(), [&csum]);
+        damage.merge(&set(&[]), set(&[blacklisted, failed]), true);
+        assert_eq!(damage.state(), State::Unread);
+        // Bytes the device did deliver, that are not what was written.
+        damage.merge(&set(&[]), set(&[missing.clone(), io.clone()]), true);
+        assert_eq!(damage.state(), State::Damaged);
+        assert_eq!(damage.signs(Origin::Found).collect::<Vec<_>>(), [&missing]);
         assert!(
-            damage
-                .line(Origin::Unread)
-                .ends_with("error blk_sts_removed")
+            damage.line(Origin::Unread).ends_with(
+                "error blk_sts_removed, error bset_blacklisted_journal_seq, a read failed"
+            )
         );
 
         let mut damage = Damage::default();
+        damage.merge(&set(&[]), set(std::slice::from_ref(&io)), false);
+        assert_eq!(damage.state(), State::Unread);
         damage.merge(&set(&[]), set(std::slice::from_ref(&flag)), false);
         damage.merge(&set(&[]), set(&[flag.clone(), lost]), true);
         assert_eq!(damage.signs(Origin::Found).collect::<Vec<_>>(), [&flag]);
     }
 
+    /// Fails reads at 4096, and those outside it as a source does.
+    struct Bad;
+
+    impl BlockSource for Bad {
+        fn size(&self) -> u64 {
+            8192
+        }
+
+        fn logical_block_size(&self) -> u32 {
+            512
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError> {
+            check_range(self.size(), offset, buf.len())?;
+            if offset == 4096 {
+                return Err(SourceError::Timeout);
+            }
+            Ok(())
+        }
+    }
+
     #[test]
-    fn the_engines_text_is_read_by_name_and_count() {
+    fn a_sources_failed_read_is_noted_and_one_outside_it_is_not() {
+        let dev = NamedSource {
+            name: c"bad".into(),
+            source: Arc::new(Bad),
+        };
+        let (devs, failed) = noted(&[dev]);
+        let source = &devs[0].source;
+        assert_eq!((source.size(), source.logical_block_size()), (8192, 512));
+        let mut buf = [0; 512];
+        assert!(source.read_at(0, &mut buf).is_ok());
+        assert!(source.read_at(8192, &mut buf).is_err());
+        assert!(!failed.load(Relaxed));
+        assert_eq!(source.read_at(4096, &mut buf), Err(SourceError::Timeout));
+        assert!(source.read_at(0, &mut buf).is_ok() && failed.load(Relaxed));
+    }
+
+    #[test]
+    fn every_kind_of_error_is_decided() {
+        // A new kind at a new pin: decide it (CONTENT_ERRORS), then change the number.
+        assert_eq!(SbErrorId::ALL.len(), 448);
+        for name in CONTENT_ERRORS.split_whitespace() {
+            assert!(
+                SbErrorId::ALL.iter().any(|id| id.name() == Some(name)),
+                "{name}: no error of the engine"
+            );
+            assert!(!is_device_error(name), "{name}: in both lists");
+        }
+    }
+
+    #[test]
+    fn the_engines_text_is_read_by_name() {
         let text = "bset_bad_csum            12   2026-12-22 10:00:00  2026-12-22 10:00:01\n\
                     (unknown error 999)      3    2026-12-22 10:00:00  2026-12-22 10:00:01\n";
         assert_eq!(
-            parse_counts(text).collect::<Vec<_>>(),
-            [("bset_bad_csum", 12)]
+            counted(text).collect::<Vec<_>>(),
+            [SbErrorId::bset_bad_csum]
         );
-        assert_eq!(parse_counts("").count(), 0);
-        for name in IO_ERRORS.iter().chain(&CONTENT_ERRORS) {
-            assert!(
-                SbErrorId::ALL
-                    .iter()
-                    .filter_map(|id| id.name())
-                    .any(|n| n.starts_with(name)),
-                "{name}: no error of the engine starts so"
-            );
-        }
+        assert_eq!(counted("").count(), 0);
         assert_eq!(btree_name(BTREE_ID_NR_MAX), "(unknown)");
     }
 }

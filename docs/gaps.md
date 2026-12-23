@@ -176,7 +176,7 @@ Withdrawn: it concerned tooling outside this repository.
   (the walk keeps the directories it has seen and stops at 256 levels). A checksummed image cannot be edited that way without
   recomputing the btree node's checksum, so the smoke image itself is not used.
 - Single flipped bits in the dirents, inodes and extents nodes are tested since 2026-12-22
-  (`tools/app/rust/tests/damage.rs`, G38). Damaged interior nodes, other btrees, file data, more than
+  (`tools/app/rust/tests/damage.rs`, G38), and since 2026-12-23 such nodes unreadable. Damaged interior nodes, other btrees, file data, more than
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
@@ -442,17 +442,19 @@ Withdrawn: it concerned tooling outside this repository.
   a node with a wrong checksum when there is no other copy, and answers with success: files are missing
   or full of zeroes. What the app does with it ([decision](agents/decisions.md), 2026-12-22: by default the
   read fails) is not built; until then it is one warning in the log.
-- **What is detected** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
-  looked at after the open and after every call):
-  - *recorded on the disk*: the superblock, as read before the open, has an error flag or names a
-    btree that lost data;
-  - *found while reading*: an error count above the disk's own at the open, a btree marked lost, or
-    an error flag. The engine counts every failed check of a node, so the sign stays when the node
-    leaves the cache;
-  - *unread*: the same signs after a failed device read, unless only delivered bytes can cause them.
-    Not damage: a cable or an unplugged stick.
-- **The rule holds in the test:** no wrong answer from a flipped bit without a known damage or an error
-  ([works](works.md#host-smoke-test)).
+- **What is known** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
+  looked at after the open and after every call). `Damage::state()` is one of three, and from *unread* on an
+  answer that came with success may be wrong:
+  - *nothing met*;
+  - *unread*: a read of the device failed, noted at the block source, and nothing says damage. The disk may be
+    sound (a cable, an unplugged stick) or have a bad sector; what the engine then lacks it leaves out or reads as
+    zeroes. Also when only one file's data could not be read, whose call failed itself: the state does not tell;
+  - *damaged*: recorded on the disk (the superblock, as read before the open, has an error flag or names a btree
+    that lost data), or found while reading (an error counted since the open, a btree marked lost, an error flag). The engine counts every failed check of a node, so the sign stays when the node leaves the
+    cache. After a failed read only the kinds that bytes which did arrive can cause are damage (a list, decided
+    for each of the 448 kinds of this pin).
+- **The rule holds in the test:** an answer, a listing or a piece of a file, is judged when it is given: if it is
+  wrong, the damage, or on a sound disk the failed read, is known by then ([works](works.md#host-smoke-test)).
 - **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
   keys that make no sense are noticed. The test makes the checksum again after a flip and counts these
   cases without judging them. Silent ones, 3 of 60 on one image and 4 of 60 on another: a row of
@@ -460,6 +462,8 @@ Withdrawn: it concerned tooling outside this repository.
   root folder missing (dirents, byte 1265, bit 5; the second image only); `/large-5m.bin` with wrong
   bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do this; a
   fault in the writer's memory can.
+- **Not detected without metadata checksums** (`--metadata_checksum=none`, not the default): a plain flip can do the
+  same. 1 of 104 flips was silent: `/large-5m.bin` wrong, bit 0 of byte 1525 of an extents node.
 - **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
   btree: the disk opens as an empty folder and the engine records nothing, so there is no sign. E10, a
   root relabelled as an unused btree, panics: there is no state to ask. E9, an endless walk: the call
@@ -470,8 +474,12 @@ Withdrawn: it concerned tooling outside this repository.
   - a damaged journal entry: the engine adds it to the device's checksum counter, as it does for the
     torn entry of a normal unplug, so that counter is not used;
   - a superblock read from its backup copy;
-  - an error of a kind the superblock tells the engine to be silent about (`errors_silent`, set by some
-    version changes): the engine drops the key without counting it. Read in the code, not tested.
+  - an error of a kind the superblock tells the engine to be silent about (`errors_silent`, set by some version
+    changes) is not counted. The btree is still marked lost when the engine drops a key from a node, so that damage is
+    known: with every kind silenced, 280 flips under a fitting checksum gave the same 15 silent wrong answers
+    as without.
+  - with an image opened by its path (`open_engine_path`, tools only), a failed read of a journal bucket's header,
+    which the engine swallows without counting it (`journal/read.rs`, `peek_bucket`). The app opens block sources.
 - **"Found" can also be an inconsistency that harmed no answer here:** in the test many cases have the
   damage known and every answer right.
 - **Not tested:** the kinds of damage G14 lists, and a filesystem over several devices (G32).

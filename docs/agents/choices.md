@@ -5,6 +5,25 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-23: taken by session e3-fix (the review of the damage detector, G38)
+
+- **`Damage::state()` with three values replaces `is_damaged()`:** nothing met, unread, damaged. A yes or no hid that
+  answers can be wrong after a failed read (377 files of zeroes, no call failed). For rule R1 a caller asks for
+  "nothing met"; the words differ, since an unread disk may be sound.
+- **Failed reads are noted at the block source,** not taken from the engine's counter, which misses a journal bucket's
+  header. Any failed read counts, also one that only made its own call fail: which answers it touched is not
+  known. The price: one bad sector in one file puts the whole disk in "unread" until it is closed.
+- **A list of names, not prefixes, says which errors are damage after a failed read,** and a test holds the number of
+  the engine's kinds: a moved pin with a new kind fails until it is decided. This replaces the prefixes of
+  2026-12-22. When in doubt a kind is "unread", never "nothing".
+- **The error counts are read only when the engine threw an error since** (`error_throw`), as their text grows with the
+  disk's history. The btrees' and the filesystem's flags and the failed reads are looked at every time.
+- **The counts are not compared with the superblock's any more:** the engine starts them at none (nothing loads the
+  section at this pin), so a new error of a kind in the disk's history was missed. This replaces the comparison of
+  2026-12-22. The test runs on a disk with a history of every kind: a pin that loads them fails there.
+- **The test judges each answer when it is given,** by the state at that moment; it no longer counts another failed call,
+  or damage known later, as an excuse.
+
 ## 2026-12-22: taken by session engine-tests, second part
 
 - **The gate also names the 17 tests of patches 0006 and 0007** (the manager's word), so 28 in all; this replaces "only

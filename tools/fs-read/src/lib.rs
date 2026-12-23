@@ -3,7 +3,7 @@
 //! [`open_engine`] opens it read-only, the one place the engine's open options are made
 //! (block-source.md, *Read-only*); a [`Volume`] gives its label and UUID, and by `(subvol, inum)`
 //! an inode's [`Stat`], a directory's entries, a file's bytes at any offset and a symlink's
-//! target, and at any time whether the engine met damage ([`Damage`]). Every call runs on the
+//! target, and at any time whether its answers can be trusted ([`Damage`]). Every call runs on the
 //! calling thread, which must be the one that called [`init`] or another the engine knows
 //! (docs/pitfalls.md).
 
@@ -12,7 +12,8 @@ use std::ffi::{CString, OsStr, OsString};
 use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
-use std::sync::Once;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Once};
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::{Key, SbFieldCrypt};
@@ -35,7 +36,7 @@ use damage::{Before, Watch};
 
 pub use bcachefs_kernel::os::block_source::NamedSource;
 pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
-pub use damage::{Damage, Origin, Sign};
+pub use damage::{Damage, Origin, Sign, State};
 pub use read::MAX_IO_SIZE;
 
 /// What failed, and the engine's error if the engine gave one.
@@ -150,7 +151,13 @@ fn key_for(
 /// written back, journal replay included. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
 /// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
-fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> Result<Engine> {
+/// @failed says whether a read of a block source failed, if @devs are ones.
+fn open_devs(
+    label: &Path,
+    devs: &[DevSpec<'_>],
+    failed: Option<Arc<AtomicBool>>,
+    passphrase: Option<&[u8]>,
+) -> Result<Engine> {
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
@@ -158,13 +165,14 @@ fn open_devs(label: &Path, devs: &[DevSpec<'_>], passphrase: Option<&[u8]>) -> R
     let (key, before) = look_before(label, devs, &mut opts, passphrase)?;
     let fs = OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())
         .map_err(|e| Error::engine(format!("opening {}", label.display()), e))?;
-    Ok(Engine { fs, before })
+    Ok(Engine { fs, before, failed })
 }
 
 /// The engine open on a filesystem, for [`Volume::new`], and what the disk said before.
 pub struct Engine {
     fs: OpenFs,
     before: Before,
+    failed: Option<Arc<AtomicBool>>,
 }
 
 /// The engine opened read-only on the block sources @devs, the members of one filesystem, named
@@ -176,8 +184,9 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<En
         .name
         .to_string_lossy()
         .into_owned();
+    let (devs, failed) = damage::noted(devs);
     let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
-    open_devs(Path::new(&label), &specs, passphrase)
+    open_devs(Path::new(&label), &specs, Some(failed), passphrase)
 }
 
 /// The engine opened read-only on the image file @image, which it opens by its path itself; see
@@ -185,7 +194,7 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<En
 pub fn open_engine_path(image: &Path, passphrase: Option<&[u8]>) -> Result<Engine> {
     let dev = CString::new(image.as_os_str().as_bytes())
         .map_err(|_| Error::new(format!("{}: the path has a NUL", image.display())))?;
-    open_devs(image, &[DevSpec::Path(&dev)], passphrase)
+    open_devs(image, &[DevSpec::Path(&dev)], None, passphrase)
 }
 
 /// What a filesystem's superblock says before it is opened.
@@ -342,7 +351,7 @@ pub struct Volume {
 impl Volume {
     /// @engine, from [`open_engine`] or [`open_engine_path`], as a volume; closed if that fails.
     pub fn new(engine: Engine) -> Result<Volume> {
-        let Engine { fs, before } = engine;
+        let Engine { fs, before, failed } = engine;
         let buf = match io_buf(MAX_IO_SIZE, Flags::empty()) {
             Ok(buf) => buf,
             Err(e) => {
@@ -363,15 +372,16 @@ impl Volume {
             label,
             uuid,
             buf,
-            watch: RefCell::new(Watch::new(before)),
+            watch: RefCell::new(Watch::new(before, failed)),
         };
         vol.look();
         Ok(vol)
     }
 
     /// What is known of the filesystem's damage, up to now: recorded on the disk before the open,
-    /// or met by the open and the reads since. Not a check of the disk: what no call has read is
-    /// not known.
+    /// or met by the open and the reads since; and whether a read failed. Asked after a call, its
+    /// [`Damage::state`] says whether that call's answer can be trusted. Not a check of the disk:
+    /// what no call has read is not known.
     pub fn damage(&self) -> Damage {
         self.look();
         self.watch.borrow().damage().clone()
