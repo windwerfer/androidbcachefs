@@ -6,6 +6,15 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: the cloud computer may take Maven files from Google's copy
+
+Owner decision (Thomas, 2026-12-23), adding to "a cloud environment for each project" below. Maven Central refuses the
+cloud computer (status 429). There, Gradle may download from Google's public copy of Maven Central
+(`maven-central.storage-download.googleapis.com`). The versions stay the locked ones, and Gradle checks every file
+against the sha256 in our `gradle/verification-metadata.xml`, so a file that differs stops the build. This check is never
+turned off or rewritten there. The setting belongs in `scripts/cloud-setup.sh`, so that it is there again after a wipe.
+The builds on the owner's computer and in hosted CI stay as they are.
+
 ## 2026-12-22: nothing encoded, only what a person can read (the full rule)
 
 Owner decision (Thomas, 2026-12-22), replaces the shorter entry "no encoded code" below.
