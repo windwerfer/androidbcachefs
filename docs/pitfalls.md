@@ -188,3 +188,11 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Cause (from the superblock, not traced):** they were formatted and never initialised (`Freespace
   initialized: 0`), so each read-only open initialises them in memory, with a new `lost+found`.
 - **Fix:** compare two opens only on an image that was initialised, as `make-test-image.sh` makes them.
+
+## `cargo fmt --all` in `tools/` reformats the engine
+- **Seen:** 2026-12-23: 581 `.rs` files of `bcachefs-tools/` changed by
+  `cargo fmt --manifest-path tools/Cargo.toml --all`, run twice by a worker.
+- **Cause:** `--all` also formats path dependencies, and `bcachefs-kernel` is one.
+- **Fix:** name our crates, `cargo fmt -p abfs-fs-read -p abfs-app`, or give `rustfmt` the files; then
+  `git -C bcachefs-tools status --short` must be empty. Undone with `git -C bcachefs-tools restore .` once a copy
+  of its HEAD, formatted the same way (twice: one file changed again on the second pass), was equal in all files.
