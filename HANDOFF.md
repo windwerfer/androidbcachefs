@@ -9,7 +9,8 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (night of 2026-12-22):** a review of the detector; a worker on the gate for the patches' tests and
+- **Running (2026-12-23):** a review of the detector (`/var/tmp/abfs/review-e3`); a plan for showing damage and the rescue
+  modes (`docs/agents/plan-damage.md`). Done: `scripts/engine-tests.sh` (28 tests of patches 0006, 0007, 0011 to 0019) and
   `scripts/cloud-setup.sh`. Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
