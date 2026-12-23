@@ -19,7 +19,7 @@ other apps, read-only. The project now runs with a manager and workers
   reproduce with `/var/tmp/abfs/findings/try.sh`. The owner has not said who fixes E10; winbcachefs' manager was proposed.
 - **E3, damage while reading:** the detector is in `fs-read` (9f91a6b, G38); `scripts/ci.sh` passed at fbb3985. The app does
   not show it yet. The plan for showing it, and for rescue, is `docs/agents/plan-damage.md` (rules R1 to R8, decisions 2026-12-23);
-  revised for the strict rule (its section 0). Question 2 of its section 9 (the rescue entry) waits for the owner; D1 to D3 do not. Copy nothing from winbcachefs' `lost-data`
+  revised for the strict rule (its section 0). All its questions are answered (decisions 2026-12-23). Copy nothing from winbcachefs' `lost-data`
   before it is merged. To look into: the engine panic at `btree/iter.rs:694` the planner's probe met (`/var/tmp/abfs/plan-damage`).
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.

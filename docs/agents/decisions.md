@@ -6,6 +6,24 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: the rescue entry and its choices on the screen
+
+Owner decision (Thomas, 2026-12-23), question 2 of [plan-damage](plan-damage.md) section 9: yes, "Rescue: *stick*" is an
+entry of its own beside the stick, whose normal entry stays as it is (damaged files fail there). Replaces the two
+switches in "damaged files: an error by default, two rescue modes in the settings" below. The screen has for rescue:
+
+- **One choice of three (radio buttons), how to rescue,** each with the number of files it can give back in brackets:
+  1. *previous version*, **the default**; the number, and the date of that version;
+  2. *fill damaged parts with zeroes*;
+  3. *ignore checksums*, with its warning (R5: still separate, never part of 2).
+- **A tick box "show all files"**, off by default: the entry then holds only the damaged ones.
+- **Not everything has to work at once,** but the screen is laid out for all of it from the start.
+
+Filled in by the manager, told to the owner: the numbers are known only after "check this disk"; before that the screen says so
+instead of a number. A choice that is not built yet, or gives back nothing, is shown but cannot be chosen, and the next
+one is the default. With "show all files" undamaged files keep their names; the names `NAME.incomplete` and
+`NAME.older-DATE` stay for the others.
+
 ## 2026-12-23: a "check this disk" button, and what its result offers
 
 Owner decision (Thomas, 2026-12-23), question 1 of [plan-damage](plan-damage.md) section 9: yes, the app gets a check that

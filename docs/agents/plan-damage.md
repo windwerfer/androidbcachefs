@@ -39,7 +39,12 @@ the node over the file's inode or extents is marked `need_rewrite_error`):
   owner accepts it; rescue gives them. Rescue must therefore reach every file held back, not only those with a gap.
 - **A good file held back** is in the rescue entry as `NAME.incomplete` too: nothing vouches for it.
 - **Texts:** "5 damaged files skipped", no vague warning about the copied files. Our count says "so far": we see no end of a copy.
-- **Only the damaged files** is what the rescue entry holds anyway; the good ones stay in the normal entry.
+- **The rescue entry** (owner, 2026-12-23, [decision](decisions.md)): holds only the damaged files, or all with a tick box; how to
+  rescue is one choice of three, previous version (default), zeroes, ignore checksums, each with the number of files it gives
+  back. This replaces the two switches of D8 and D10. D8 builds the entry with zeroes, then ignore checksums (D7); the previous
+  version is a step of its own, after a trial of `journal_rewind`. The entry's document ids name the choice, so that an id
+  handed out before a change never delivers another kind of rescue.
+- **Check this disk** (owner, 2026-12-23): a step of its own after D4; it fills the list and gives the three numbers.
 - **To solve first:** walking nodes made the engine panic at `btree/iter.rs:694` (section 2). The check must look at the
   nodes on the path to a key without that walk, or the panic must be fixed.
 
@@ -226,7 +231,7 @@ D2 depends on D1; D4 on D2 and D3; D5 on D4; D6 on D3; D7 on D6; D8 on D4 and D6
 
 1. *(Answered 2026-12-23: yes, and its result says what the user can do.)* **A "check this disk" button?** It would read every file once and fill the list, so that R3 names also the damaged files
    nobody copied. It takes as long as reading the whole disk. *Recommended: yes, after goal 6.* Without it R3 stays incomplete.
-2. **Rescue as an entry of its own beside the stick**, holding only damaged files, as a second step after the normal copy?
+2. *(Answered 2026-12-23: yes, with a choice of three and "show all files", see section 0.)* **Rescue as an entry of its own beside the stick**, holding only damaged files, as a second step after the normal copy?
    *Recommended: yes.* It is the only way found that keeps R6 for files whose damage shows up in the middle.
 3. *(Answered by the strict rule: only files that no damaged node leads to.)* **A disk with damaged metadata: may files that look whole still be read?** A few of them may be wrong
    (17 of 367,849 files read in the test). *Recommended: yes, with the disk-wide warning.* Refusing all would
