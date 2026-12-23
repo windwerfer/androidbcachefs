@@ -37,13 +37,21 @@ the node over the file's inode or extents is marked `need_rewrite_error`):
   alone never prove a file whole (a flipped `unwritten` bit, an older extent showing through after a snapshot).
 - **The price is high on a small stick**, where one node holds every file: one flipped bit can hold back all of them. The
   owner accepts it; rescue gives them. Rescue must therefore reach every file held back, not only those with a gap.
-- **A good file held back** is in the rescue entry as `NAME.incomplete` too: nothing vouches for it.
 - **Texts:** "5 damaged files skipped", no vague warning about the copied files. Our count says "so far": we see no end of a copy.
 - **The rescue entry** (owner, 2026-12-23, [decision](decisions.md)): holds only the damaged files, or all with a tick box; how to
   rescue is one choice of three, previous version (default), zeroes, ignore checksums, each with the number of files it gives
   back. This replaces the two switches of D8 and D10. D8 builds the entry with zeroes, then ignore checksums (D7); the previous
   version is a step of its own, after a trial of `journal_rewind`. The entry's document ids name the choice, so that an id
   handed out before a change never delivers another kind of rescue.
+- **Two kinds, counted apart from the start** (owner, 2026-12-23): *damaged* (own data fails, or something is known to be missing:
+  the sector sum, an extent past the size, a failed read) and *cannot be verified* (only a node on the way is marked). D2
+  returns the kind, D4 counts both, D8 names them `photo.jpg.incomplete` and `photo.unverified.jpg`. The choice of three is
+  for damaged files only.
+- **All as one zip** (owner, 2026-12-23): after the list of D10, a step of its own. Saved where the user chooses, with the folders of the
+  disk and a text file of what is missing. Open: zips above 4 GB or with more than 65,535 files need the format's 64-bit form;
+  own code or a crate (licence, section 5 of AGENTS.md); lines of code.
+- **Not removed safely** (owner, 2026-12-23): a step with the first screen of goal 6. To find out: which sign the disk gives, and
+  whether the journal's newest entry holds a time on every disk.
 - **The list on the screen** (owner, 2026-12-23): name left, date of the previous version right, view and download for each file.
   Part of D10; a download is our own copy, so R2, R3 and R6 hold in full there.
 - **Check this disk** (owner, 2026-12-23): a step of its own after D4; it fills the list and gives the three numbers.

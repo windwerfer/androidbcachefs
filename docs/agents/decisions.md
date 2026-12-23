@@ -6,6 +6,29 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: two kinds of doubtful files, a stick not removed safely, all rescued files as one zip
+
+Owner decisions (Thomas, 2026-12-23), the first four made for all three systems; they change the entries below.
+
+- **Two kinds, always counted apart:** "3 files are damaged, 30,000 cannot be verified." *Damaged*: the file's own data fails
+  its checksum, cannot be read, or something is known to be missing. *Cannot be verified*: it reads well, but the part of
+  the index that leads to it fails its checksum. By default neither is copied; rescue gives both.
+- **Names, the ending last so that a file opens as usual:** `photo.jpg.incomplete` for a damaged file (as before),
+  `photo.unverified.jpg` for one that cannot be verified, `photo.recovered-DATE.jpg` for a previous version. The last
+  replaces `NAME.older-DATE`.
+- **"This stick was not removed safely":** a note when the stick is opened, with the time up to which everything was saved.
+  Not an error: the files can be used. "Everything is fine" is said only if nothing damaged was found; "were lost" only with
+  a sign of a later write that was cut off.
+- **"Check this disk" and the list** give both numbers, the two kinds apart.
+- **On our rescue screen** (proposed by the manager, the owner said yes): the choice of three is for damaged files only; files
+  that cannot be verified are in the rescue entry anyway. Windows has no such choice, it can save several versions.
+- **The guide** says: copy first, and repair only a copy. More after winbcachefs' test of `bcachefs fsck`.
+- **All rescued files as one zip** (for this app): a button beside the list of damaged files saves the whole set into one zip,
+  at a place the user chooses, with the folder structure of the disk, since names can occur twice.
+
+Filled in by the manager, told to the owner: the zip holds the same names as the rescue entry and a text file that lists
+each file and what is missing in it; before it starts, the app says how large it gets; one that was not finished is deleted.
+
 ## 2026-12-23: getting deleted files back is on the roadmap
 
 Owner decision (Thomas, 2026-12-23), settles what the entry below leaves open: undelete is wanted and will be built, after the

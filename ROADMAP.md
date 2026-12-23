@@ -78,6 +78,7 @@ commands are set by the goal 6 plan, not yet written.
 - [ ] The log and the errors can be exported.
 - [ ] A settings gear at the top right.
 - [ ] A button opens the volume in the system file picker.
+- [ ] A note when a stick was not removed safely, with the time up to which everything was saved.
 
 ### Beside goal 6
 - [ ] Partition tables ([gaps](docs/gaps.md) G27): the MVP reads whole-disk sticks only (E6);
@@ -98,8 +99,11 @@ commands are set by the goal 6 plan, not yet written.
   for G27 and the detection of goal 6), a directory with one damaged entry (G35), symlink edge
   cases (`links`). Subvolumes, snapshots and older on-disk versions (G19) are there already.
 - If the owner formats the test stick again, it is made 5 GB ([usb-stick](docs/usb-stick.md)).
+- [ ] Damaged files ([plan-damage](docs/agents/plan-damage.md), decisions of 2026-12-23), in this order: files that are damaged
+  and files that cannot be verified are recognised, fail in the normal entry and are counted apart; the rescue entry with
+  zeroes, then with ignored checksums; "check this disk"; the list with view and download; all of it as one zip.
 - Later, wanted by the owner (2026-12-23), no goal of its own yet: read an older state of the disk when the newest is
-  damaged; its files are named with the date of that state ([decision](docs/agents/decisions.md)). First to find out: how
+  damaged; its files are named `photo.recovered-DATE.jpg` ([decision](docs/agents/decisions.md)). First to find out: how
   far back `journal_rewind` goes and whether it works read-only.
 - Later, wanted by the owner (2026-12-23), after the recovery of damaged files, no priority: getting deleted files back,
   by the same way as the older state ([decision](docs/agents/decisions.md)). Read only, like everything else.
