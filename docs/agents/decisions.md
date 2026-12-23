@@ -6,6 +6,16 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: an option "Open unverified files too"
+
+Owner decision (Thomas, 2026-12-23): yes, the Android app gets this option; where it stands in the GUI is decided later. It comes
+from the owner's idea of a mode "Like Linux" (shared notes of the three projects). With it, files that *cannot be verified* open in the
+normal entry under their own names, as on Linux; *damaged* files still fail there. The strict rule stays the default.
+
+Proposed by the manager with it: off by default, and a warning beside the switch that most of these files are probably fine but a few may be
+wrong. Reason: one bad place in the index can hold back thousands of good files; in winbcachefs' test 10 of 7,248 such files were
+wrong (small images, its own reader).
+
 ## 2026-12-23: the guide says: rescue first, repair only a copy
 
 Agreed for all three systems (Thomas, 2026-12-23), after winbcachefs' test in a Linux VM; fills in what "two kinds of doubtful
