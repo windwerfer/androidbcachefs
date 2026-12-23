@@ -1,6 +1,6 @@
 # DocumentsProvider contract
 
-> **Status:** draft · **Last updated:** 2026-12-22
+> **Status:** draft · **Last updated:** 2026-12-23
 
 Other apps see a bcachefs disk only through our `DocumentsProvider`, in the system file picker and
 in any app that uses the Storage Access Framework. This contract fixes what they see. It comes into
@@ -65,6 +65,11 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Failure
 
+- `openDocument` of a file that cannot be trusted throws `FileNotFoundException`: no descriptor, no
+  byte. Its message starts with why: `Damaged` (something of the file is missing or wrong),
+  `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
+  copy) or `Unread` (that metadata could not be read; the disk may be sound). A wrong checksum in the
+  file's data is found only by reading it, and fails that read.
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
 - After the disk is unplugged, open descriptors fail every further read with an IO error, the root
   disappears, and queries on its documents throw `FileNotFoundException`. A descriptor opened before
@@ -84,7 +89,8 @@ roots' documents, and the image closed and opened again: a read through a handle
 fails, the same id opens anew; on the links image (`make-test-image.sh --kind links`) each symlink
 to a directory (direct, chained, to the root) by its target's id and children, and the broken,
 escaping, absolute and looping ones left out. Unit tests in `registry.rs` cover hard links and a
-loop, in `resolve.rs` the symlink rules. `scripts/android-build.sh` checks that both APKs' manifests
+loop, in `resolve.rs` the symlink rules. `tools/app/rust/tests/damage.rs` checks on damaged images that no
+file is opened that cannot be trusted. `scripts/android-build.sh` checks that both APKs' manifests
 guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
 
 On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
@@ -100,6 +106,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Failure*: a file that cannot be trusted does not open; *Checks*: the damage test |
 | 2026-12-22 | factual correction | *Checks*: the script has a replug phase |
 | 2026-12-21 | factual correction (review-goal5 26) | *Checks*: the image test lists the root with flags 18, as *Roots* says |
 | 2026-12-21 | "a symlink to a directory opens as its target" (owner, 2026-12-21, Q2 = a) | *Documents*: a symlink to a directory carries its target's id; *Trees*: below the target's directories; *Checks*: the links image |

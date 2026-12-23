@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use abfs_android_glue::{Priority, log};
-use abfs_fs_read::{Damage, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Volume};
+use abfs_fs_read::{Damage, Doubt, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Volume};
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
@@ -31,12 +31,26 @@ const LOCKED: &str = "locked: encrypted, this version takes no key";
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;
 
-/// A document's name as last listed, and every directory it was listed in: a directory has one,
-/// a regular file with hard links may have several.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Every entry a document was listed as, each once: a directory has one, a regular file with hard
+/// links may have several.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Known {
+    entries: Vec<Entry>,
+    /// The one listed last.
+    last: usize,
+}
+
+/// A name in a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    dir: SubvolInum,
     name: Vec<u8>,
-    parents: Vec<SubvolInum>,
+}
+
+impl Known {
+    fn latest(&self) -> &Entry {
+        &self.entries[self.last]
+    }
 }
 
 /// @inum remembered as listed under @name in the directory @dir.
@@ -46,36 +60,49 @@ fn remember(
     name: Vec<u8>,
     dir: SubvolInum,
 ) {
-    let k = known.entry(inum).or_insert_with(|| Known {
-        name: Vec::new(),
-        parents: Vec::new(),
-    });
-    k.name = name;
-    if !k.parents.contains(&dir) {
-        k.parents.push(dir);
+    let k = known.entry(inum).or_default();
+    let entry = Entry { dir, name };
+    k.last = k
+        .entries
+        .iter()
+        .position(|e| *e == entry)
+        .unwrap_or_else(|| {
+            k.entries.push(entry);
+            k.entries.len() - 1
+        });
+}
+
+/// The entries that lead from the root to each of @from, as far as listed (@known): every entry of
+/// each, and of the directories above it, once.
+fn way(known: &HashMap<SubvolInum, Known>, from: Vec<SubvolInum>) -> Vec<&Entry> {
+    let mut seen: HashSet<SubvolInum> = from.iter().copied().collect();
+    let mut todo = from;
+    let mut way = Vec::new();
+    while let Some(at) = todo.pop() {
+        for entry in known.get(&at).map_or(&[][..], |k| &k.entries) {
+            way.push(entry);
+            if seen.insert(entry.dir) {
+                todo.push(entry.dir);
+            }
+        }
     }
+    way
 }
 
 /// Whether @inum is @ancestor or below it, by the directories each inode was listed in (@known):
 /// no disk read, so a document not listed since the open is not below anything. Each directory
 /// is visited once, so a loop in @known (never made by a sound filesystem) ends.
 fn below(known: &HashMap<SubvolInum, Known>, ancestor: SubvolInum, inum: SubvolInum) -> bool {
-    if inum == ancestor {
-        return true;
-    }
-    let mut seen = HashSet::new();
-    let mut todo = vec![inum];
-    while let Some(at) = todo.pop() {
-        for &dir in known.get(&at).map_or(&[][..], |k| &k.parents) {
-            if dir == ancestor {
-                return true;
-            }
-            if seen.insert(dir) {
-                todo.push(dir);
-            }
-        }
-    }
-    false
+    inum == ancestor || way(known, vec![inum]).iter().any(|e| e.dir == ancestor)
+}
+
+/// What a symlink resolved to (`resolve`).
+#[derive(Debug, Clone, Default)]
+struct Link {
+    /// None if it is left out.
+    target: Option<(SubvolInum, Ino)>,
+    /// What was looked up by name on the way, the target among it.
+    passed: Vec<(SubvolInum, Ino)>,
 }
 
 /// One open filesystem.
@@ -96,14 +123,15 @@ struct Open {
     gone: Option<String>,
     /// Every entry listed since the open, by inode: a document's name and its directory.
     known: HashMap<SubvolInum, Known>,
-    /// What each symlink resolved to (`resolve`): None if it is left out.
-    links: HashMap<SubvolInum, Option<(SubvolInum, Ino)>>,
+    links: HashMap<SubvolInum, Link>,
 }
 
-/// An open volume's tree as [`resolve`] reads it; entries it lists are remembered as known.
+/// An open volume's tree as [`resolve`] reads it; entries it lists are remembered as known, and
+/// kept in @passed.
 struct VolTree<'a> {
     vol: &'a mut Volume,
     known: &'a mut HashMap<SubvolInum, Known>,
+    passed: Vec<(SubvolInum, Ino)>,
 }
 
 impl Tree for VolTree<'_> {
@@ -112,7 +140,7 @@ impl Tree for VolTree<'_> {
     }
 
     fn parent(&mut self, dir: SubvolInum) -> Option<SubvolInum> {
-        self.known.get(&dir).and_then(|k| k.parents.last().copied())
+        self.known.get(&dir).map(|k| k.latest().dir)
     }
 
     fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Ino)>> {
@@ -124,7 +152,9 @@ impl Tree for VolTree<'_> {
             return Ok(None);
         };
         remember(self.known, inum, name.to_vec(), dir);
-        Ok(Some((inum, stat(self.vol, inum)?.kind)))
+        let found = (inum, stat(self.vol, inum)?.kind);
+        self.passed.push(found);
+        Ok(Some(found))
     }
 
     fn read_link(&mut self, link: SubvolInum) -> Result<Vec<u8>> {
@@ -194,22 +224,20 @@ impl Open {
             Ino::Other => Ok(None),
             Ino::Symlink => {
                 let target = match self.links.get(&inum) {
-                    Some(t) => *t,
+                    Some(link) => link.target,
                     None => {
-                        let Some(dir) = self
-                            .known
-                            .get(&inum)
-                            .and_then(|k| k.parents.last().copied())
-                        else {
+                        let Some(dir) = self.known.get(&inum).map(|k| k.latest().dir) else {
                             return Ok(None);
                         };
                         let mut tree = VolTree {
                             vol: &mut *vol,
                             known: &mut self.known,
+                            passed: Vec::new(),
                         };
-                        let t = resolve::resolve(&mut tree, dir, inum)?;
-                        self.links.insert(inum, t);
-                        t
+                        let target = resolve::resolve(&mut tree, dir, inum)?;
+                        let passed = tree.passed;
+                        self.links.insert(inum, Link { target, passed });
+                        target
                     }
                 };
                 match target {
@@ -269,7 +297,7 @@ impl Open {
                 ),
             )
         })?;
-        self.row(inum, &known.name)?.ok_or_else(|| {
+        self.row(inum, &known.latest().name)?.ok_or_else(|| {
             AppError::new(
                 Kind::NotFound,
                 format!("{}: not shown (documents-provider.md)", self.doc_id(inum)),
@@ -296,6 +324,49 @@ impl Open {
             rows.extend(self.row(e.inum, &name)?);
         }
         Ok(rows)
+    }
+
+    /// What speaks against the document @inum: against its inode and data, or a directory's names;
+    /// against every entry it was listed as, and those of the directories above; for a symlink also
+    /// against its target and the way there. An id not listed since the open has no way: nothing was
+    /// said of its name.
+    fn doubt(&mut self, inum: SubvolInum) -> Result<Option<Doubt>> {
+        let shown = self.shown(inum);
+        let vol = self.vol.as_ref().ok_or_else(|| locked(&self.title))?;
+        let mut read = vec![inum];
+        let mut from = vec![inum];
+        if let Some(link) = self.links.get(&inum) {
+            let links = link.passed.iter().filter(|(_, kind)| *kind == Ino::Symlink);
+            read.extend(links.map(|(link, _)| *link));
+            read.extend(link.target.map(|(target, _)| target));
+            from.extend(link.passed.iter().map(|(at, _)| *at));
+            from.extend(link.target.map(|(target, _)| target));
+        }
+        let mut worst = None;
+        for at in read {
+            let doubt = vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io))?;
+            worst = worst.max(doubt);
+        }
+        for Entry { dir, name } in way(&self.known, from) {
+            let doubt = vol
+                .doubt_of_entry(*dir, OsStr::from_bytes(name))
+                .map_err(|e| AppError::fs(&e, Kind::Io))?;
+            worst = worst.max(doubt);
+        }
+        if worst.is_none() {
+            shown?;
+        }
+        Ok(worst)
+    }
+
+    /// As [`Self::file`], refused if it cannot be trusted; that comes first, as damage may be why it
+    /// is not a file.
+    fn trusted_file(&mut self, inum: SubvolInum) -> Result<(SubvolInum, u64)> {
+        let file = self.file(inum);
+        match self.doubt(inum)? {
+            Some(doubt) => Err(AppError::doubted(&self.doc_id(inum), &doubt)),
+            None => file,
+        }
     }
 
     /// The regular file @inum names (itself or a symlink's target) and its size.
@@ -453,7 +524,7 @@ impl Registry {
         let mut result = f(open, inum);
         open.log_damage();
         if let Err(e) = &mut result {
-            if e.kind == Kind::Io
+            if matches!(e.kind, Kind::Io | Kind::Unread)
                 && open.source.read_at(0, &mut [0; PROBE_BYTES]) == Err(SourceError::Gone)
             {
                 e.kind = Kind::Gone;
@@ -488,10 +559,17 @@ impl Registry {
             .is_some_and(|v| parent.uuid == doc.uuid && below(&v.known, parent.inum, doc.inum))
     }
 
-    /// The regular file @id opened: a new handle, bound to this open of its volume, and its size.
+    /// What speaks against the document @id, without opening it.
+    pub fn doubt(&mut self, id: &str) -> Result<Option<Doubt>> {
+        self.on(id, Open::doubt)
+    }
+
+    /// The regular file @id opened, if it can be trusted: a new handle, bound to this open of its
+    /// volume, and its size.
     pub fn open_document(&mut self, id: &str) -> Result<Opened> {
         let (serial, inum, size) = self.on(id, |open, inum| {
-            open.file(inum).map(|(_, size)| (open.serial, inum, size))
+            let (_, size) = open.trusted_file(inum)?;
+            Ok((open.serial, inum, size))
         })?;
         self.last_handle += 1;
         let handle = self.last_handle;
@@ -608,8 +686,26 @@ mod tests {
         let known = listed(&[(2, 1), (5, 1), (4, 2), (4, 5), (4, 2)]);
         assert!(below(&known, ino(2), ino(4)));
         assert!(below(&known, ino(5), ino(4)));
-        assert_eq!(known[&ino(4)].parents, [ino(2), ino(5)]);
-        assert_eq!(known[&ino(4)].name, b"n4");
+        let entry = |dir| Entry {
+            dir: ino(dir),
+            name: b"n4".to_vec(),
+        };
+        assert_eq!(known[&ino(4)].entries, [entry(2), entry(5)]);
+        assert_eq!(*known[&ino(4)].latest(), entry(2));
+    }
+
+    #[test]
+    fn the_way_has_every_entry_and_those_above_once() {
+        // f 4 in /a 2 and in /a/b 3; /c 5 beside them.
+        let known = listed(&[(2, 1), (3, 2), (5, 1), (4, 2), (4, 3)]);
+        let mut at: Vec<(u64, &[u8])> = way(&known, vec![ino(4)])
+            .iter()
+            .map(|e| (e.dir.inum, e.name.as_slice()))
+            .collect();
+        at.sort();
+        assert_eq!(at, [(1, &b"n2"[..]), (2, b"n3"), (2, b"n4"), (3, b"n4")]);
+        assert!(way(&known, vec![ino(1)]).is_empty(), "the root has none");
+        assert!(way(&known, vec![ino(9)]).is_empty(), "not listed");
     }
 
     /// A source that answers every read with @gone's answer, and counts the reads.
@@ -677,10 +773,12 @@ mod tests {
 
     #[test]
     fn an_io_error_on_a_gone_source_makes_the_volume_gone() {
-        let (kind, probes, mut r, id) = after(true, Kind::Io);
-        assert_eq!((kind, probes), (Kind::Gone, 1));
-        assert!(r.roots().is_empty(), "a gone volume has no root");
-        assert_eq!(r.document(&id).unwrap_err().kind, Kind::Gone);
+        for failed in [Kind::Io, Kind::Unread] {
+            let (kind, probes, mut r, id) = after(true, failed);
+            assert_eq!((kind, probes), (Kind::Gone, 1));
+            assert!(r.roots().is_empty(), "a gone volume has no root");
+            assert_eq!(r.document(&id).unwrap_err().kind, Kind::Gone);
+        }
     }
 
     #[test]

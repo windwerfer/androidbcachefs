@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use abfs_fs_read::{Doubt, DoubtKind};
 use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
 
@@ -20,6 +21,12 @@ pub enum Kind {
     KeyNeeded,
     /// An on-disk feature, a device or a request this version does not read.
     Unsupported,
+    /// Something of the file is missing or wrong.
+    Damaged,
+    /// The file looks whole, but what leads to it failed its checksum.
+    Unverified,
+    /// Whether the file is whole is not known: something on the way to it could not be read.
+    Unread,
     Internal,
 }
 
@@ -44,6 +51,16 @@ impl AppError {
             .engine_error()
             .map_or(otherwise, |b| errno_kind(i32::from(b.errno().get())));
         AppError::new(kind, e.to_string())
+    }
+
+    /// The refusal of the document @id for @doubt.
+    pub fn doubted(id: &str, doubt: &Doubt) -> AppError {
+        let kind = match doubt.kind {
+            DoubtKind::Damaged => Kind::Damaged,
+            DoubtKind::Unverified => Kind::Unverified,
+            DoubtKind::Unread => Kind::Unread,
+        };
+        AppError::new(kind, format!("{id}: {}", doubt.why))
     }
 }
 

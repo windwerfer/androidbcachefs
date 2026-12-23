@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use abfs_android_glue::{Priority, log};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
-use abfs_fs_read::{Damage, NamedSource};
+use abfs_fs_read::{Damage, Doubt, NamedSource};
 
 use crate::error::{AppError, Kind, Result};
 pub use crate::registry::Opened;
@@ -151,6 +151,13 @@ pub fn damage(root_id: String) -> Result<Damage> {
     on_engine(move |r| r.damage(&root_id))
 }
 
+/// What speaks against the document @id, a file or a folder, without opening it: None if it can be
+/// trusted as far as is known without reading its data. A file with a doubt does not [`open`], a
+/// folder still lists. For Rust only, as [`damage`].
+pub fn doubt(id: String) -> Result<Option<Doubt>> {
+    on_engine(move |r| r.doubt(&id))
+}
+
 /// A row per open volume, in @projection (null: the default columns).
 pub fn roots(projection: Option<Vec<String>>) -> Result<Table> {
     on_engine(move |r| Ok(root_table(&r.roots(), projection.as_deref())))
@@ -185,7 +192,8 @@ pub fn check_mode(mode: &str) -> Result<()> {
 }
 
 /// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
-/// and [`release`], and its size.
+/// and [`release`], and its size. One that cannot be trusted ([`doubt`]) is refused as `Damaged`,
+/// `Unverified` or `Unread`: no handle, no byte.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
     on_engine(move |r| r.open_document(&id))

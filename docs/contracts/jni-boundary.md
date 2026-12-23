@@ -1,6 +1,6 @@
 # JNI-boundary contract
 
-> **Status:** draft · **Last updated:** 2026-12-21
+> **Status:** draft · **Last updated:** 2026-12-23
 
 Rust holds the engine, the block sources and mass storage, and the app's logic (with egui for the
 real UI, later); minimal Java glue holds only what Android requires (the Activity, USB permission,
@@ -91,7 +91,8 @@ class. No release build may open an image file through the boundary.
   logs the error, as `isChildDocument` declares no exception and false is the safe answer); the
   kinds are those of [block-source](block-source.md#error-model) plus `NotFound`, `NotADirectory`,
   `KeyNeeded`, `Unsupported` (an on-disk feature, a device or a request this version does not
-  read) and `Internal`.
+  read), `Damaged`, `Unverified` and `Unread` (a file refused at its open,
+  [documents-provider](documents-provider.md#failure)) and `Internal`.
 - **No panics across the boundary.** Rust code reachable from the boundary does not panic on any
   input; a panic is a bug. The app's library is built with `panic = "unwind"` (upstream's release
   profile sets `panic = "abort"`, `bcachefs-tools/Cargo.toml` at 66f0d49; it does not apply to our
@@ -125,6 +126,7 @@ layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it on th
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Errors*: the kinds `Damaged`, `Unverified`, `Unread` |
 | 2026-12-22 | factual correction | *Checks*: the JNI layer has run on the tablet |
 | 2026-12-21 | "document handles bound to the volume's open" (owner, 2026-12-21, Q1 = b) | *What crosses*: a document handle; *The calls*: `Provider.open` returns `{handle, size}`, `Provider.read` takes the handle, `Provider.release` (new); *Ownership*: document handles; *Checks*: the reopen test |
 | 2026-12-20 | "FLAG_SUPPORTS_IS_CHILD and isChildDocument" (owner, 2026-12-20) | *What crosses* and *The calls*: `Provider.isChild`, a boolean, throws nothing |
