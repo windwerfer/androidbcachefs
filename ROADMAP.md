@@ -98,3 +98,6 @@ commands are set by the goal 6 plan, not yet written.
   for G27 and the detection of goal 6), a directory with one damaged entry (G35), symlink edge
   cases (`links`). Subvolumes, snapshots and older on-disk versions (G19) are there already.
 - If the owner formats the test stick again, it is made 5 GB ([usb-stick](docs/usb-stick.md)).
+- Later, wanted by the owner (2026-12-23), no goal of its own yet: read an older state of the disk when the newest is
+  damaged; its files are named with the date of that state ([decision](docs/agents/decisions.md)). First to find out: how
+  far back `journal_rewind` goes and whether it works read-only.

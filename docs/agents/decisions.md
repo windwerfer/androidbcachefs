@@ -6,6 +6,24 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: damaged files: strict by default, only the damaged ones, an older state later
+
+Owner decisions (Thomas, 2026-12-23), made with the manager of winbcachefs for all three systems; add to R1 to R8 below.
+
+- **Strict (to R2):** a file under its own name must be trustworthy; nobody can search thousands of files for the few bad
+  ones. A file also counts as damaged when only the index entry that leads to it is doubtful: its btree node fails its
+  checksum and there is no good copy, even if the file looks whole. The price: one flipped bit can hold back many good
+  files. Rescue still gives them.
+- **Only the damaged files (to R4):** rescue has a choice to copy only the damaged files, for a user who has the good ones.
+- **How the end reads (to R3):** short, numbers and not the names again: "1195 files copied", "5 damaged files skipped",
+  and where the list is. *Skipped* is the word for a damaged file that was not copied; what is only not supported, such
+  as links, comes after and gets other words. No vague warning about the copied files: strict makes it needless.
+- **R4 also tells** that a rescued file can hold old or misplaced data.
+- **Later: an older state.** Reading the disk as it was some time ago, when the newest state is damaged; wanted, in
+  ROADMAP. Such a file gets a tag with the date of that state, for example `NAME.older-2026-12-22_1530`, never its real
+  name and not `.incomplete`. Open: how far back the engine's `journal_rewind` goes, and whether it works read-only.
+- Ignoring the checksums of metadata is not planned.
+
 ## 2026-12-23: damaged files behave the same on Windows, Android and macOS (R1 to R8)
 
 Owner decision (Thomas, 2026-12-23), adds to "damaged files: an error by default, two rescue modes in the settings" below.

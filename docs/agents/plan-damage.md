@@ -1,6 +1,6 @@
 # Plan: telling the user about damage, and rescue
 
-> **Status:** plan, nothing built; waits for the answers in section 9 · **Written:** 2026-12-23 ·
+> **Status:** plan, nothing built; revised the same day for the strict rule, section 0 wins over the rest · **Written:** 2026-12-23 ·
 > **Pin:** `66f0d49` with patches 0001 to 0019 · **Gaps:** G14, G20, G29, G35, G38 ([gaps](../gaps.md)) ·
 > **Contracts:** [documents-provider](../contracts/documents-provider.md),
 > [jni-boundary](../contracts/jni-boundary.md), [block-source](../contracts/block-source.md)
@@ -15,6 +15,33 @@ the owner's rules R1 to R8 ([decisions](decisions.md), 2026-12-23). Marks: **tri
 2. Wrong file data already gives an error today. Neither rescue mode needs a patch.
 3. Rescued files live in an entry of their own beside the stick, as `NAME.incomplete`. The normal entry never changes.
 4. R1 and R3 cannot be met in full while another app copies. Section 1 says where.
+
+## 0. Revised: the strict rule (owner, 2026-12-23)
+
+A file also counts as damaged when a btree node on the way to it failed its checksum and has no good copy, even if the
+file looks whole ([decision](decisions.md)). The logs of section 10, counted again for this (2026-12-23, `probe2.log`; node =
+the node over the file's inode or extents is marked `need_rewrite_error`):
+
+| Opened with | Wrong files | Node | Sector sum | Both together | Good files held back by "both" |
+|---|---|---|---|---|---|
+| `recovery_passes_skip_scheduled`, three images | 397 | 29 | 380 | 394 | 41,364 of 367,452 |
+| `norecovery`, two images (smoke, sparse) | 388 | **386** | 372 | 386 | 38,753 of 57,106 |
+
+- **The choice in section 2 changes: `norecovery`**, as winbcachefs does. The marks on the nodes mostly do not survive the other
+  option; why is not looked into. Undamaged images gave no error with it either, the unclean one included (`sum.log`).
+- The 2 files missed with `norecovery` came from damaged *dirents* nodes, which the probe did not ask for files. The strict
+  rule asks: the entry in the folder, the inode, the extents. Not tried yet.
+- **Folders:** the marks also name most wrong folders (58 of 67, with 1,927 of 2,993 good ones). So a folder's warning and
+  the list can name folders instead of the whole disk. A lost whole node of names stays invisible in the folder.
+- Two more checks of winbcachefs: an extent that ends past the file's size, rounded up to a block, is damage; equal sums
+  alone never prove a file whole (a flipped `unwritten` bit, an older extent showing through after a snapshot).
+- **The price is high on a small stick**, where one node holds every file: one flipped bit can hold back all of them. The
+  owner accepts it; rescue gives them. Rescue must therefore reach every file held back, not only those with a gap.
+- **A good file held back** is in the rescue entry as `NAME.incomplete` too: nothing vouches for it.
+- **Texts:** "5 damaged files skipped", no vague warning about the copied files. Our count says "so far": we see no end of a copy.
+- **Only the damaged files** is what the rescue entry holds anyway; the good ones stay in the normal entry.
+- **To solve first:** walking nodes made the engine panic at `btree/iter.rs:694` (section 2). The check must look at the
+  nodes on the path to a key without that walk, or the panic must be fixed.
 
 ## 1. The rules on Android
 
@@ -181,8 +208,8 @@ One worker each. Lines are rough estimates, not measured. D1 to D8 need no scree
 
 | Step | Delivers | Test on this computer | Rust / Java |
 |---|---|---|---|
-| D1 | Open without repair passes. First: unclean, old-format and Linux-written images, before and after | Walks of all test images give the same answers; the damaged cases above | 20 + tests / 0 |
-| D2 | The sector sums at the open of a file; error "damaged" (R1, R2) | Flipped bits: wrong files fail; sparse, linked, compressed and shared-extent files do not; time on a large file | 120 / 0 |
+| D1 | Open with `norecovery` (section 0). First, also against the other option: unclean, old-format and Linux-written images, before and after | Walks of all test images give the same answers; the damaged cases above | 20 + tests / 0 |
+| D2 | Strict: the nodes over a file's folder entry, inode and extents, then the sector sums and an extent past the size; error "damaged" (R1, R2) | Flipped bits: wrong files fail; sparse, linked, compressed and shared-extent files do not; time on a large file | 120 / 0 |
 | D3 | Errors keep their kind: checksum, medium, stick gone. Shared with step S1 of [plan-goal6](plan-goal6.md) | A source that fails on request | 100 / 0 |
 | D4 | The list per volume, and the look after the close (R3) | Failed open, failed read, half-read file, damage only at the close | 150 / 0 |
 | D5 | Warning on listings and summary, folder notification, bad entries left out | Table contents in Rust tests; the Java part compiles | 120 / 10 |
@@ -201,10 +228,10 @@ D2 depends on D1; D4 on D2 and D3; D5 on D4; D6 on D3; D7 on D6; D8 on D4 and D6
    nobody copied. It takes as long as reading the whole disk. *Recommended: yes, after goal 6.* Without it R3 stays incomplete.
 2. **Rescue as an entry of its own beside the stick**, holding only damaged files, as a second step after the normal copy?
    *Recommended: yes.* It is the only way found that keeps R6 for files whose damage shows up in the middle.
-3. **A disk with damaged metadata: may files that look whole still be read?** A few of them may be wrong
+3. *(Answered by the strict rule: only files that no damaged node leads to.)* **A disk with damaged metadata: may files that look whole still be read?** A few of them may be wrong
    (17 of 367,849 files read in the test). *Recommended: yes, with the disk-wide warning.* Refusing all would
    contradict R2, "all others are copied".
-4. **A damaged folder opens with a warning, but copying it says nothing about missing entries.** Keep that, or
+4. *(Settled: it opens with a warning, decision 2026-12-22, and most damaged folders can be named, section 0.)* **A damaged folder opens with a warning, but copying it says nothing about missing entries.** Keep that, or
    refuse the folder? *Recommended: keep*, and let our notification say it.
 
 ## 10. What was tried
