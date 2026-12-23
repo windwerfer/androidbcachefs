@@ -8,25 +8,32 @@ Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tab
 other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
-- **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
+- **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0021, D1 and D2.
 - **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens (before, it was
-  refused), any size, by patch 0021 (E15); patch 0020 fixes E9. `read_entire_journal` stays for journals up to 64 MiB (choices). Running: D2.
+  refused), any size, by patch 0021 (E15); patch 0020 fixes E9. `read_entire_journal` stays for journals up to 64 MiB (choices).
   Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
-- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). E11 stays silent, E14 is
-  avoided by `norecovery` in 20 of 20 tries; no fix for either in the engine.
+- **D2 is built, not accepted** (7b8d012, 3477980, 429f604, a546a7f): a file that cannot be trusted is refused at its open. By its worker's
+  report no wrong file was given out in 2,013 flips. Missing: `scripts/ci.sh`, most of winbcachefs' images, an independent review.
+- **The disk under `/var/tmp` dropped out on 2026-12-23** (a USB disk, back under a new device name, the old mount dead: input/output
+  errors). It holds all builds, images, logs and the lock of `heavy.sh`: nothing can be built until the owner has mounted it again.
+- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). no engine fix
+  for E11 (D2 notices part of it) nor for E12 to E14, opens that never end, which `norecovery` avoids or ends.
 - **E3, damage while reading:** the detector is in `fs-read` (G38), reviewed, its seven findings fixed at a9b8fab, where all
-  8 gates of `scripts/ci.sh` passed; the fixes were checked by the manager, not reviewed again. The app does not show it yet: the plan
+  8 gates of `scripts/ci.sh` passed; the fixes were checked by the manager, not reviewed again. D2 uses it in the app: the plan
   is `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
-- **Engine bugs E12 to E14** (opens that never end) are in the shared list, no fix; `norecovery` avoids or ends them.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
-- **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: its HEAD of 2026-12-23.
-- **Uncommitted:** what D2's worker is writing.
+- **To push (owner):** pushed up to 6b83ca0; the commits after it wait for `scripts/ci.sh`. `bcachefs-test-images`: 8da1bcd (not checked).
+- **Uncommitted:** nothing.
 
 ## Exact next step
-Brief D2 of [plan-damage](docs/agents/plan-damage.md), section 0 first: tell damaged files from those that cannot be verified, and fail
-their open; then D3 and D4. Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
+1. `ls /var/tmp/abfs` works again (else stop and tell the owner). Then `heavy.sh scripts/ci.sh`, and `sound2.sh` and `cost.sh` in
+   `/var/tmp/abfs/d2/scripts` if they survived; correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog).
+2. A review of D2 by a worker who did not build it: it decides which files are refused. Then name the commit to push to the owner.
+3. D3 and D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first.
+
+Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
 2026-12-22: Q1 newest egui, Q4 log, Q5 more file systems, Q6 notification without a step yet): S1, S2, S3 one at a time, S1 with D3. S4 and
 later wait for the stick run.
 
@@ -44,11 +51,7 @@ The APK of b9d09ee is in `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/`. In
 3. The stick, in the owner's terminal, `--no-install --serial IP:PORT`: `--phase replug`, then `both`.
 
 ## Questions to the owner
-Damaged files are decided (decisions.md, 2026-12-22). Told the owner, no objection yet: a damaged folder opens with a
-warning; the app also warns when files only may be wrong; a rescue mode ends when the stick is unplugged.
-
-Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the
-approximate lines of code.
+None open. Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the approximate lines of code.
 
 ## For the owner: told, no answer needed
 - Inside a folder another app was given, a link to a folder outside it does not open
