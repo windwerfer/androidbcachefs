@@ -47,8 +47,10 @@ who can allow it, as was done for `dl.google.com` and `lttng.org`.
 
 ## What was proved there
 
-2026-12-22, a fresh clone at baa7f8e, reported by the cloud session: docs-check and keyutils-check pass,
-android-check (72 s), host-check (72 s), lint (107 s) and host-smoke (283 s) pass. android-build **fails** in two
-tries: status 429, "Too Many Requests", from Maven Central, after the debug APKs were built. So `scripts/ci.sh`
-does not pass there yet. Not tested: the setup in a really new container, and the script as it is now
-(its start and refusals were tried on the owner's computer only).
+Reported by the cloud session. 2026-12-22: android-build failed twice, status 429, "Too Many Requests", from Maven
+Central. 2026-12-23, with Google's copy of it (decision that day), baa7f8e in new directories: set-up 95 s, a second
+start 4 s, `scripts/ci.sh` **passed all 7 gates of that commit** in 740 s: android-check 57 s, android-build 312 s, host-check
+48 s, lint 83 s, host-smoke 238 s. The gate engine-tests came later and has not run there.
+
+Not tested: the script as it is here, with its guard (that run had the cloud session's version, the same steps
+without it); a really new container, so the installation of the packages.

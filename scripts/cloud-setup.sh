@@ -32,7 +32,8 @@ HOSTS=(http://archive.ubuntu.com/ubuntu/dists/noble/Release http://security.ubun
   https://codeload.github.com/util-linux/util-linux/tar.gz/refs/tags/v2.40.4 https://static.rust-lang.org/rustup/release-stable.toml
   https://index.crates.io/config.json https://static.crates.io/crates/cfg-if/cfg-if-1.0.0.crate
   https://dl.google.com/dl/android/maven2/index.html https://services.gradle.org/versions/current
-  https://plugins.gradle.org/m2/ https://repo.maven.apache.org/maven2/ https://lttng.org/files/urcu/)
+  https://plugins.gradle.org/m2/ https://lttng.org/files/urcu/
+  https://maven-central.storage-download.googleapis.com/maven2/org/apache/groovy/groovy/4.0.29/groovy-4.0.29.pom)
 blocked=()
 for u in "${HOSTS[@]}"; do
   code=$(curl -sSIL -m 20 --retry 2 -o /dev/null -w '%{http_code}' "$u" 2> /dev/null) || true
@@ -73,7 +74,15 @@ t = tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]; print(t["chann
 rustup -q toolchain install "$RUST" --no-self-update --profile minimal -c rustfmt,clippy -t "$TARGETS"
 
 # 5. The repository's own downloads: NDK, JDK, Gradle, SDK, C libraries for Android, patched engine.
-mkdir -p "$ABFS"
+# Gradle takes Google's copy of Maven Central, which itself answers 429 here (decision 2026-12-23). It still
+# checks every file against gradle/verification-metadata.xml.
+GRADLE_INIT=$ABFS/toolchain/gradle-home/init.d
+mkdir -p "$GRADLE_INIT"
+cat > "$GRADLE_INIT/google-maven-central.gradle" << 'EOF'
+def swap = { if (it instanceof MavenArtifactRepository && it.url.host == 'repo.maven.apache.org')
+  it.url = new URI('https://maven-central.storage-download.googleapis.com/maven2/') }
+settingsEvaluated { it.pluginManagement.repositories.all(swap); it.dependencyResolutionManagement.repositories.all(swap) }
+EOF
 scripts/apply-patches.sh
 scripts/android-ndk.sh
 export ROOT=$REPO
