@@ -12,7 +12,7 @@ Owner decision (Thomas, 2026-12-23), question 1 of [plan-damage](plan-damage.md)
 reads the whole disk. When it is done, a notification tells how many files are damaged **and what the user can do**.
 
 - Later, with the older state (entry below), it also says how old the newest state is in which the damaged files are whole, for
-  example: "5 damaged files. A version of 2 weeks ago can be read." The user shall know: what I had then is still there,
+  example: "5 damaged files. A version of 2026-12-09 can be read." The user shall know: what I had then is still there,
   only what came after may be lost.
 - The app says so only after it has read that older state and found the files whole, never from its date alone.
 
