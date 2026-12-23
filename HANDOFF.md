@@ -28,9 +28,10 @@ other apps, read-only. The project now runs with a manager and workers
 - **Uncommitted:** nothing.
 
 ## Exact next step
-1. Running: `scripts/ci.sh` at 76046a0 (`/var/tmp/abfs/logs/d2-ci.log`) and an independent review of D2 (`/var/tmp/abfs/d2-review`), which
-   also runs the builder's `sound2.sh` and `cost.sh`. Then correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog).
-2. Fix what the review finds, then name the commit to push to the owner.
+1. `scripts/ci.sh` at b113b77 **failed** in host-smoke's damage test (7 gates passed): with the last key of an extents node gone and the
+   checksum right, an entry is missing from the root folder without a sign (`images/damage.log`). The builder's last run had it too; the
+   test counts only files. An independent review of D2 runs (`/var/tmp/abfs/d2-review`), looks into this too and runs `sound2.sh`, `cost.sh`.
+2. Fix both, `ci.sh` again, correct "gates and cost still open" (plan-damage) and "Not run" (works, devlog), then name the commit to push to the owner.
 3. D3 and D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first.
 
 Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
