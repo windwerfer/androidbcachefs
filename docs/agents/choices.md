@@ -5,6 +5,11 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-22: taken by session engine-tests, second part
+
+- **The gate also names the 17 tests of patches 0006 and 0007** (the manager's word), so 28 in all; this replaces "only
+  the tests of patches 0011 to 0019" below. They need no build of their own: the kernel crate's tests are one program.
+
 ## 2026-12-22: taken by session cloud-setup
 
 - **`scripts/cloud-setup.sh` starts only with `--cloud-computer`, on Ubuntu 24.04 x86_64, as root.** The option stops a

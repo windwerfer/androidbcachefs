@@ -180,7 +180,8 @@ Withdrawn: it concerned tooling outside this repository.
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
 - Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
-  which patches 0012 to 0019 bring (G37). They make their own images. `scripts/engine-tests.sh` runs them, in `scripts/ci.sh` and in hosted CI.
+  which patches 0012 to 0019 bring (G37). They make their own images. `scripts/engine-tests.sh` runs
+  them and the block source's own (patches 0006 and 0007), in `scripts/ci.sh` and in hosted CI.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
   now (owner, 2026-12-16).
@@ -431,7 +432,10 @@ Withdrawn: it concerned tooling outside this repository.
   btree (E11): the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
   Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
 - The 11 tests of these patches run in a gate since 2026-12-22, `scripts/engine-tests.sh` ([works](works.md#engine)),
-  on the host only. The hosted step has not run yet: it does after the owner's next push.
+  with the 17 of the block source (patches 0006 and 0007), on the host only. The hosted step has not run yet: it does after the owner's next push.
+- **The gate does not notice when the fix of patch 0011 (E1) is undone:** 0011 brings no test, and
+  `unclean_image_opens` (0014), which replays a journal, passed without the fixes too. The patches are not changed for it:
+  they match winbcachefs'.
 
 ## G38: a read of a damaged disk succeeds with wrong answers (E3)
 - **Status:** detected, not shown to the user (2026-12-22). The engine still drops damaged keys, or uses

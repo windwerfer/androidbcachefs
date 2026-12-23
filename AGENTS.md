@@ -114,7 +114,7 @@ What to read before a kind of change:
 | **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the tablet tests and hosted CI, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
-| Tests of the engine patches | `scripts/engine-tests.sh`: the 11 tests of patches 0011 to 0019 (G37), each by its full name; fails also when one of them did not run |
+| Tests of the engine patches | `scripts/engine-tests.sh`: the 28 tests that patches 0006, 0007 and 0012 to 0019 bring (G14, G37), each by its full name; fails also when one of them did not run |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents, links, roles and trailers | `scripts/docs-check.sh` |
 | The keyutils copy | `scripts/keyutils-check.sh` (downloads the crate) |

@@ -27,7 +27,7 @@ it: look for work worth keeping in `bcachefs-tools/` there, remove that director
 job starts with `. /var/tmp/abfs/cloud-env.sh`. Anywhere but on Ubuntu 24.04 as root the script refuses.
 
 It first tries every host it needs; they are listed in the script. A blocked one it names: tell the owner,
-who can allow it, as he did for `dl.google.com` and `lttng.org`.
+who can allow it, as was done for `dl.google.com` and `lttng.org`.
 
 ## Giving it a job
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Run the engine's own tests that came with the fixes in patches 0011 to 0019 (docs/gaps.md G37),
-# for the host, so that a later change cannot undo a fix unnoticed. A cargo filter that matches
+# Run the tests that our engine patches bring, for the host: of the block source (0006, 0007) and of
+# the fixes in 0011 to 0019 (docs/gaps.md G37), so that a later change cannot break one or undo a
+# fix unnoticed; the fix of 0011 has no test that would notice. A cargo filter that matches
 # nothing passes, so every test is named in full and as many must pass as are named: one that was
 # removed, renamed or set to be ignored fails the gate.
 # Needs bcachefs-tools/ applied (scripts/apply-patches.sh). The tests keep their images in $TMPDIR.
@@ -16,6 +17,23 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
 TIMEOUT_S=600
 
 KERNEL_TESTS=(
+  os::block_source::tests::range_inside
+  os::block_source::tests::range_one_past
+  os::block_source::tests::range_at_u64_max
+  os::block_source::tests::errno_table
+  os::block_source::tests::display_every_kind
+  os::block_source::tests::bounce_no_memory
+  os::block_source::tests::geometry
+  os::block_source::aligned::tests::whole_blocks
+  os::block_source::aligned::tests::head_middle_tail
+  os::block_source::aligned::tests::split_at_transfer_limit
+  os::block_source::aligned::tests::out_of_range_reads_nothing
+  os::block_source::aligned::tests::errors_pass_through
+  os::block_source::aligned::tests::geometry_checked
+  os::blkdev::tests::open_block_source_read
+  os::blkdev::tests::open_block_source_frees_as_fd
+  os::blkdev::tests::open_block_source_write_refused
+  os::blkdev::tests::open_block_source_bad_geometry
   sb::io::tests::section_past_the_end
   sb::members::tests::member_first_bucket_past_nbuckets
 )
