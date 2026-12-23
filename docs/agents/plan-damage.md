@@ -50,6 +50,14 @@ the node over the file's inode or extents is marked `need_rewrite_error`):
 - **All as one zip** (owner, 2026-12-23): after the list of D10, a step of its own. Saved where the user chooses, with the folders of the
   disk and a text file of what is missing. Open: zips above 4 GB or with more than 65,535 files need the format's 64-bit form;
   own code or a crate (licence, section 5 of AGENTS.md); lines of code.
+- **`norecovery` also avoids three endless opens** (2026-12-23, E12 to E14 of the shared list; tried on this engine): a damaged freespace
+  node, an accounting node that cannot be read, and a journal bucket that cannot be read. In the last case the open ends but
+  the root folder can differ, with `journal_entries_missing` as the only sign: D1 makes that sign an error the user sees.
+  `recovery_passes_skip_scheduled` avoids only the second.
+- **E9 stays with either option** (a panic or an endless walk after one flipped bit). winbcachefs' `patches/0013` ends it, reviewed there:
+  D1 takes it over as our next engine patch. The probe's panic at `btree/iter.rs:694` is E9.
+- **An open needs a time limit** as a last resort: one engine thread serves all sticks, so an endless open blocks the app. A step of
+  its own after D1.
 - **For D1, reported by winbcachefs, not tried here:** a half-written newest journal entry makes the engine drop older ones too, and
   a stick that was only pulled out looks damaged (46 of 60 of its unclean images). With the option `read_entire_journal` all 46 opened
   without that. D1 tries it, and checks that the files are then right.

@@ -10,8 +10,8 @@ other apps, read-only. The project now runs with a manager and workers
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
 - **Running (2026-12-23):** the detector's review said "accept after fixes" (failed device reads count as "not
-  damage" while answers are wrong; `/var/tmp/abfs/review-e3`): one worker fixes it, one records the review's new engine bugs
-  in `../bcachefs-test-images`. Then plan-damage D1. Done: `scripts/engine-tests.sh` (28 tests of
+  damage" while answers are wrong; `/var/tmp/abfs/review-e3`): one worker fixes it, the review's new engine
+  bugs are E12 to E14 there (B was E9). Then plan-damage D1, with winbcachefs' patch 0013. Done: `scripts/engine-tests.sh` (28 tests of
   patches 0006, 0007, 0011 to 0019). Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
 - **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
@@ -20,7 +20,7 @@ other apps, read-only. The project now runs with a manager and workers
 - **E3, damage while reading:** the detector is in `fs-read` (9f91a6b, G38); `scripts/ci.sh` passed at fbb3985. The app does
   not show it yet. The plan for showing it, and for rescue, is `docs/agents/plan-damage.md` (rules R1 to R8, decisions 2026-12-23);
   revised for the strict rule (its section 0). All its questions are answered (decisions 2026-12-23). Copy nothing from winbcachefs' `lost-data`
-  before it is merged. To look into: the engine panic at `btree/iter.rs:694` the planner's probe met (`/var/tmp/abfs/plan-damage`).
+  before it is merged.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
 - **To push (owner):** 8fe339e is reviewed; later commits after the detector's review. `bcachefs-test-images`: 373f3a2.
