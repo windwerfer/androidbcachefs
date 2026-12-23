@@ -9,28 +9,26 @@ other apps, read-only. The project now runs with a manager and workers
 ([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 21f93bc, the last push.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0019.
-- **Running (2026-12-23):** D1 of plan-damage is done (e44ce8d, 8 gates): the app opens with `norecovery`, and a stick pulled out
-  in the middle of a write opens (before, it was refused); patch 0020 fixes E9. Now a one-line engine patch, 0021, so that this holds
-  for journals above 64 MiB too (sticks over 8 GiB); it goes into the shared list as E15. Then D2.
+- **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens (before, it was
+  refused), any size, by patch 0021 (E15); patch 0020 fixes E9. `read_entire_journal` stays for journals up to 64 MiB (choices). No worker runs.
   Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
   tests go through `heavy.sh` (AGENTS.md section 2).
-- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): E1, E2, E4 to E8 fixed by patches 0011 to 0019
-  (G37), reviewed. Open: E9 (winbcachefs fixes it), E10 (panic) and E11 (silent loss), found here, no fix;
-  reproduce with `/var/tmp/abfs/findings/try.sh`. The owner has not said who fixes E10; winbcachefs' manager was proposed.
+- **Shared engine bugs** (`../bcachefs-test-images/docs/engine-findings.md`): our column is up to date (E1 to E15). E11 stays silent, E14 is
+  avoided by `norecovery` in 20 of 20 tries; no fix for either in the engine.
 - **E3, damage while reading:** the detector is in `fs-read` (G38), reviewed, its seven findings fixed at a9b8fab, where all
   8 gates of `scripts/ci.sh` passed; the fixes were checked by the manager, not reviewed again. The app does not show it yet: the plan
   is `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
 - **Engine bugs E12 to E14** (opens that never end) are in the shared list, no fix; `norecovery` avoids or ends them.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
-- **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: a219516.
-- **Uncommitted:** what the worker of 0021 is writing.
+- **To push (owner):** up to the commit named in the chat on 2026-12-23, after a9b8fab. `bcachefs-test-images`: its HEAD of 2026-12-23.
+- **Uncommitted:** nothing.
 
 ## Exact next step
-After E3: goal 6, [plan-goal6](docs/agents/plan-goal6.md), with the owner's answers in
-[decisions](docs/agents/decisions.md) (2026-12-22), which change Q1 (newest egui),
-Q4 (log), Q5 (more file systems) and Q6 (notification with "Open"; the plan has no step for it yet). Brief S1,
-S2, S3, one at a time; S1's wording also needs E3's result. S4 and later wait for the stick run.
+Brief D2 of [plan-damage](docs/agents/plan-damage.md), section 0 first: tell damaged files from those that cannot be verified, and fail
+their open; then D3 and D4. Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
+2026-12-22: Q1 newest egui, Q4 log, Q5 more file systems, Q6 notification without a step yet): S1, S2, S3 one at a time, S1 with D3. S4 and
+later wait for the stick run.
 
 ## Then, before any GUI code: one run with the real stick
 The owner said yes (decisions.md, 2026-12-22, two entries) and must be present for the stick; the
