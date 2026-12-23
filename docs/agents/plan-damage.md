@@ -1,6 +1,6 @@
 # Plan: telling the user about damage, and rescue
 
-> **Status:** plan, nothing built; revised the same day for the strict rule, section 0 wins over the rest · **Written:** 2026-12-23 ·
+> **Status:** plan, D1 built; revised the same day for the strict rule, section 0 wins over the rest · **Written:** 2026-12-23 ·
 > **Pin:** `66f0d49` with patches 0001 to 0019 · **Gaps:** G14, G20, G29, G35, G38 ([gaps](../gaps.md)) ·
 > **Contracts:** [documents-provider](../contracts/documents-provider.md),
 > [jni-boundary](../contracts/jni-boundary.md), [block-source](../contracts/block-source.md)
@@ -234,7 +234,7 @@ One worker each. Lines are rough estimates, not measured. D1 to D8 need no scree
 
 | Step | Delivers | Test on this computer | Rust / Java |
 |---|---|---|---|
-| D1 | Open with `norecovery` (section 0). First, also against the other option: unclean, old-format and Linux-written images, before and after | Walks of all test images give the same answers; the damaged cases above | 20 + tests / 0 |
+| D1, **done 2026-12-23**, see [gaps](../gaps.md) G38 for journals over 64 MiB | Open with `norecovery` (section 0). First, also against the other option: unclean, old-format and Linux-written images, before and after | Walks of all test images give the same answers; the damaged cases above | 20 + tests / 0 |
 | D2 | Strict: the nodes over a file's folder entry, inode and extents, then the sector sums and an extent past the size; error "damaged" (R1, R2) | Flipped bits: wrong files fail; sparse, linked, compressed and shared-extent files do not; time on a large file | 120 / 0 |
 | D3 | Errors keep their kind: checksum, medium, stick gone. Shared with step S1 of [plan-goal6](plan-goal6.md) | A source that fails on request | 100 / 0 |
 | D4 | The list per volume, and the look after the close (R3) | Failed open, failed read, half-read file, damage only at the close | 150 / 0 |
