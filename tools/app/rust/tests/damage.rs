@@ -16,6 +16,14 @@
 //!   answer needs the failed read known by then, and the sound disk is never called damaged;
 //! - the same with the place of the newest flush in its journal, without which an older state is read.
 //!
+//! A file that cannot be trusted is not opened (plan-damage D2), so no case gives out a file with
+//! wrong bytes, or one the undamaged image does not have. What a second child reads of the same case
+//! below the app, where nobody asks, tells how many files held back were wrong, failing or right.
+//! Each reason to hold back is also made by itself: the checksum alone of a node wrong, for each btree
+//! on the way to a file and its inner nodes (cannot be verified); an extent gone under a right checksum
+//! (damaged); an unreadable node (unread). On every undamaged image each file and folder is
+//! trusted, asked without opening it. A btree root recorded as another's is noticed (G37, E11).
+//!
 //! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
 //! no damage, and every answer as if it had never been written.
 //!
@@ -44,14 +52,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use abfs_app::api;
+use abfs_app::error::Kind;
 use abfs_app::mime;
 use abfs_app::rows::Value;
 use abfs_block_source::FileSource;
-use abfs_fs_read::{Damage, NamedSource, Origin, State};
+use abfs_fs_read::{
+    Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
+};
 use bcachefs_kernel::data::checksum::csum_vstruct;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Jset, Sb, SbFeatures, SbFieldType, SbHead,
+    Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Jset, JsetEntryType, Sb, SbFeatures,
+    SbFieldClean, SbFieldType, SbHead,
 };
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
 use bcachefs_kernel::sb::errors_format::SbErrorId;
@@ -59,6 +71,8 @@ use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain};
 
 /// Set for a child process: the image it runs cases on.
 const CHILD_ENV: &str = "ABFS_DAMAGE_CHILD";
+/// The same, for the child that reads below the app.
+const RAW_ENV: &str = "ABFS_DAMAGE_RAW_CHILD";
 /// Directories of further undamaged images, separated by colons: NAME/NAME.img, made from NAME/tree.
 const SOUND_ENV: &str = "ABFS_SOUND_IMAGES";
 /// What a child's lines for the parent start with; the engine writes to stdout too.
@@ -89,6 +103,8 @@ const SB_U64S: usize = 124;
 const HISTORY_TIME: u128 = 1_700_000_000;
 const SECTOR: usize = 512;
 const READ_SIZE: usize = 128 * 1024;
+/// Longer than any file of the images whose cases are compared.
+const RAW_FILE_MAX: u64 = 16 << 20;
 /// Bytes put over an image's at an offset.
 type Patch = (u64, Vec<u8>);
 
@@ -172,7 +188,14 @@ struct Walk<'a> {
     /// The lowest state a wrong answer was given at.
     lowest: Option<State>,
     errors: Vec<String>,
+    /// The files not opened because they cannot be trusted, and the kind of the refusal.
+    held: Vec<(String, Kind)>,
+    /// A file whose wrong bytes were given out, or that the undamaged image does not have.
+    wrong_file: Option<String>,
 }
+
+/// The kinds a file that cannot be trusted is refused with.
+const HELD: [Kind; 3] = [Kind::Damaged, Kind::Unverified, Kind::Unread];
 
 impl Walk<'_> {
     /// @what is wrong: the parent is told when the state is lower than at any wrong answer before.
@@ -188,6 +211,7 @@ impl Walk<'_> {
         if self.above.contains(&id) {
             return;
         }
+        self.sound(&id, path);
         let table = match api::children(id.clone(), None) {
             Ok(table) => table,
             Err(e) => return self.errors.push(format!("{path}/: {e}")),
@@ -226,14 +250,31 @@ impl Walk<'_> {
         self.above.pop();
     }
 
+    /// On an undamaged image the document @id at @path can be trusted, asked without opening it.
+    fn sound(&mut self, id: &str, path: &str) {
+        if self.base.is_none()
+            && let doubt @ (Ok(Some(_)) | Err(_)) = api::doubt(id.to_string())
+        {
+            self.errors.push(format!("{path}: {doubt:?}"));
+        }
+    }
+
     /// The file read to its end, or to the first piece that is wrong.
     fn file(&mut self, id: String, path: &str) {
+        self.sound(&id, path);
         let base = self.base.and_then(|b| b.files.get(path));
         let mut data = Vec::new();
         let opened = match api::open(id, "r") {
             Ok(opened) => opened,
+            Err(e) if self.base.is_some() && HELD.contains(&e.kind) => {
+                return self.held.push((path.to_string(), e.kind));
+            }
             Err(e) => return self.errors.push(format!("{path}: {e}")),
         };
+        if self.base.is_some() && base.is_none() {
+            self.wrong_file
+                .get_or_insert(format!("{path}: not in the undamaged image"));
+        }
         loop {
             let at = data.len();
             let piece = match api::read(opened.handle, at as u64, READ_SIZE) {
@@ -247,11 +288,13 @@ impl Walk<'_> {
                 let want = &base[at..base.len().min(at + READ_SIZE)];
                 if piece != want {
                     let zeroes = piece.iter().filter(|b| **b == 0).count();
-                    self.wrong(&format!(
+                    let what = format!(
                         "{path}: {} bytes at {at}, {zeroes} of them zero, not the {} there",
                         piece.len(),
                         want.len()
-                    ));
+                    );
+                    self.wrong(&what);
+                    self.wrong_file.get_or_insert(what);
                     break;
                 }
             }
@@ -274,7 +317,30 @@ fn damage(root: &str) -> Damage {
 struct Seen {
     tree: Tree,
     errors: Vec<String>,
+    held: Vec<(String, Kind)>,
+    wrong_file: Option<String>,
     damage: Damage,
+}
+
+/// @image with @faults, as a device.
+fn overlay(
+    image: &Path,
+    faults: Faults,
+    gone_after: Option<usize>,
+    reads: &Arc<Mutex<Vec<u64>>>,
+) -> NamedSource {
+    let source = Overlay {
+        image: FileSource::open(image).unwrap(),
+        faults,
+        failed: Mutex::default(),
+        reads: Arc::clone(reads),
+        gone_after,
+        gone: AtomicBool::new(false),
+    };
+    NamedSource {
+        name: CString::new("damage.img").unwrap(),
+        source: Arc::new(source),
+    }
 }
 
 /// The image opened with @faults and walked, compared with @base. Err: it does not open.
@@ -285,18 +351,7 @@ fn walk(
     reads: &Arc<Mutex<Vec<u64>>>,
     base: Option<&Tree>,
 ) -> Result<Seen, String> {
-    let source = Overlay {
-        image: FileSource::open(image).unwrap(),
-        faults,
-        failed: Mutex::default(),
-        reads: Arc::clone(reads),
-        gone_after,
-        gone: AtomicBool::new(false),
-    };
-    let dev = NamedSource {
-        name: CString::new("damage.img").unwrap(),
-        source: Arc::new(source),
-    };
+    let dev = overlay(image, faults, gone_after, reads);
     let root = api::open_source(dev, "damage".into()).map_err(|e| e.to_string())?;
     let mut walk = Walk {
         root: root.clone(),
@@ -305,6 +360,8 @@ fn walk(
         above: Vec::new(),
         lowest: None,
         errors: Vec::new(),
+        held: Vec::new(),
+        wrong_file: None,
     };
     walk.dir(format!("{root}:1:4096"), "");
     let damage = damage(&root);
@@ -312,6 +369,8 @@ fn walk(
     Ok(Seen {
         tree: walk.tree,
         errors: walk.errors,
+        held: walk.held,
+        wrong_file: walk.wrong_file,
         damage,
     })
 }
@@ -648,32 +707,47 @@ fn unreadable(what: &str, at: usize) -> [Case; 2] {
     })
 }
 
+/// The bset @bytes of a node, its first or not, its checksum made again, as long as it says it is;
+/// None if it says nothing that can be summed: a length past @bytes, a checksum type that needs a
+/// key.
+fn summed(bytes: &[u8], first: bool, offset: usize) -> Option<Vec<u8>> {
+    let mut room = vec![0u64; bytes.len().div_ceil(size_of::<u64>())];
+    let aligned = bcachefs_kernel::util::vstructs::plain_bytes_mut(&mut room[..]);
+    aligned[..bytes.len()].copy_from_slice(bytes);
+    let aligned = &aligned[..bytes.len()];
+    let offset = offset as u32;
+    let (csum, len) = if first {
+        let n = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(aligned).ok()?;
+        let kind = n.keys.csum_type();
+        let csum =
+            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
+        (csum?, size_of_val(n))
+    } else {
+        let n = BtreeNodeEntry::<Unvalidated>::from_bytes(aligned).ok()?;
+        let kind = n.keys.csum_type();
+        let csum =
+            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
+        (csum?, size_of_val(n))
+    };
+    let mut out = [csum.lo.get().to_le_bytes(), csum.hi.get().to_le_bytes()].concat();
+    out.extend_from_slice(&bytes[size_of::<Csum>()..len]);
+    Some(out)
+}
+
 /// [`flip`] past the checksum, and the checksum of its bset made again.
 fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
     loop {
         let (from, to) = node.bsets[rng.below(node.bsets.len())];
         let at = from + size_of::<Csum>() + rng.below(to - from - size_of::<Csum>());
         let bit = rng.below(8);
-        let mut room = vec![0u64; (to - from).div_ceil(size_of::<u64>())];
-        let bytes = bcachefs_kernel::util::vstructs::plain_bytes_mut(&mut room[..]);
-        bytes[..to - from].copy_from_slice(&image[from..to]);
+        let mut bytes = image[from..to].to_vec();
         bytes[at - from] ^= 1 << bit;
-        let offset = (from - node.at) as u32;
         // A flip in the bset's length leaves nothing to sum, one to an encryption type no key:
         // another is drawn.
-        let csum = if offset == 0 {
-            BtreeNodeFirstEntry::<Unvalidated>::from_bytes(bytes)
-                .ok()
-                .filter(|n| size_of_val(*n) == to - from && !n.keys.csum_type().is_encryption())
-                .map(|n| csum_vstruct(None, n.keys.csum_type(), n.keys.nonce(offset), n))
-        } else {
-            BtreeNodeEntry::<Unvalidated>::from_bytes(bytes)
-                .ok()
-                .filter(|n| size_of_val(*n) == to - from && !n.keys.csum_type().is_encryption())
-                .map(|n| csum_vstruct(None, n.keys.csum_type(), n.keys.nonce(offset), n))
+        let made = summed(&bytes, from == node.at, from - node.at);
+        let Some(made) = made.filter(|made| made.len() == bytes.len()) else {
+            continue;
         };
-        let Some(csum) = csum else { continue };
-        let sum = [csum.lo.get().to_le_bytes(), csum.hi.get().to_le_bytes()].concat();
         return Case::patched(
             format!(
                 "{} node at {}, byte {}, bit {bit}, checksum made again",
@@ -681,9 +755,94 @@ fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
                 node.at,
                 at - node.at
             ),
-            vec![(at as u64, vec![image[at] ^ 1 << bit]), (from as u64, sum)],
+            vec![(from as u64, made)],
         );
     }
+}
+
+/// The checksum of @node's first bset wrong and nothing else: every key is what was written, and
+/// the engine cannot know.
+fn csum_only(image: &[u8], node: &Node) -> Case {
+    Case::patched(
+        format!(
+            "{} node at {}, level {}, its checksum alone wrong",
+            name(node),
+            node.at,
+            node.level
+        ),
+        vec![(node.at as u64, vec![image[node.at] ^ 1])],
+    )
+}
+
+/// For each bset of @node, its last key gone and its checksum right: nothing on the disk says it.
+/// Not for one that would then take a block less, which moves what follows it.
+fn last_key_gone(image: &[u8], node: &Node, block: usize) -> Vec<Case> {
+    const WORD: usize = size_of::<u64>();
+    let mut cases = Vec::new();
+    for &(from, to) in &node.bsets {
+        let first = from == node.at;
+        let u64s = if first {
+            let n = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[from..]);
+            n.unwrap().keys.u64s()
+        } else {
+            let n = BtreeNodeEntry::<Unvalidated>::from_bytes(&image[from..]);
+            n.unwrap().keys.u64s()
+        };
+        // The keys follow the length of them all; each begins with its own length, in a byte.
+        let keys = to - u64s * WORD;
+        let (mut last, mut next) = (keys, keys);
+        while next < to {
+            last = next;
+            next += usize::from(image[next]) * WORD;
+        }
+        assert_eq!(next, to, "keys of {} at {from}", name(node));
+        let blocks = |end: usize| (end - node.at).div_ceil(block);
+        if last == keys || blocks(last) != blocks(to) {
+            continue;
+        }
+        let mut bytes = image[from..to].to_vec();
+        let left = ((last - keys) / WORD) as u16;
+        let length = keys - from - size_of::<u16>();
+        bytes[length..length + size_of::<u16>()].copy_from_slice(&left.to_le_bytes());
+        let made = summed(&bytes, first, from - node.at).unwrap();
+        assert_eq!(made.len(), last - from);
+        cases.push(Case::patched(
+            format!(
+                "{} node at {}, the last key of the bset at {} gone, checksum right",
+                name(node),
+                node.at,
+                from - node.at
+            ),
+            vec![(from as u64, made)],
+        ));
+    }
+    cases
+}
+
+/// @image's superblocks with the root of @from recorded as that of @to, checksums right.
+fn relabelled(image: &[u8], from: Btree, to: Btree) -> Vec<Patch> {
+    let relabel = |sb: &mut Vec<u8>| {
+        let word = |at: usize| u32::from_le_bytes(sb[at..at + 4].try_into().unwrap());
+        let mut at = size_of::<SbHead>();
+        while word(at + 4) != SbFieldType::clean.0 {
+            at += word(at) as usize * size_of::<u64>();
+        }
+        let end = at + word(at) as usize * size_of::<u64>();
+        // Entries as in the journal: 16 bits the length in u64s, 8 the btree, 8 the level, 8 the type.
+        at += size_of::<SbFieldClean>();
+        while at < end {
+            let len = u16::from_le_bytes(sb[at..at + 2].try_into().unwrap());
+            if u32::from(sb[at + 4]) == JsetEntryType::btree_root.0
+                && u32::from(sb[at + 2]) == from.0
+            {
+                sb[at + 2] = to.0 as u8;
+                return;
+            }
+            at += (1 + usize::from(len)) * size_of::<u64>();
+        }
+        panic!("no root of {:?} in the superblock", from.name());
+    };
+    superblocks_with(image, relabel, |_| ())
 }
 
 fn name(node: &Node) -> &'static str {
@@ -724,6 +883,8 @@ enum End {
     WrongKnown,
     /// A wrong answer, and nothing said so when it was given.
     WrongSilent,
+    /// A file opened and gave wrong bytes.
+    WrongFile,
     /// A sound disk called damaged.
     FalseAlarm,
     /// The time limit, no answer before it wrong without being known.
@@ -740,6 +901,7 @@ fn end_text(end: End) -> &'static str {
         End::Refused => "not opened",
         End::WrongKnown => "wrong, known",
         End::WrongSilent => "WRONG AND SILENT",
+        End::WrongFile => "WRONG FILE GIVEN",
         End::FalseAlarm => "SOUND, CALLED DAMAGED",
         End::Timeout => "TIMEOUT",
         End::Crash => "CRASH",
@@ -753,6 +915,14 @@ const WALKED: &str = "walked";
 const CALL_FAILED: &str = "call failed";
 const REFUSED: &str = "refused";
 const CRASHED: &str = "crashed";
+/// A file held back, its note the kind and the path; and one given out with wrong bytes.
+const HELD_BACK: &str = "held";
+const WRONG_FILE: &str = "wrong file";
+/// What the child that asks nobody tells of a file of the undamaged image: other bytes or none of
+/// that name, or a read that fails. The last line has the case's end.
+const RAW_WRONG: &str = "raw wrong";
+const RAW_FAILED: &str = "raw failed";
+const RAW_DONE: &str = "raw done";
 
 fn tell(what: &str, state: State, note: &str) {
     let note = note.replace(['\n', '\t'], " ");
@@ -795,9 +965,84 @@ fn child(image: &Path) {
                 } else {
                     CALL_FAILED
                 };
+                for (path, kind) in &seen.held {
+                    tell(HELD_BACK, State::NothingMet, &format!("{kind:?} {path}"));
+                }
+                if let Some(what) = &seen.wrong_file {
+                    tell(WRONG_FILE, seen.damage.state(), what);
+                }
                 tell(what, seen.damage.state(), &note(&seen));
             }
         }
+    }
+}
+
+/// The regular files of @vol by path, symlinks left out: their bytes, or none if a read failed.
+fn raw_files(
+    vol: &mut Volume,
+    dir: SubvolInum,
+    path: &str,
+    above: &mut Vec<SubvolInum>,
+    files: &mut BTreeMap<String, Option<Vec<u8>>>,
+) {
+    if above.contains(&dir) {
+        return;
+    }
+    // A folder that does not list: its files are missing from @files.
+    let Ok(entries) = vol.read_dir(dir) else {
+        return;
+    };
+    above.push(dir);
+    for entry in entries {
+        let below = format!("{path}/{}", entry.name.to_string_lossy());
+        match vol.stat(entry.inum).map(|st| (st.kind, st.size)) {
+            Ok((Ino::Dir, _)) => raw_files(vol, entry.inum, &below, above, files),
+            Ok((Ino::File, size)) => {
+                // A damaged size is no reason to ask for that much memory.
+                let mut data = vec![0; size.min(RAW_FILE_MAX) as usize];
+                let read = vol.read_at(entry.inum, 0, &mut data).ok();
+                files.insert(below, read.map(|_| data));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                files.insert(below, None);
+            }
+        }
+    }
+    above.pop();
+}
+
+/// The files of @image with @faults, read below the app, which nobody asks whether they can be
+/// trusted.
+fn raw_walk(image: &Path, faults: Faults) -> Result<BTreeMap<String, Option<Vec<u8>>>, String> {
+    let dev = overlay(image, faults, None, &Arc::default());
+    let engine = abfs_fs_read::open_engine(&[dev], None).map_err(|e| e.to_string())?;
+    let mut vol = Volume::new(engine).map_err(|e| e.to_string())?;
+    let mut files = BTreeMap::new();
+    let root = vol.root();
+    raw_files(&mut vol, root, "", &mut Vec::new(), &mut files);
+    if let Err(e) = vol.close() {
+        println!("damage: {e}");
+    }
+    Ok(files)
+}
+
+/// The other child: for each case, what each file would have given had it been opened.
+fn raw_child(image: &Path) {
+    abfs_fs_read::init();
+    let base = raw_walk(image, Faults::default()).unwrap_or_else(|e| panic!("{e}"));
+    println!("\n{TO_PARENT}ready");
+    for line in std::io::stdin().lines() {
+        if let Ok(files) = raw_walk(image, parse_faults(&line.unwrap())) {
+            for (path, want) in &base {
+                match files.get(path) {
+                    Some(got) if got == want => {}
+                    Some(None) => tell(RAW_FAILED, State::NothingMet, path),
+                    _ => tell(RAW_WRONG, State::NothingMet, path),
+                }
+            }
+        }
+        tell(RAW_DONE, State::NothingMet, "");
     }
 }
 
@@ -856,9 +1101,10 @@ struct Runner {
 }
 
 impl Runner {
-    fn start(image: &Path) -> Runner {
+    /// The child @kind, [`CHILD_ENV`] or [`RAW_ENV`], on @image.
+    fn start(image: &Path, kind: &str) -> Runner {
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .env(CHILD_ENV, image)
+            .env(kind, image)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -891,12 +1137,36 @@ impl Runner {
         runner
     }
 
-    /// @case's end by @rule.
-    fn run(&mut self, case: &Case, rule: Rule) -> (End, String) {
+    /// What each file would have given in @case: the paths of those with other bytes or none, and of
+    /// those whose reads fail. None if that is not known: a timeout or a crash.
+    fn raw(&mut self, case: &Case) -> Option<Raw> {
+        writeln!(self.stdin, "{}", faults_text(&case.faults)).unwrap();
+        let limit = Instant::now() + CASE_LIMIT;
+        let mut raw = Raw::default();
+        loop {
+            let left = limit.saturating_duration_since(Instant::now());
+            let Ok(line) = self.lines.recv_timeout(left) else {
+                self.spent = true;
+                return None;
+            };
+            let (what, _, path) = told(&line);
+            match what {
+                RAW_WRONG => raw.wrong.insert(path.to_string()),
+                RAW_FAILED => raw.failed.insert(path.to_string()),
+                RAW_DONE => return Some(raw),
+                _ => panic!("{line}"),
+            };
+        }
+    }
+
+    /// @case's end by @rule, and the files held back in it.
+    fn run(&mut self, case: &Case, rule: Rule) -> (End, String, Held) {
         writeln!(self.stdin, "{}", faults_text(&case.faults)).unwrap();
         let limit = Instant::now() + CASE_LIMIT;
         let mut lowest = State::Damaged;
         let mut wrong = None;
+        let mut wrong_file = None;
+        let mut held = Held::new();
         let (end, state, note) = loop {
             let left = limit.saturating_duration_since(Instant::now());
             let line = match self.lines.recv_timeout(left) {
@@ -919,7 +1189,17 @@ impl Runner {
                     wrong = Some(format!("wrong when {state:?}: {note}; "));
                     continue;
                 }
-                WALKED if state == State::NothingMet => End::Right,
+                HELD_BACK => {
+                    let (kind, path) = note.split_once(' ').unwrap();
+                    let kind = HELD.iter().position(|k| format!("{k:?}") == kind);
+                    held.push((kind.unwrap(), path.to_string()));
+                    continue;
+                }
+                WRONG_FILE => {
+                    wrong_file = Some(format!("given: {note}; "));
+                    continue;
+                }
+                WALKED if state == State::NothingMet && held.is_empty() => End::Right,
                 WALKED => End::RightKnown,
                 CALL_FAILED => End::Failed,
                 REFUSED => End::Refused,
@@ -929,16 +1209,21 @@ impl Runner {
             break (end, state, note.to_string());
         };
         self.spent = matches!(end, End::Timeout | End::Crash);
-        let damaged = state == State::Damaged || (wrong.is_some() && lowest == State::Damaged);
+        let not_unread = |(kind, _): &(usize, String)| HELD[*kind] != Kind::Unread;
+        let damaged = state == State::Damaged
+            || (wrong.is_some() && lowest == State::Damaged)
+            || held.iter().any(not_unread);
         let end = match end {
             End::Crash => End::Crash,
+            _ if wrong_file.is_some() => End::WrongFile,
             _ if wrong.is_some() && lowest < rule.needs() => End::WrongSilent,
             _ if rule == Rule::Sound && damaged => End::FalseAlarm,
             End::Timeout => End::Timeout,
             _ if wrong.is_some() => End::WrongKnown,
             end => end,
         };
-        (end, wrong.unwrap_or_default() + &note)
+        let given = wrong_file.unwrap_or_default();
+        (end, given + &wrong.unwrap_or_default() + &note, held)
     }
 }
 
@@ -954,20 +1239,105 @@ impl Drop for Runner {
 
 type Counts = BTreeMap<End, usize>;
 
-/// @cases run on @image, judged by @rule, printed and counted.
-fn run(name: &str, image: &Path, rule: Rule, cases: &[Case], total: &mut Counts) {
+/// The files held back in a case: the place of the kind in [`HELD`], and the path.
+type Held = Vec<(usize, String)>;
+
+/// See [`Runner::raw`].
+#[derive(Default)]
+struct Raw {
+    wrong: BTreeSet<String>,
+    failed: BTreeSet<String>,
+}
+
+/// Of the files held back with one kind, how many would have been wrong, would have failed, or
+/// were right; symlinks and the files of cases with nothing to compare apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    wrong: usize,
+    failed: usize,
+    right: usize,
+    unknown: usize,
+}
+
+/// For each kind of [`HELD`].
+type Tallies = [Tally; HELD.len()];
+
+fn tally(held: &Held, raw: Option<&Raw>, links: &BTreeSet<String>, into: &mut Tallies) {
+    for (kind, path) in held {
+        let into = &mut into[*kind];
+        *match raw {
+            _ if links.contains(path) => &mut into.unknown,
+            None => &mut into.unknown,
+            Some(raw) if raw.wrong.contains(path) => &mut into.wrong,
+            Some(raw) if raw.failed.contains(path) => &mut into.failed,
+            Some(_) => &mut into.right,
+        } += 1;
+    }
+}
+
+fn tallies_text(tallies: &Tallies) -> String {
+    let texts = HELD.iter().zip(tallies).map(|(kind, t)| {
+        format!(
+            "{kind:?}: {} wrong, {} failing, {} right, {} not compared",
+            t.wrong, t.failed, t.right, t.unknown
+        )
+    });
+    texts.collect::<Vec<_>>().join("; ")
+}
+
+/// What the cases of a kind came to.
+#[derive(Default)]
+struct Total {
+    ends: Counts,
+    held: Tallies,
+}
+
+/// The symlinks below @dir, by path as a walk has them: no undamaged bytes to compare with.
+fn symlinks(dir: &Path, path: &str, into: &mut BTreeSet<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let below = format!("{path}/{}", entry.file_name().to_str().unwrap());
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            symlinks(&entry.path(), &below, into);
+        } else if kind.is_symlink() {
+            into.insert(below);
+        }
+    }
+}
+
+/// @cases run on @image, judged by @rule, printed and counted in @total too. The files held back in
+/// them, by kind.
+fn run(name: &str, image: &Path, rule: Rule, cases: &[Case], total: &mut Total) -> Tallies {
     let start = Instant::now();
     let mut counts = Counts::new();
+    let mut tallies = Tallies::default();
+    let mut links = BTreeSet::new();
+    symlinks(&image.with_file_name("tree"), "", &mut links);
     let mut runner: Option<Runner> = None;
+    let mut below: Option<Runner> = None;
     for case in cases {
-        let (end, note) = runner
-            .get_or_insert_with(|| Runner::start(image))
+        let (end, note, held) = runner
+            .get_or_insert_with(|| Runner::start(image, CHILD_ENV))
             .run(case, rule);
+        let raw = below
+            .get_or_insert_with(|| Runner::start(image, RAW_ENV))
+            .raw(case);
         runner = runner.filter(|r| !r.spent);
+        below = below.filter(|r| !r.spent);
+        let mut of_case = Tallies::default();
+        tally(&held, raw.as_ref(), &links, &mut of_case);
+        tally(&held, raw.as_ref(), &links, &mut tallies);
+        tally(&held, raw.as_ref(), &links, &mut total.held);
         *counts.entry(end).or_default() += 1;
-        *total.entry(end).or_default() += 1;
+        *total.ends.entry(end).or_default() += 1;
+        let of_case = if held.is_empty() {
+            String::new()
+        } else {
+            format!("held back: {}; ", tallies_text(&of_case))
+        };
         println!(
-            "damage: case: {name}: {}: {}: {note}",
+            "damage: case: {name}: {}: {}: {of_case}{note}",
             case.what,
             end_text(end)
         );
@@ -977,11 +1347,128 @@ fn run(name: &str, image: &Path, rule: Rule, cases: &[Case], total: &mut Counts)
         .map(|(end, n)| format!("{n} {}", end_text(*end)))
         .collect();
     println!(
-        "damage: {name}: counted: {} cases: {} ({:.1} s)",
+        "damage: {name}: counted: {} cases: {}; files held back: {} ({:.1} s)",
         cases.len(),
         ends.join("; "),
+        tallies_text(&tallies),
         start.elapsed().as_secs_f32()
     );
+    tallies
+}
+
+/// Files held back for a reason that is made, each kind by itself:
+/// - cannot be verified: the checksum alone of a node is wrong, in each btree on the way to a file
+///   and at every level. Every file held back is right, and that is all that is known;
+/// - damaged: an extent is gone and no checksum says it. The file's inode does.
+fn check_kinds(
+    smoke: &Path,
+    smoke_bytes: &[u8],
+    smoke_nodes: &[Node],
+    many: &Path,
+    many_bytes: &[u8],
+    many_nodes: &[Node],
+) {
+    const ON_THE_WAY: [Btree; 5] = [
+        Btree::dirents,
+        Btree::inodes,
+        Btree::extents,
+        Btree::subvolumes,
+        Btree::snapshots,
+    ];
+    let [damaged, unverified, unread] = [0, 1, 2];
+    let mut total = Total::default();
+    let mut inner = 0;
+    for btree in ON_THE_WAY {
+        let of = |nodes: &[Node], bytes: &[u8], inner: bool| -> Vec<Case> {
+            nodes
+                .iter()
+                .filter(|n| n.btree == btree && (n.level > 0 || !inner))
+                .map(|n| csum_only(bytes, n))
+                .collect()
+        };
+        let of_smoke = of(smoke_nodes, smoke_bytes, false);
+        assert!(!of_smoke.is_empty(), "no node of {:?} read", btree.name());
+        let of_many = of(many_nodes, many_bytes, true);
+        inner += of_many.len();
+        for (image, name, cases) in [(smoke, "smoke", of_smoke), (many, "many", of_many)] {
+            let name = format!("{name} {}, a checksum alone wrong", btree.name().unwrap());
+            for case in cases {
+                let what = case.what.clone();
+                let held = run(&name, image, Rule::Damaged, &[case], &mut total);
+                let Tally {
+                    wrong,
+                    failed,
+                    right,
+                    ..
+                } = held[unverified];
+                assert!(
+                    wrong == 0 && failed == 0 && right > 0,
+                    "{name}: {what}: {held:?}"
+                );
+                assert_eq!(held[damaged], Tally::default(), "{name}: {what}");
+                assert_eq!(held[unread], Tally::default(), "{name}: {what}");
+            }
+        }
+    }
+    assert!(inner > 0, "many: no node above the leaves");
+    let block = cast_plain::<SbHead>(&smoke_bytes[SB_AT..])
+        .unwrap()
+        .block_size
+        .get();
+    let gone: Vec<Case> = smoke_nodes
+        .iter()
+        .filter(|n| n.btree == Btree::extents && n.level == 0)
+        .flat_map(|n| last_key_gone(smoke_bytes, n, usize::from(block) * SECTOR))
+        .collect();
+    let name = "smoke extents, a key gone and the checksum right";
+    let held = run(name, smoke, Rule::Damaged, &gone, &mut total);
+    assert!(held[damaged].wrong > 0, "{name}: {held:?}");
+    assert_eq!(held[unverified], Tally::default(), "{name}");
+    let given = total.ends.get(&End::WrongFile).copied().unwrap_or(0);
+    assert_eq!(given, 0, "a wrong file was given out");
+    println!(
+        "damage: kinds: ok: files held back: {}",
+        tallies_text(&total.held)
+    );
+}
+
+/// The root of a btree that is never empty, recorded as another's (docs/gaps.md G37, E11): the disk
+/// does not open, or says which btree lost data, and the root folder is damaged.
+fn check_relabelled(image: &Path, bytes: &[u8]) {
+    let mut said = Vec::new();
+    for btree in [
+        Btree::dirents,
+        Btree::inodes,
+        Btree::subvolumes,
+        Btree::snapshots,
+    ] {
+        let name = btree.name().unwrap();
+        let faults = Faults {
+            patches: relabelled(bytes, btree, Btree::quotas),
+            ..Faults::default()
+        };
+        let root =
+            match api::open_source(overlay(image, faults, None, &Arc::default()), name.into()) {
+                Ok(root) => root,
+                Err(e) => {
+                    said.push(format!("{name}: not opened: {e}"));
+                    continue;
+                }
+            };
+        let lost = Sign::LostBtree(name);
+        let known = damage(&root);
+        assert!(
+            known.signs(Origin::Found).any(|s| *s == lost),
+            "{name}: {known:?}"
+        );
+        let doubt = api::doubt(format!("{root}:1:4096")).unwrap();
+        let kind = doubt.as_ref().map(|d| d.kind);
+        assert_eq!(kind, Some(DoubtKind::Damaged), "{name}: {doubt:?}");
+        said.push(format!("{name}: damaged"));
+        api::close(root).unwrap();
+    }
+    assert!(said.iter().any(|s| s == "dirents: damaged"), "{said:?}");
+    println!("damage: a root relabelled: ok: {}", said.join("; "));
 }
 
 fn images() -> PathBuf {
@@ -993,6 +1480,10 @@ fn images() -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    if let Some(image) = std::env::var_os(RAW_ENV) {
+        raw_child(Path::new(&image));
+        return ExitCode::SUCCESS;
+    }
     if let Some(image) = std::env::var_os(CHILD_ENV) {
         child(Path::new(&image));
         return ExitCode::SUCCESS;
@@ -1073,7 +1564,7 @@ fn main() -> ExitCode {
     println!("damage: unplugged at read {half}: ok: reads failed, no damage shown");
 
     let mut rng = Rng(0);
-    let (mut flips, mut sums) = (Counts::new(), Counts::new());
+    let (mut flips, mut sums) = (Total::default(), Total::default());
     let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
@@ -1093,10 +1584,18 @@ fn main() -> ExitCode {
         let cases = pick(SMOKE_REMADE, remade);
         run(&name, &smoke, Rule::Damaged, &cases, &mut sums);
     }
-    drop(smoke_bytes);
-
     let many_bytes = std::fs::read(&many).unwrap();
     let many_nodes = nodes(&many_bytes, &many_reads);
+    check_kinds(
+        &smoke,
+        &smoke_bytes,
+        &smoke_nodes,
+        &many,
+        &many_bytes,
+        &many_nodes,
+    );
+    check_relabelled(&smoke, &smoke_bytes);
+    drop(smoke_bytes);
     for btree in BTREES {
         let mut of: Vec<&Node> = many_nodes
             .iter()
@@ -1138,22 +1637,34 @@ fn main() -> ExitCode {
         .chain(unreadable(&flush, newest.at))
         .collect();
     drop(unclean_bytes);
-    let mut unread = Counts::new();
+    let mut unread = Total::default();
     let name = "unclean, nodes or the newest flush unreadable";
     run(name, &unclean, Rule::Sound, &cases, &mut unread);
+    let held = unread.held[HELD.iter().position(|k| *k == Kind::Unread).unwrap()];
+    assert_ne!(held, Tally::default(), "no file held back as unread");
 
-    let n = |counts: &Counts, end| counts.get(&end).copied().unwrap_or(0);
+    let n = |total: &Total, end| total.ends.get(&end).copied().unwrap_or(0);
     let mut fail = false;
     for (what, counts, bad) in [
         (
             "damaged",
             &flips,
-            &[End::WrongSilent, End::FalseAlarm, End::Crash][..],
+            &[
+                End::WrongFile,
+                End::WrongSilent,
+                End::FalseAlarm,
+                End::Crash,
+            ][..],
         ),
         (
             "sound, a read failed",
             &unread,
-            &[End::WrongSilent, End::FalseAlarm, End::Crash],
+            &[
+                End::WrongFile,
+                End::WrongSilent,
+                End::FalseAlarm,
+                End::Crash,
+            ],
         ),
         ("checksum made again", &sums, &[End::Crash]),
     ] {
@@ -1172,6 +1683,24 @@ fn main() -> ExitCode {
             fail = true;
         }
     }
+    if [&flips, &unread]
+        .iter()
+        .all(|t| t.held.iter().all(|t| t.wrong == 0))
+    {
+        println!("damage: FAIL: no file held back was wrong: nothing tested");
+        fail = true;
+    }
+    for (what, total) in [
+        ("damaged", &flips),
+        ("sound, a read failed", &unread),
+        ("checksum made again, not judged", &sums),
+    ] {
+        println!(
+            "damage: files held back, {what}: ok: {}; wrong ones given out in {} cases",
+            tallies_text(&total.held),
+            n(total, End::WrongFile)
+        );
+    }
     if fail {
         return ExitCode::FAILURE;
     }
@@ -1179,14 +1708,15 @@ fn main() -> ExitCode {
         "damage: rule: ok: {} cases of damage, {} with wrong answers, the damage known at each; \
          {} of a sound disk with failed reads, {} with wrong answers, the failure known at each, \
          none called damaged; {} timeouts; checksum made again (not judged): {} cases, {} wrong \
-         and silent, {} timeouts",
-        flips.values().sum::<usize>(),
+         and silent, {} with a wrong file, {} timeouts",
+        flips.ends.values().sum::<usize>(),
         n(&flips, End::WrongKnown),
-        unread.values().sum::<usize>(),
+        unread.ends.values().sum::<usize>(),
         n(&unread, End::WrongKnown),
         n(&flips, End::Timeout) + n(&unread, End::Timeout),
-        sums.values().sum::<usize>(),
+        sums.ends.values().sum::<usize>(),
         n(&sums, End::WrongSilent),
+        n(&sums, End::WrongFile),
         n(&sums, End::Timeout)
     );
     println!("damage: passed");
