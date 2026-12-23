@@ -6,6 +6,23 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-23: a list of the damaged files in the app, with view and download
+
+Owner decision (Thomas, 2026-12-23): a button on the app's screen opens the list of damaged files.
+
+- **Each row:** the file's name on the left; on the right the date of the previous version, if one can be read.
+- **Each file has "view" and "download",** so that the user can check whether it is still usable. No file manager of our own
+  is needed for it.
+- **Deleted files:** the owner asked whether they can be got back. By upstream's manual yes, within limits: *Manual rewind*
+  in `doc/bcachefs-principles-of-operation.tex` names `journal_rewind` with `nochanges` "for attempting to recover recently
+  deleted files". Limits it names: how much the journal still holds; space that was used again is lost; not for `nocow`
+  data; the disk must have been written with `journal_transaction_names` (on by default). Not tried here; it belongs to
+  the trial for "an older state later" below. Whether the app gets it is not decided.
+
+Filled in by the manager, told to the owner: a download from this list is a copy the app makes itself. So there it can
+keep R2, R3 and R6 in full: it sees every error and the end, and gives the name. "View" of a rescued file says that
+the file is damaged. The result of a check is "no damage found", never "clean" (Q3, 2026-12-22).
+
 ## 2026-12-23: the rescue entry and its choices on the screen
 
 Owner decision (Thomas, 2026-12-23), question 2 of [plan-damage](plan-damage.md) section 9: yes, "Rescue: *stick*" is an

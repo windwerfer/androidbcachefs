@@ -44,6 +44,8 @@ the node over the file's inode or extents is marked `need_rewrite_error`):
   back. This replaces the two switches of D8 and D10. D8 builds the entry with zeroes, then ignore checksums (D7); the previous
   version is a step of its own, after a trial of `journal_rewind`. The entry's document ids name the choice, so that an id
   handed out before a change never delivers another kind of rescue.
+- **The list on the screen** (owner, 2026-12-23): name left, date of the previous version right, view and download for each file.
+  Part of D10; a download is our own copy, so R2, R3 and R6 hold in full there.
 - **Check this disk** (owner, 2026-12-23): a step of its own after D4; it fills the list and gives the three numbers.
 - **To solve first:** walking nodes made the engine panic at `btree/iter.rs:694` (section 2). The check must look at the
   nodes on the path to a key without that walk, or the panic must be fixed.
