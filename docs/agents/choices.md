@@ -17,7 +17,7 @@ moved unchanged.
   the engine's kinds: a moved pin with a new kind fails until it is decided. This replaces the prefixes of
   2026-12-22. When in doubt a kind is "unread", never "nothing".
 - **The error counts are read only when the engine threw an error since** (`error_throw`), as their text grows with the
-  disk's history. The btrees' and the filesystem's flags and the failed reads are looked at every time.
+  kinds of error met. The btrees' and the filesystem's flags and the failed reads are looked at every time.
 - **The counts are not compared with the superblock's any more:** the engine starts them at none (nothing loads the
   section at this pin), so a new error of a kind in the disk's history was missed. This replaces the comparison of
   2026-12-22. The test runs on a disk with a history of every kind: a pin that loads them fails there.
