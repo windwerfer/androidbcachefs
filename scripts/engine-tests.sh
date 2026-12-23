@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Run the tests that our engine patches bring, for the host: of the block source (0006, 0007) and of
-# the fixes in 0011 to 0020 (docs/gaps.md G37), so that a later change cannot break one or undo a
+# the fixes in 0011 to 0021 (docs/gaps.md G37), so that a later change cannot break one or undo a
 # fix unnoticed; the fix of 0011 has no test that would notice. A cargo filter that matches
 # nothing passes, so every test is named in full and as many must pass as are named: one that was
 # removed, renamed or set to be ignored fails the gate.
@@ -48,6 +48,7 @@ CLI_TESTS=(
   wrappers::fs::tests::root_with_a_fake_roots_seq
   wrappers::fs::tests::root_of_another_btrees_node
   wrappers::fs::tests::child_pointer_to_another_node
+  wrappers::fs::tests::journal_newest_flush_torn
 )
 
 out=$(mktemp)
