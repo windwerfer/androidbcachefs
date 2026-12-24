@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use abfs_android_glue::{Priority, log_apart};
 use abfs_fs_read::{Cause, Doubt, DoubtKind};
 use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
@@ -108,6 +109,11 @@ impl AppError {
     fn log_line(&self, names: bool) -> String {
         let text = if names { &self.msg } else { self.unnamed() };
         format!("{:?}: {text}", self.kind)
+    }
+
+    /// Logged as an error, in the log kept for a report never with the names of files.
+    pub fn log(&self) {
+        log_apart(Priority::Error, &self.logged(), &self.log_line(false));
     }
 
     /// The refusal of the document @id for @doubt.
@@ -233,6 +239,19 @@ mod tests {
         }
         let e = AppError::new(Kind::Gone, "usb:1-1: unplugged");
         assert_eq!(e.log_line(false), "Gone: usb:1-1: unplugged");
+    }
+
+    #[test]
+    fn a_report_never_gets_the_name_of_a_file() {
+        let e = AppError {
+            unnamed: Some("lookup of an entry in 1:777".into()),
+            ..AppError::new(Kind::Io, "lookup of \"private\" in 1:777")
+        };
+        e.log();
+        let kept = abfs_android_glue::kept();
+        let of_it = kept.lines().filter(|l| l.text.ends_with("in 1:777"));
+        let texts: Vec<&str> = of_it.map(|l| &*l.text).collect();
+        assert_eq!(texts, ["Io: lookup of an entry in 1:777"]);
     }
 
     #[test]

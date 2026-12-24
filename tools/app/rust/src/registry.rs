@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Arc, Mutex};
 
-use abfs_android_glue::{Priority, log};
+use abfs_android_glue::{Priority, breaks_a_line, log};
 use abfs_fs_read::{
     Cause, Damage, Doubt, DoubtKind, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Super,
     Volume,
@@ -251,17 +251,6 @@ fn locked(title: &str) -> AppError {
     AppError::new(Kind::KeyNeeded, format!("{title}: {LOCKED}"))
 }
 
-/// Whether @c, in a line of text, may begin another line or change the order the line is read in: a
-/// control character, a line or paragraph separator, or one of Unicode's bidirectional controls.
-fn breaks_a_line(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{2028}' | '\u{2029}' | '\u{61c}' | '\u{200e}' | '\u{200f}'
-                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
-}
-
 /// A filesystem's name for the user: its label, or its UUID if it has none. The disk's writer chose the
 /// label, and the screen has it on a line of its own text: what [`breaks_a_line`] is shown as U+FFFD.
 fn title(said: &Super) -> String {
@@ -325,7 +314,7 @@ impl Open {
 
     fn disk(&self) -> Disk {
         let access = match (&self.gone, &self.vol) {
-            (Some(why), _) => Access::Gone(why.msg.clone()),
+            (Some(why), _) => Access::Gone(why.unnamed().to_string()),
             (None, Some(_)) => Access::Open,
             (None, None) => Access::Locked,
         };

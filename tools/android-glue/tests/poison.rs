@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use abfs_android_glue::{Failure, caught, poisoned, run};
+use abfs_android_glue::{Failure, Priority, caught, kept, log, poisoned, run};
 
 #[test]
 fn a_panic_poisons_the_engine_for_every_later_call() {
@@ -50,4 +50,8 @@ fn a_panic_poisons_the_engine_for_every_later_call() {
         Some("panic: forced on the engine thread"),
         "the first panic stays the one named"
     );
+
+    log(Priority::Error, "logged after the panic");
+    let last = kept().lines().last().map(|l| l.text.to_string());
+    assert_eq!(last.as_deref(), Some("logged after the panic"));
 }

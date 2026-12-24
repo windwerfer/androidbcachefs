@@ -24,7 +24,7 @@ pub fn start(tag: &'static CStr) {
 }
 
 /// Android's log priorities (`android/log.h`).
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Info = 4,
     Warn = 5,
@@ -41,8 +41,20 @@ unsafe extern "C" {
     ) -> std::ffi::c_int;
 }
 
-/// @line to logcat under the library's tag (a NUL in it becomes `?`); to stderr off Android.
+/// @line logged: in logcat, and in the log kept in memory ([`crate::kept()`]).
 pub fn log(prio: Priority, line: &str) {
+    log_apart(prio, line, line);
+}
+
+/// @line in logcat, and @kept in its place in the log kept in memory: for a line with what must not get
+/// into a report.
+pub fn log_apart(prio: Priority, line: &str, kept: &str) {
+    crate::kept::keep(prio, kept);
+    to_logcat(prio, line);
+}
+
+/// @line to logcat under the library's tag (a NUL in it becomes `?`); to stderr off Android.
+fn to_logcat(prio: Priority, line: &str) {
     #[cfg(target_os = "android")]
     {
         let text = CString::new(line.replace('\0', "?")).expect("NULs were replaced");
@@ -133,6 +145,15 @@ fn send_line(line: &[u8], sink: &mut impl FnMut(&str)) {
     }
 }
 
+#[cfg(any(test, target_os = "android"))]
+/// Every line of @stderr logged, until it ends: see [`forward_lines`]. Each says where it is from, so
+/// that no text written there looks like a line of the app's.
+fn log_stderr(stderr: impl Read) -> io::Result<()> {
+    forward_lines(stderr, |line| {
+        log(Priority::Warn, &format!("stderr: {line}"))
+    })
+}
+
 /// This process's stderr to logcat from now on, once: a pipe on fd 2, read by a thread of its own
 /// that logs each line (gap G22). The thread writes to logcat only, never to fd 2. If the set-up
 /// fails, stderr stays as it was and one line says why.
@@ -177,9 +198,7 @@ fn start_stderr_pump() -> io::Result<()> {
 /// back on fd 2 before @reader is closed, so no writer is left blocked on a pipe nobody reads.
 #[cfg(target_os = "android")]
 fn pump_stderr(mut reader: io::PipeReader, original: &std::os::fd::OwnedFd) {
-    let ended = forward_lines(&mut reader, |line| {
-        log(Priority::Warn, &format!("stderr: {line}"))
-    });
+    let ended = log_stderr(&mut reader);
     let restored = rustix::stdio::dup2_stderr(original);
     let why = match &ended {
         Ok(()) => "its end".to_string(),
@@ -253,6 +272,45 @@ mod tests {
         ]);
         assert_eq!(lines, ["one", "part"]);
         assert_eq!(ended.expect_err("the error").to_string(), "broken");
+    }
+
+    #[test]
+    fn no_text_on_stderr_looks_like_a_line_of_the_apps() {
+        let mut input = b"hostile one\r\x1b[2K\xff\0\n".to_vec();
+        input.extend_from_slice(b"2026-12-24T00:00:00.000Z E hostile two\n");
+        input.extend_from_slice("hostile \u{202e}\u{2028}three".as_bytes());
+        log_stderr(Reads([Ok(input)].into())).expect("the end");
+        let kept = crate::kept();
+        let lines: Vec<String> = kept
+            .lines()
+            .filter(|l| l.text.contains("hostile"))
+            .map(|l| l.to_string())
+            .collect();
+        let texts: Vec<&str> = lines
+            .iter()
+            .map(|l| l.split_once("Z W stderr: ").expect("where it is from").1)
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "hostile one\u{fffd}\u{fffd}[2K\u{fffd}\u{fffd}",
+                "2026-12-24T00:00:00.000Z E hostile two",
+                "hostile \u{fffd}\u{fffd}three",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_gets_the_line_meant_for_it() {
+        log_apart(
+            Priority::Error,
+            "apart: of secret.txt",
+            "apart: of an entry",
+        );
+        let kept = crate::kept();
+        let apart = kept.lines().filter(|l| l.text.starts_with("apart: "));
+        let texts: Vec<&str> = apart.map(|l| &*l.text).collect();
+        assert_eq!(texts, ["apart: of an entry"]);
     }
 
     #[test]

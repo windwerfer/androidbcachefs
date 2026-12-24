@@ -4,7 +4,8 @@
 //! exits (docs/contracts/jni-boundary.md, *Threading*; docs/gaps.md G18); a panic in a job, or
 //! in [`caught`] on the calling thread, poisons the engine: that call and every later one fail
 //! without running it again (jni-boundary.md, *Errors*). [`log`] writes to logcat, and
-//! [`start`] sends the process's stderr there too (G22). [`jni`] holds the string and exception
+//! [`start`] sends the process's stderr there too (G22); the newest of these lines are also [`kept()`] in
+//! memory. [`jni`] holds the string and exception
 //! helpers of the hand-written JNI calls.
 
 use std::any::Any;
@@ -16,9 +17,15 @@ use std::thread;
 use std::time::Duration;
 
 pub mod jni;
+mod kept;
 mod log;
+mod system;
 
-pub use log::{Priority, log, log_error, start};
+pub use kept::{
+    BYTES_MAX, Kept, LINE_MAX, LINES_MAX, Line, breaks_a_line, kept, now, one_line, utc,
+};
+pub use log::{Priority, log, log_apart, log_error, start};
+pub use system::property;
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
 /// image takes, so only a hung engine reaches it. Longer than scripts/android-smoke.sh's
