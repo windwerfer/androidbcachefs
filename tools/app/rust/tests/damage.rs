@@ -59,7 +59,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -82,14 +81,13 @@ use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::{BkeyI, spos};
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, CommitFlags, UpdateTriggerFlags};
 use bcachefs_kernel::btree_trans;
-use bcachefs_kernel::data::checksum::csum_vstruct;
 use bcachefs_kernel::data::extents_format::ExtentFlag;
 use bcachefs_kernel::data::io_misc;
 use bcachefs_kernel::data::ptrs::PtrsMut;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, ErrorAction, Jset,
-    JsetEntryType, MetadataVersion, Sb, SbFeatures, SbFieldClean, SbFieldType, SbHead,
+    Bkey, BkeyType, Btree, Csum, ErrorAction, Jset, JsetEntryType, MetadataVersion, Sb, SbFeatures,
+    SbFieldClean, SbFieldType, SbHead,
 };
 use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
@@ -100,7 +98,14 @@ use bcachefs_kernel::posix::mode::umode_t;
 use bcachefs_kernel::posix::{dirent, inode, logged_ops, namei, str_hash};
 use bcachefs_kernel::sb::errors_format::SbErrorId;
 use bcachefs_kernel::snapshots::format::Subvolume;
-use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain, plain_bytes};
+use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain};
+
+mod nodes;
+
+use nodes::{
+    Node, Patch, SB_AT, SECTOR, extent_gone, extents_lost, keys, leaves, name, nodes, retyped,
+    summed,
+};
 
 /// Set for a child process: the image it runs cases on.
 const CHILD_ENV: &str = "ABFS_DAMAGE_CHILD";
@@ -132,18 +137,13 @@ const LOST_BSETS: usize = 2;
 /// The errno a failed read gives: EIO.
 const READ_ERROR: i32 = 5;
 
-const SB_AT: usize = 4096;
 /// Where a superblock has its length, a private field.
 const SB_U64S: usize = 124;
 /// When the errors of a history happened: in 2023.
 const HISTORY_TIME: u128 = 1_700_000_000;
-const SECTOR: usize = 512;
 const READ_SIZE: usize = 128 * 1024;
 /// Longer than any file of the images whose cases are compared.
 const RAW_FILE_MAX: u64 = 16 << 20;
-/// Bytes put over an image's at an offset.
-type Patch = (u64, Vec<u8>);
-
 /// What is wrong with an image as a source gives it.
 #[derive(Debug, Clone, Default)]
 struct Faults {
@@ -680,56 +680,6 @@ fn superblocks_with(
         .collect()
 }
 
-/// A btree node an undamaged walk read: where, whose, and the byte ranges of its bsets, each from
-/// its checksum on.
-struct Node {
-    at: usize,
-    btree: Btree,
-    level: u8,
-    /// The number of the walk's read that first read it.
-    read: usize,
-    bsets: Vec<(usize, usize)>,
-}
-
-/// The nodes among @reads, the offsets a walk of @image read, by the filesystem's node magic.
-fn nodes(image: &[u8], reads: &[u64]) -> Vec<Node> {
-    let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
-    let (magic, block) = (sb.bset_magic(), usize::from(sb.block_size.get()) * SECTOR);
-    let mut found: Vec<Node> = Vec::new();
-    for (read, &at) in reads.iter().enumerate() {
-        let at = at as usize;
-        let Ok(node) = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[at..]) else {
-            continue;
-        };
-        if node.magic.get() != magic || found.iter().any(|n| n.at == at) {
-            continue;
-        }
-        let mut end = at + size_of_val(node);
-        let mut bsets = vec![(at, end)];
-        loop {
-            let next = at + (end - at).next_multiple_of(block);
-            match image
-                .get(next..)
-                .map(BtreeNodeEntry::<Unvalidated>::from_bytes)
-            {
-                Some(Ok(e)) if e.keys.seq == node.keys.seq => {
-                    end = next + size_of_val(e);
-                    bsets.push((next, end));
-                }
-                _ => break,
-            }
-        }
-        found.push(Node {
-            at,
-            btree: node.btree_id(),
-            level: node.level(),
-            read,
-            bsets,
-        });
-    }
-    found
-}
-
 /// Pseudo-random numbers from a fixed seed (splitmix64).
 struct Rng(u64);
 
@@ -820,33 +770,6 @@ fn unreadable(what: &str, at: usize) -> [Case; 2] {
     })
 }
 
-/// The bset @bytes of a node, its first or not, its checksum made again, as long as it says it is;
-/// None if it says nothing that can be summed: a length past @bytes, a checksum type that needs a
-/// key.
-fn summed(bytes: &[u8], first: bool, offset: usize) -> Option<Vec<u8>> {
-    let mut room = vec![0u64; bytes.len().div_ceil(size_of::<u64>())];
-    let aligned = bcachefs_kernel::util::vstructs::plain_bytes_mut(&mut room[..]);
-    aligned[..bytes.len()].copy_from_slice(bytes);
-    let aligned = &aligned[..bytes.len()];
-    let offset = offset as u32;
-    let (csum, len) = if first {
-        let n = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(aligned).ok()?;
-        let kind = n.keys.csum_type();
-        let csum =
-            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
-        (csum?, size_of_val(n))
-    } else {
-        let n = BtreeNodeEntry::<Unvalidated>::from_bytes(aligned).ok()?;
-        let kind = n.keys.csum_type();
-        let csum =
-            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
-        (csum?, size_of_val(n))
-    };
-    let mut out = [csum.lo.get().to_le_bytes(), csum.hi.get().to_le_bytes()].concat();
-    out.extend_from_slice(&bytes[size_of::<Csum>()..len]);
-    Some(out)
-}
-
 /// [`flip`] past the checksum, and the checksum of its bset made again.
 fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
     loop {
@@ -887,145 +810,12 @@ fn csum_only(image: &[u8], node: &Node) -> Case {
     )
 }
 
-/// The keys of the bset @bset of @node, each with its bytes' place in @image.
-fn keys(image: &[u8], node: &Node, bset: (usize, usize)) -> Vec<(Range<usize>, Bkey)> {
-    const WORD: usize = size_of::<u64>();
-    let (from, to) = bset;
-    let first = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[node.at..]).unwrap();
-    let u64s = if from == node.at {
-        first.keys.u64s()
-    } else {
-        let n = BtreeNodeEntry::<Unvalidated>::from_bytes(&image[from..]);
-        n.unwrap().keys.u64s()
-    };
-    // The keys end the bset; each begins with its own length, in a byte.
-    let mut at = to - u64s * WORD;
-    let mut found = Vec::new();
-    while at < to {
-        let next = at + usize::from(image[at]) * WORD;
-        let words: Vec<u64> = image[at..next]
-            .as_chunks::<WORD>()
-            .0
-            .iter()
-            .map(|w| u64::from_ne_bytes(*w))
-            .collect();
-        let key = BkeyP::<Unvalidated>::from_slice(&words).unwrap();
-        let key = if key.is_packed() {
-            first.format.unpack_key(key.into())
-        } else {
-            *cast_plain::<Bkey>(plain_bytes(&words[..])).unwrap()
-        };
-        found.push((at..next, key));
-        at = next;
-    }
-    assert_eq!(at, to, "keys of {} at {from}", name(node));
-    found
-}
-
-/// The keys of @node that are @gone taken out, the checksums right: nothing on the disk says it.
-/// None if it has no such key, or if a bset would then take a block less, which moves what follows.
-fn keys_gone(
-    image: &[u8],
-    node: &Node,
-    block: usize,
-    gone: impl Fn(&Bkey) -> bool,
-) -> Option<Vec<Patch>> {
-    let mut patches = Vec::new();
-    for &(from, to) in &node.bsets {
-        let keys = keys(image, node, (from, to));
-        let Some(start) = keys.first().map(|(at, _)| at.start) else {
-            continue;
-        };
-        if !keys.iter().any(|(_, key)| gone(key)) {
-            continue;
-        }
-        let mut bytes = image[from..start].to_vec();
-        for (at, _) in keys.iter().filter(|(_, key)| !gone(key)) {
-            bytes.extend_from_slice(&image[at.clone()]);
-        }
-        let end = from + bytes.len();
-        let blocks = |end: usize| (end - node.at).div_ceil(block);
-        if blocks(end) != blocks(to) {
-            return None;
-        }
-        // The length of the keys, before them.
-        let length = start - from - size_of::<u16>();
-        let left = ((end - start) / size_of::<u64>()) as u16;
-        bytes[length..length + size_of::<u16>()].copy_from_slice(&left.to_le_bytes());
-        let made = summed(&bytes, from == node.at, from - node.at).unwrap();
-        assert_eq!(made.len(), bytes.len());
-        patches.push((from as u64, made));
-    }
-    (!patches.is_empty()).then_some(patches)
-}
-
-/// The leaves among @nodes of @btree.
-fn leaves(nodes: &[Node], btree: Btree) -> impl Iterator<Item = &Node> {
-    nodes
-        .iter()
-        .filter(move |n| n.btree == btree && n.level == 0)
-}
-
-/// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]).
-fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
-    let block = block_of(image);
-    leaves(nodes, Btree::extents).find_map(|node| {
-        let of = node.bsets.iter().flat_map(|bset| keys(image, node, *bset));
-        let mut of = of.filter(|(_, key)| key.p.inode == inum && key.size > 0);
-        of.find_map(|(_, key)| {
-            keys_gone(image, node, block, |k| {
-                (k.p.inode, k.p.offset) == (inum, key.p.offset)
-            })
-        })
-    })
-}
-
-/// The extents of the inode @inum marked as lost by a writer, the checksums right; none if the image's
-/// nodes hold none that can be told.
-fn extents_lost(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
-    let of = |key: &Bkey| key.p.inode == inum && key.size > 0;
-    retyped(image, nodes, Btree::extents, of, BkeyType::error)
-}
-
 /// The inode @inum gone, its key made a deleted one in its place, the checksum right.
 fn inode_gone(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
     let of = |key: &Bkey| key.p.offset == inum;
     let patches = retyped(image, nodes, Btree::inodes, of, BkeyType::deleted);
     assert!(!patches.is_empty(), "no key of inode {inum}");
     patches
-}
-
-/// The keys of @btree that are @which, made ones of the type @to_type, the checksums right.
-fn retyped(
-    image: &[u8],
-    nodes: &[Node],
-    btree: Btree,
-    which: impl Fn(&Bkey) -> bool,
-    to_type: BkeyType,
-) -> Vec<Patch> {
-    const TYPE: usize = 2;
-    let mut patches = Vec::new();
-    for node in leaves(nodes, btree) {
-        for &(from, to) in &node.bsets {
-            let keys = keys(image, node, (from, to));
-            let of: Vec<_> = keys.iter().filter(|(_, k)| which(k)).collect();
-            if of.is_empty() {
-                continue;
-            }
-            let mut bytes = image[from..to].to_vec();
-            for (at, _) in of {
-                bytes[at.start - from + TYPE] = to_type.0 as u8;
-            }
-            let made = summed(&bytes, from == node.at, from - node.at).unwrap();
-            patches.push((from as u64, made));
-        }
-    }
-    patches
-}
-
-fn block_of(image: &[u8]) -> usize {
-    let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
-    usize::from(sb.block_size.get()) * SECTOR
 }
 
 /// @image's superblocks with the root of @from recorded as that of @to, checksums right.
@@ -1052,10 +842,6 @@ fn relabelled(image: &[u8], from: Btree, to: Btree) -> Vec<Patch> {
         panic!("no root of {:?} in the superblock", from.name());
     };
     superblocks_with(image, relabel, |_| ())
-}
-
-fn name(node: &Node) -> &'static str {
-    node.btree.name().unwrap_or("?")
 }
 
 /// What a case's faults are to its answers.

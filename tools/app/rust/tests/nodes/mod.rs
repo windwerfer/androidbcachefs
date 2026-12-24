@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The btree nodes of an image and their keys, and changes to them with the checksums made again: how
+//! the tests damage what the disk says of itself, naming each byte.
+
+use std::ops::Range;
+
+use bcachefs_kernel::data::checksum::csum_vstruct;
+use bcachefs_kernel::format::{
+    Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, SbHead,
+};
+use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain, plain_bytes};
+
+pub const SB_AT: usize = 4096;
+pub const SECTOR: usize = 512;
+
+/// Bytes put over an image's at an offset.
+pub type Patch = (u64, Vec<u8>);
+
+/// A btree node an undamaged walk read: where, whose, and the byte ranges of its bsets, each from
+/// its checksum on.
+pub struct Node {
+    pub at: usize,
+    pub btree: Btree,
+    pub level: u8,
+    /// The number of the walk's read that first read it.
+    #[allow(dead_code)] // not every test needs it
+    pub read: usize,
+    pub bsets: Vec<(usize, usize)>,
+}
+
+/// The nodes among @reads, the offsets a walk of @image read, by the filesystem's node magic.
+pub fn nodes(image: &[u8], reads: &[u64]) -> Vec<Node> {
+    let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
+    let (magic, block) = (sb.bset_magic(), usize::from(sb.block_size.get()) * SECTOR);
+    let mut found: Vec<Node> = Vec::new();
+    for (read, &at) in reads.iter().enumerate() {
+        let at = at as usize;
+        let Ok(node) = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[at..]) else {
+            continue;
+        };
+        if node.magic.get() != magic || found.iter().any(|n| n.at == at) {
+            continue;
+        }
+        let mut end = at + size_of_val(node);
+        let mut bsets = vec![(at, end)];
+        loop {
+            let next = at + (end - at).next_multiple_of(block);
+            match image
+                .get(next..)
+                .map(BtreeNodeEntry::<Unvalidated>::from_bytes)
+            {
+                Some(Ok(e)) if e.keys.seq == node.keys.seq => {
+                    end = next + size_of_val(e);
+                    bsets.push((next, end));
+                }
+                _ => break,
+            }
+        }
+        found.push(Node {
+            at,
+            btree: node.btree_id(),
+            level: node.level(),
+            read,
+            bsets,
+        });
+    }
+    found
+}
+
+/// The bset @bytes of a node, its first or not, its checksum made again, as long as it says it is;
+/// None if it says nothing that can be summed: a length past @bytes, a checksum type that needs a
+/// key.
+pub fn summed(bytes: &[u8], first: bool, offset: usize) -> Option<Vec<u8>> {
+    let mut room = vec![0u64; bytes.len().div_ceil(size_of::<u64>())];
+    let aligned = bcachefs_kernel::util::vstructs::plain_bytes_mut(&mut room[..]);
+    aligned[..bytes.len()].copy_from_slice(bytes);
+    let aligned = &aligned[..bytes.len()];
+    let offset = offset as u32;
+    let (csum, len) = if first {
+        let n = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(aligned).ok()?;
+        let kind = n.keys.csum_type();
+        let csum =
+            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
+        (csum?, size_of_val(n))
+    } else {
+        let n = BtreeNodeEntry::<Unvalidated>::from_bytes(aligned).ok()?;
+        let kind = n.keys.csum_type();
+        let csum =
+            (!kind.is_encryption()).then(|| csum_vstruct(None, kind, n.keys.nonce(offset), n));
+        (csum?, size_of_val(n))
+    };
+    let mut out = [csum.lo.get().to_le_bytes(), csum.hi.get().to_le_bytes()].concat();
+    out.extend_from_slice(&bytes[size_of::<Csum>()..len]);
+    Some(out)
+}
+
+/// The keys of the bset @bset of @node, each with its bytes' place in @image.
+pub fn keys(image: &[u8], node: &Node, bset: (usize, usize)) -> Vec<(Range<usize>, Bkey)> {
+    const WORD: usize = size_of::<u64>();
+    let (from, to) = bset;
+    let first = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[node.at..]).unwrap();
+    let u64s = if from == node.at {
+        first.keys.u64s()
+    } else {
+        let n = BtreeNodeEntry::<Unvalidated>::from_bytes(&image[from..]);
+        n.unwrap().keys.u64s()
+    };
+    // The keys end the bset; each begins with its own length, in a byte.
+    let mut at = to - u64s * WORD;
+    let mut found = Vec::new();
+    while at < to {
+        let next = at + usize::from(image[at]) * WORD;
+        let words: Vec<u64> = image[at..next]
+            .as_chunks::<WORD>()
+            .0
+            .iter()
+            .map(|w| u64::from_ne_bytes(*w))
+            .collect();
+        let key = BkeyP::<Unvalidated>::from_slice(&words).unwrap();
+        let key = if key.is_packed() {
+            first.format.unpack_key(key.into())
+        } else {
+            *cast_plain::<Bkey>(plain_bytes(&words[..])).unwrap()
+        };
+        found.push((at..next, key));
+        at = next;
+    }
+    assert_eq!(at, to, "keys of {} at {from}", name(node));
+    found
+}
+
+/// The keys of @node that are @gone taken out, the checksums right: nothing on the disk says it.
+/// None if it has no such key, or if a bset would then take a block less, which moves what follows.
+pub fn keys_gone(
+    image: &[u8],
+    node: &Node,
+    block: usize,
+    gone: impl Fn(&Bkey) -> bool,
+) -> Option<Vec<Patch>> {
+    let mut patches = Vec::new();
+    for &(from, to) in &node.bsets {
+        let keys = keys(image, node, (from, to));
+        let Some(start) = keys.first().map(|(at, _)| at.start) else {
+            continue;
+        };
+        if !keys.iter().any(|(_, key)| gone(key)) {
+            continue;
+        }
+        let mut bytes = image[from..start].to_vec();
+        for (at, _) in keys.iter().filter(|(_, key)| !gone(key)) {
+            bytes.extend_from_slice(&image[at.clone()]);
+        }
+        let end = from + bytes.len();
+        let blocks = |end: usize| (end - node.at).div_ceil(block);
+        if blocks(end) != blocks(to) {
+            return None;
+        }
+        // The length of the keys, before them.
+        let length = start - from - size_of::<u16>();
+        let left = ((end - start) / size_of::<u64>()) as u16;
+        bytes[length..length + size_of::<u16>()].copy_from_slice(&left.to_le_bytes());
+        let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+        assert_eq!(made.len(), bytes.len());
+        patches.push((from as u64, made));
+    }
+    (!patches.is_empty()).then_some(patches)
+}
+
+/// The leaves among @nodes of @btree.
+pub fn leaves(nodes: &[Node], btree: Btree) -> impl Iterator<Item = &Node> {
+    nodes
+        .iter()
+        .filter(move |n| n.btree == btree && n.level == 0)
+}
+
+/// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]).
+pub fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
+    let block = block_of(image);
+    leaves(nodes, Btree::extents).find_map(|node| {
+        let of = node.bsets.iter().flat_map(|bset| keys(image, node, *bset));
+        let mut of = of.filter(|(_, key)| key.p.inode == inum && key.size > 0);
+        of.find_map(|(_, key)| {
+            keys_gone(image, node, block, |k| {
+                (k.p.inode, k.p.offset) == (inum, key.p.offset)
+            })
+        })
+    })
+}
+
+/// The extents of the inode @inum marked as lost by a writer, the checksums right; none if the image's
+/// nodes hold none that can be told.
+pub fn extents_lost(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
+    let of = |key: &Bkey| key.p.inode == inum && key.size > 0;
+    retyped(image, nodes, Btree::extents, of, BkeyType::error)
+}
+
+/// The keys of @btree that are @which, made ones of the type @to_type, the checksums right.
+pub fn retyped(
+    image: &[u8],
+    nodes: &[Node],
+    btree: Btree,
+    which: impl Fn(&Bkey) -> bool,
+    to_type: BkeyType,
+) -> Vec<Patch> {
+    const TYPE: usize = 2;
+    let mut patches = Vec::new();
+    for node in leaves(nodes, btree) {
+        for &(from, to) in &node.bsets {
+            let keys = keys(image, node, (from, to));
+            let of: Vec<_> = keys.iter().filter(|(_, k)| which(k)).collect();
+            if of.is_empty() {
+                continue;
+            }
+            let mut bytes = image[from..to].to_vec();
+            for (at, _) in of {
+                bytes[at.start - from + TYPE] = to_type.0 as u8;
+            }
+            let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+            patches.push((from as u64, made));
+        }
+    }
+    patches
+}
+
+pub fn block_of(image: &[u8]) -> usize {
+    let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
+    usize::from(sb.block_size.get()) * SECTOR
+}
+
+pub fn name(node: &Node) -> &'static str {
+    node.btree.name().unwrap_or("?")
+}
