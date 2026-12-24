@@ -22,10 +22,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 ## The encrypted image without a passphrase hangs on the hosted runner
 - **Seen:** 2026-12-20, the first GitHub Actions run: host-smoke's `no-passphrase` case ended at
   the 300 s timeout (exit 124); in the dev container it failed at once with `no_encryption_key`.
-- **Cause:** with no key, the engine's open asks the keyring, then a prompt
-  (`fs/util/prompt/userspace.rs`): stdin on `/dev/null` reads as "started by init", so it runs
-  `systemd-ask-password --timeout=0` (wait without end). The runner runs systemd, so the question
-  waits for an agent; the container has no systemd, so the tool fails at once.
+- **Cause:** an open with no key asks for the passphrase. The runner runs systemd, so the question
+  waits for somebody to answer; the container has no systemd, so the tool fails at once.
 - **Fix:** `tools/fs-read` reads the superblock first and refuses an encrypted one with no
   passphrase (`no_encryption_key`) before the open (session g9-ci-fix); the engine is never left to
   prompt. host-smoke expects that refusal's words.
@@ -141,10 +139,9 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Cause:** patch 0001 points `[patch.crates-io]` at `../third_party/linux-keyutils`.
 - **Fix:** build only inside this repo, after `scripts/apply-patches.sh`.
 
-## `read_only` alone still opens the image read-write
+## An open that writes nothing takes two options
 - **Seen:** 2026-12-15, reading `fs/sb/io.rs` for the host smoke test.
-- **Cause:** `read_super_and_backups` asks for `BLK_OPEN_WRITE` unless `nochanges` is set, and drops
-  it only when the open fails with EACCES.
+- **Cause:** `read_only` is about the filesystem; the device is opened without write access with `nochanges`.
 - **Fix:** open with `read_only` and `nochanges` (as `tools/host-smoke` does); the harness checks
   `/proc/self/fdinfo` so a regression fails the test.
 
@@ -163,14 +160,9 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   warm, the whole script ran in about 6 s.
 - **Fix:** run it cold in the background with its log, as android-check.sh.
 
-## `bcachefs format` with a passphrase ignores `--source`
-- **Seen:** 2026-12-17, upstream 11c35f7: `format --encrypted --passphrase_file=F --source=DIR`
-  exits 0 but leaves an uninitialised filesystem without the tree; opening it read-only
-  "initializes a new filesystem" in memory, and the walk finds only `lost+found`.
-- **Cause:** `cmd_format` sets `initialize = false` whenever a passphrase is given
-  (`src/commands/format.rs`), and `--source` needs the initialised filesystem.
-- **Fix:** `scripts/make-test-image.sh --kind encrypted` formats with `--no_passphrase`, copies the
-  tree, then sets the passphrase with `bcachefs set-passphrase` on the image file.
+## An encrypted test image is made in three steps
+- `scripts/make-test-image.sh --kind encrypted` formats with `--no_passphrase`, copies the tree, then sets the
+  passphrase with `bcachefs set-passphrase` on the image file. Keep that order.
 
 ## The debug APK doubles in size after a rebuild
 - **Seen:** 2026-12-20, g5-s9c-finish: `abfs-app-debug.apk` was 21076051 bytes after the library
@@ -182,12 +174,8 @@ Things that broke, with cause and fix. Add one when something costs a session ti
   `/var/tmp/abfs/build/app/gradle/outputs/apk/debug/` before a build should give a compact file
   (not tried).
 
-## Two opens of one image differ in `/lost+found`
-- **Seen:** 2026-12-22, on winbcachefs' `v1.*-empty` images: the row of the only entry differed between
-  two opens of the same undamaged image.
-- **Cause (from the superblock, not traced):** they were formatted and never initialised (`Freespace
-  initialized: 0`), so each read-only open initialises them in memory, with a new `lost+found`.
-- **Fix:** compare two opens only on an image that was initialised, as `make-test-image.sh` makes them.
+## Two opens of one image can differ in `/lost+found`
+Compare two opens only on an image that was initialised, as `make-test-image.sh` makes them (seen 2026-12-22 on images that were not).
 
 ## `cargo fmt --all` in `tools/` reformats the engine
 - **Seen:** 2026-12-23: 581 `.rs` files of `bcachefs-tools/` changed by
@@ -196,3 +184,7 @@ Things that broke, with cause and fix. Add one when something costs a session ti
 - **Fix:** name our crates, `cargo fmt -p abfs-fs-read -p abfs-app`, or give `rustfmt` the files; then
   `git -C bcachefs-tools status --short` must be empty. Undone with `git -C bcachefs-tools restore .` once a copy
   of its HEAD, formatted the same way (twice: one file changed again on the second pass), was equal in all files.
+
+## A test image that could not be made
+If `scripts/host-smoke.sh` stops while it makes an image, keep the log, report it and run it again: our reader had not begun.
+One such failure alone is no reason to change the test.

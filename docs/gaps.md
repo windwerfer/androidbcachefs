@@ -125,8 +125,7 @@ Withdrawn: it concerned tooling outside this repository.
   is an empty write with `REQ_PREFLUSH`; patch 0009 completes it on a source as a flush (D6), a
   write with data stays refused.
 - File data is read by our own crate on the engine's public API (`tools/fs-read/src/read.rs`,
-  the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error,
-  not a panic); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
+  the CLI's `read()` from `src/wrappers/io.rs` mirrored, a task ending without a result an error); until 2026-12-16 the CLI's file was included by `#[path]`. The harness repeats two
   lines of upstream's build set-up: the `[patch.crates-io]` entries (`tools/Cargo.toml`) and the
   per-crate `RUSTC_BOOTSTRAP` of `bcachefs-tools/.cargo/config.toml` (`scripts/lib.sh`).
   `scripts/tools-sync.sh` (inside android-check.sh and host-smoke.sh) fails when either, or the
@@ -179,9 +178,8 @@ Withdrawn: it concerned tooling outside this repository.
   (`tools/app/rust/tests/damage.rs`, G38), and since 2026-12-23 such nodes unreadable. Damaged interior nodes, other btrees, file data, more than
   one bit, a damaged encrypted image, a corrupt `bi_size` under the harness's budget, or a short read
   in the middle of the image are not.
-- Damaged journal entries, btree roots and superblock sections are tested in the engine's own tests,
-  which patches 0012 to 0019 bring, damaged child pointers in the one of 0020, a half-written journal entry in that of 0021 (G37). They make their own images. `scripts/engine-tests.sh` runs
-  them and the block source's own (patches 0006 and 0007), in `scripts/ci.sh` and in hosted CI.
+- `scripts/engine-tests.sh` runs the tests that patches 0012 to 0021 bring and the block source's own (patches 0006
+  and 0007), in `scripts/ci.sh` and in hosted CI. They make their own images.
 - Every test image is written by the userspace tools (`bcachefs format --source`), none by the
   kernel driver. A kernel-written image would be made once on a Linux PC by the owner; later, not
   now (owner, 2026-12-16).
@@ -247,9 +245,12 @@ Withdrawn: it concerned tooling outside this repository.
 - Proposed fix (not built): a patch in `patches/` that moves `read()` and `MAX_IO_SIZE` into
   `bcachefs-kernel`, the CLI calling it from there, offered upstream with the block-source series
   (G10); then `read.rs` goes and fs-read calls the engine's.
-- `read.rs` turns the engine's error into text, so the app calls every failed data read `Io` and
-  learns of a gone device only by reading it again (review-goal5 finding 17); with the move, keep
-  the engine's `BchError` and its errno.
+- Closed 2026-12-24 (plan-damage D3): `read.rs` keeps the engine's `BchError`, and a failed call says
+  why (`abfs_fs_read::Cause`): *damaged* (wrong checksum, does not decompress, marked bad), *medium* (a
+  SCSI sense key 3 from the stick), *gone*, *other*. The cause is
+  put together from the engine's error, the source's own error and the engine's error counts. The app has it as the kinds `Damaged` and `Gone`, and `AppError::cause` for a bad
+  sector, whose kind stays `Io` (review-goal5 finding 17).
+- Still open there: an image file's bad sector is *other*, as the system says only `EIO`; so is any sense key but 3.
 
 ## G21: the smoke app's activity is no model for the real app's
 - **Status:** fix in place for the app (session g5-s8-provider), which has run on the tablet since
@@ -368,22 +369,11 @@ Withdrawn: it concerned tooling outside this repository.
   A fix must also decide what `isChildDocument` answers below such a link (documents-provider.md,
   *Trees*: today the link's target's entries are below the target's directories only).
 
-## G34: advisories in the engine's pinned crates
-- **Status:** closed 2026-12-21 by 67459e6 (patch 0010 and `tools/Cargo.lock`: ctutils 0.4.4,
-  rustix 1.1.6, serde_json 1.0.157; owner decision that day) and the commit that dropped the
-  ignores from `tools/deny.toml` and `.github/workflows/audit.yml`. `cargo audit` on both
-  lockfiles and `cargo deny` on `tools/` pass with no ignore ([works](works.md#ci)). Found by
-  `cargo audit` and `cargo deny` in session g9-ci-sonarcloud, 2026-12-20. As it was:
-- `tools/Cargo.lock` and `bcachefs-tools/Cargo.lock` (upstream 66f0d49 plus `patches/`) pin
-  ctutils 0.4.2 (`RUSTSEC-2026-0385`, non-constant-time mask generation; fixed in 0.4.4) and
-  rustix 1.1.4 (`RUSTSEC-2026-0486`, unsound, a warning for cargo audit; fixed in 1.1.6).
-  Upstream's lockfile also pins serde_json 1.0.150 (`RUSTSEC-2026-0649`, `-0650`, `-0659`; fixed in
-  1.0.157), which only upstream's CLI uses (host-smoke.sh builds it to write test images; not in
-  the app).
-- `tools/` cannot move alone: `scripts/tools-sync.sh` requires the engine's packages at upstream's
-  versions. The way out: a lock patch in `patches/` that bumps the three in upstream's
-  `Cargo.lock` (as winbcachefs did), `tools/Cargo.lock` the same, then the ignores in
-  `.github/workflows/audit.yml` and `tools/deny.toml` dropped; or a pin move past them.
+## G34: advisories in the pinned crates
+- **Status:** closed 2026-12-21 by 67459e6: patch 0010 and `tools/Cargo.lock` pin ctutils 0.4.4, rustix 1.1.6 and
+  serde_json 1.0.157, past the public RustSec advisories (owner decision that day). `cargo audit` on both lockfiles and
+  `cargo deny` on `tools/` pass with no ignore ([works](works.md#ci)). `scripts/tools-sync.sh` requires the two
+  lockfiles to agree, so such a bump is made in both.
 
 ## G35: one damaged directory entry fails its whole listing
 - **Status:** open (review-goal5 finding 16, found by reading the code; recorded by session
@@ -402,132 +392,55 @@ Withdrawn: it concerned tooling outside this repository.
   large tree (e.g., 10k–100k entries) before deciding whether to bound or evict entries without
   breaking `isChildDocument`.
 
-## G37: engine bugs on damaged disks, shared with the other ports
-- **Status:** E1, E2 and E4 to E9 of `docs/engine-findings.md` in `bcachefs-test-images` are fixed here by
-  patches 0011 to 0020, winbcachefs' 0004 to 0013 (2026-12-22, 0020 on 2026-12-23), E15 by 0021, our own. E3 (damaged keys dropped while a
-  read reports success) is open in the engine and detected beside it (G38).
-- Before the patches our own read path was affected ([works](works.md#engine)):
+## G37: the engine patches 0011 to 0021
+- **Status:** notes kept outside the repository. The patches are in `patches/`, their tests run in
+  `scripts/engine-tests.sh` ([works](works.md#engine)).
 
-| Bug | Our patch | Before it |
-|---|---|---|
-| E1, a journal replay freed at another alignment than allocated | 0011 | the free is wrong on every unclean disk; glibc hides it, and no effect on Android is known |
-| E2, a superblock section that does not fit | 0012 | panic, `sb/io.rs:353` |
-| E4, a member's first bucket past its last | 0013 | the superblock is accepted; our one-device images still ended in an error |
-| E5, journal keys and roots of a btree id there can't be | 0014 | panic, `btree/iter.rs:452`, then a hang |
-| E6, a journal entry that ends partway through an element | 0015 | panic, `journal/validate.rs:318` |
-| E7, the entry replayed for want of a flush is not validated | 0016 | assertion, `alloc/accounting_mem.rs:531`; seen in the engine's test only, with the app's options the open ended in an error |
-| E8, damaged btree roots | 0014, 0017 to 0019 | panics, `btree/cache/state.rs:166`, `btree/interior/root.rs:251`, `btree/read.rs:1005`; some lost roots not recorded |
-| E9, a child pointer that names another cached node | 0020 | a walk that never ends, or a panic, `btree/iter.rs:694`; now an error |
-| E15, a half-written newest journal flush | 0021 | the disk is refused, `fsck_errors_not_fixed` (G38) |
-
-- **A damaged snapshots root refuses the whole image** with patch 0017 (winbcachefs' 0010), also when
-  the filesystem has no snapshots; winbcachefs could read such an image before. With the app's
-  options the one tried here was refused before the patch too (`fsck_errors_not_fixed`).
-- **Patch 0018 newly refuses** a root of alloc, lru, freespace and others whose seq is in the last 256 values;
-  before, the image opened and failed only at close (42 crafted cases in the review).
-- **`norecovery` (2026-12-23, plan-damage D1) keeps our open out of the reach of E10 and E12 to E14:** on the images of the
-  shared list E10 opens and says damaged, E12 and E13 end (7 of 7 did not before), E14's 8 opens ended.
-- **A panic in the engine, E10, not from the patches** (review of 2026-12-22): a root whose btree id was changed to an unused
-  one below 63 (seen with 40 and 62) panics in `fs/btree/check_topology.rs:600`, "a root, after
-  topology_check_root()". One flipped bit is enough if the checksum is made again or absent. 152 of 3,816 damaged
-  copies, all of this kind; no fix yet. Image: `/var/tmp/abfs/findings/CRASH-smoke-clean_root17_id40.img`.
-- **A lost root nobody records, not from the patches:** the dirents root of a clean image relabelled as another
-  btree (E11): the disk opens as an empty folder, exit 0, nothing in the log. `btree_lost_data` cannot see it (E3).
-  Image: `/var/tmp/abfs/findings/SILENT-smoke-clean_root2_id_1.img`.
-- The 12 tests of these patches run in a gate since 2026-12-22, `scripts/engine-tests.sh` ([works](works.md#engine)),
-  with the 17 of the block source (patches 0006 and 0007), on the host only. The hosted step has not run yet: it does after the owner's next push.
-- **The gate does not notice when the fix of patch 0011 (E1) is undone:** 0011 brings no test, and
-  `unclean_image_opens` (0014), which replays a journal, passed without the fixes too. The patches are not changed for it:
-  they match winbcachefs'.
-
-## G38: a read of a damaged disk succeeds with wrong answers (E3)
-- **Status:** detected, and since 2026-12-23 a file that cannot be trusted does not open (plan-damage D2); a folder that misses
-  entries is marked, and no text tells the user of either (D4, D5). The engine still drops damaged keys, or uses
-  a node with a wrong checksum when there is no other copy, and answers with success: files are missing
-  or full of zeroes. What the app does with it ([decision](agents/decisions.md), 2026-12-22: by default the
-  read fails) is not built; until then it is one warning in the log.
-- **What is known** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
+## G38: which damage the app notices, and what it cannot notice
+- **Status:** a file that cannot be trusted does not open (plan-damage D2), a folder that misses entries is marked, and the
+  app's screen tells the state of the whole disk (plan-goal6 S1). No text tells the user yet which files or folders (D4, D5).
+- **What is known of a volume** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
   looked at after the open and after every call). `Damage::state()` is one of three, and from *unread* on an
-  answer that came with success may be wrong:
-  - *nothing met*;
-  - *unread*: a read of the device failed, noted at the block source, and nothing says damage. The disk may be
-    sound (a cable, an unplugged stick) or have a bad sector; what the engine then lacks it leaves out or reads as
-    zeroes. Also when only one file's data could not be read, whose call failed itself: the state does not tell;
-  - *damaged*: recorded on the disk (the superblock, as read before the open, has an error flag or names a btree
-    that lost data), or found while reading (an error counted since the open, a btree marked lost, an error flag). The engine counts every failed check of a node, so the sign stays when the node leaves the
-    cache. After a failed read only the kinds that bytes which did arrive can cause are damage (a list, decided
-    for each of the 448 kinds of this pin).
+  answer may be incomplete or wrong:
+  - *nothing met*: not a promise that the disk is healthy;
+  - *unread*: a read of the device failed, and nothing says damage. The disk may be sound (a cable, an unplugged
+    stick) or have a bad sector. Also when only one file's data could not be read;
+  - *damaged*: recorded on the disk before the open, or found while reading. After a failed read only the kinds that
+    bytes which did arrive can cause count as damage (a list, decided for each kind of this pin).
 - **One file or folder** (`tools/fs-read/src/trust.rs`: `Volume::doubt`, `Volume::doubt_of_entry`; `api::doubt`, for a file or
   folder without opening it): *damaged*, *unverified*, *unread*, or none. `api::open` refuses the three as `Damaged`,
   `Unverified`, `Unread`, before a handle exists. Which nodes count: [choices](agents/choices.md), 2026-12-23.
   - **Held back though right:** one marked node holds back every file it leads to, on a small disk all of them.
   - **A symlink listed as a folder is a way to it:** its entry, inode, text and what it passes are judged for every file below
-    that folder, whichever name the app came by. Until the review of D2 they were not, and one flipped bit gave out
-    another folder's file.
+    that folder, whichever name the app came by.
   - **A folder that misses entries:** an entry whose row fails, or a symlink with a lost target, is left out, logged, and
     `api::doubt` of the folder says so; the files listed beside it open. The mark is that of the last listing, so
-    before one it says nothing. A lost target text is noticed: it is shorter than the size.
-  - **A size change that its writer did not finish** (`norecovery` does not finish it): a half-moved insert or collapse of a range
-    is *damaged*; a truncate opens, its data past the new end left alone.
-  - **An open file is judged again** when the engine met an error since, before the bytes of that read are given out.
-  - **An entry that leads to another file** is noticed also under a checksum that fits, when the file remembers another
-    name (`bi_dir`, `bi_dir_offset`); not if it remembers none.
+    before one it says nothing.
+  - **A size change that its writer did not finish:** a half-moved insert or collapse of a range is *damaged*; a truncate
+    opens, its data past the new end left alone.
+  - **An open file is judged again** when an error was met since, before the bytes of that read are given out.
+  - **An entry that leads to another file** is noticed when the file remembers another name; not if it remembers none.
   - **Cost**, on the PC, at each open and not kept: a 1 GiB file in
     64k extents 10 to 11 ms, with 262,144 extents 147 ms (the review measured 12 to 21 and 159 to 252 ms); a small file about
     15 microseconds, each of its entries about as much. Not measured on the tablet.
-  - **Not noticed for a file, each under a node checksum that fits:** another extent of the same size showing through (an
-    overwrite lost after a snapshot), or a key of its extents or of shared data that leads to other data with a checksum
-    that fits it; a longer size (the rest reads as zeroes, as in a sparse file), or a shorter one within the last block; in
-    a case-insensitive folder, a name with a letter's case changed; data the kernel driver keeps inside the extents key, if that key
-    is lost, where the count of sectors agrees. Also: data without checksums, and an id opened before any folder listed it,
-    judged without a folder entry.
-  - **Not noticed for a folder, the same way:** an entry lost or renamed; a size or date in a row; a snapshot or subvolume in it, when its own key is
-    gone or changed: the engine leaves such an entry out of a listing, as it does for good reasons too.
-- **The rule holds in the test:** an answer, a listing or a piece of a file, is judged when it is given: if it is
-  wrong, the damage, or on a sound disk the failed read, is known by then ([works](works.md#host-smoke-test)).
-- **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
-  keys that make no sense are noticed. The test makes the checksum again after a flip, prints each silent wrong
-  answer and fails if it falls under none of four named limits: a name lost or changed, a size or date in a row, a longer
-  size or one shorter within the last block, an extent key that leads to other data. Silent ones, 3 of 60 on one image and 4 of 60 on another: a row of
-  `/nested/level1/level2/` changed (dirents, byte 1510 of the node, bit 1); one of the 8 rows of the
-  root folder missing (dirents, byte 1265, bit 5; the second image only); `/large-5m.bin` with wrong
-  bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do this; a
-  fault in the writer's memory can.
-- **Not detected without metadata checksums** (`--metadata_checksum=none`, not the default): a plain flip can do the
-  same. 1 of 104 flips was silent: `/large-5m.bin` wrong, bit 0 of byte 1525 of an extents node.
-- **Not detected, engine bugs of the shared list** (G37): E11, a btree root relabelled as another
-  btree: the engine records nothing. For the four btrees that are never empty (dirents, inodes, subvolumes, snapshots) the
-  reader notices it since 2026-12-23 and says damaged; a lost extents root shows in each file's sector count. E10, a
-  root relabelled as an unused btree, opens since `norecovery` and says damaged.
-- **An engine bug found on the way, avoided in the reader, not fixed in the engine (E17 of the shared list):** on a disk
-  not shut down whose files have a snapshot, `inode::find_by_inum` can give an inode as it was before: wrong size, dates and
-  link count, with success. It goes through the key cache; the fill (`btree/key_cache/fill.rs`, `btree_key_cache_fill`)
-  drops `WITH_JOURNAL` and looks in the journal only for a key of the very snapshot asked for, so a newer key of the snapshot
-  above is missed as long as the journal is not replayed, and with `norecovery` it never is. A file cut to 1 MiB before
-  the snapshot came out whole, in its old size. `tools/fs-read` looks inodes up past the key cache (`find_inode`). Other
-  callers in the engine still use the cached lookup; whether one matters to our reads was not looked at.
-- **Opened with `norecovery` since 2026-12-23** (plan-damage D1): the recovery passes no longer repair in memory, and hide,
-  what is damaged. Sound disks, older formats and unclean ones answer as before ([works](works.md#host-smoke-test)).
-- **An unplugged stick whose newest journal flush is half written opens since engine patch 0021** (2026-12-23), whatever the
-  size of its journal, with the answers of the disk without that flush ([works](works.md#host-smoke-test)). The
-  engine took `last_seq` from the torn entry and dropped the older ones that the flush before it needs (E15, `entry_add()`).
-  - **`read_entire_journal` stays, for another state** (unclean, journals up to 64 MiB): a disk marked unclean whose superblock
-    lists no journal. The engine then reads no journal, finds no roots and refuses it. One image has that state, made by clearing the
-    clean bit by hand (winbcachefs' `clean-bit-cleared`). In the code read here (this pin, and the C of 2026-06) a writer
-    ties the two together, so it leaves no such disk; older writers were not looked at. With a journal over 64 MiB it is refused.
-  - A journal in which no flush has a good checksum is now kept in memory whole, up to 1/128 of the device: not measured.
-- **Not known to the state:**
-  - damage in what was not read yet: no state means "nothing met", never "healthy";
-  - what the engine finds only while it closes the filesystem (it is in the engine's log);
-  - a damaged journal entry: the engine adds it to the device's checksum counter, as it does for the
-    torn entry of a normal unplug, so that counter is not used;
-  - a superblock read from its backup copy;
-  - an error of a kind the superblock tells the engine to be silent about (`errors_silent`, set by some version
-    changes) is not counted. The btree is still marked lost when the engine drops a key from a node, so that damage is
-    known: with every kind silenced, 280 flips under a fitting checksum gave the same 15 silent wrong answers
-    as without.
-  - with an image opened by its path (`open_engine_path`, tools only), a failed read of a journal bucket's header,
-    which the engine swallows without counting it (`journal/read.rs`, `peek_bucket`). The app opens block sources.
-- **"Found" can also be an inconsistency that harmed no answer here:** in the test many cases have the
-  damage known and every answer right.
+- **What the app cannot notice:**
+  - **damage under a checksum that fits:** it is what the disk says, so only what makes no sense is noticed. A name, a date,
+    a size or a file's content can then be another one. The damage test holds each such case to four named limits;
+  - **data stored without checksums:** wrong bytes give no error. A disk without metadata checksums (not the default) says
+    as little of its metadata;
+  - a name missing from a folder when nothing speaks of it: a snapshot or subvolume whose own key is gone is one;
+  - a file asked for by its id before any folder listed it is judged without its folder entry;
+  - damage in what was not read yet, and what shows only while the filesystem is closed (it is in the log);
+  - a superblock read from its backup copy, and kinds of error that the superblock says to be silent about;
+  - with an image opened by its path (`open_engine_path`, tools only) not every failed read. The app opens block sources.
+- **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
+  journal, if its journals take more than 64 MiB (below that `read_entire_journal` opens it; choices, 2026-12-23).
+  A journal in which no flush has a good checksum is kept in memory whole, up to 1/128 of the device: not measured.
+- **Not used as a sign:** the device's checksum counter, as the torn journal entry of a normal unplug adds to it.
+- **"Found" can also be an inconsistency that harmed no answer:** in the test many cases have the damage known and every
+  answer right.
 - **Not tested:** the kinds of damage G14 lists, and a filesystem over several devices (G32).
+
+## G39: the `errors` option of a disk
+- **Status:** open; notes kept outside the repository. The app leaves the option as the disk has it; whether the open sets
+  one of its own is to be decided.

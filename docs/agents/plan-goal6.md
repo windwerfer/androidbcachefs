@@ -1,6 +1,6 @@
 # Plan goal 6: a minimal GUI
 
-> **Status:** plan, nothing built; waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
+> **Status:** plan; S1 is built (2026-12-24), without the open option `errors`; the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
 > **Pin:** `66f0d49` · **Gaps:** G15, G16, G17, G21, G22, G27, G29, G30, G35 ([gaps](../gaps.md)) ·
 > **Contracts:** [jni-boundary](../contracts/jni-boundary.md),
 > [documents-provider](../contracts/documents-provider.md),
@@ -137,17 +137,16 @@ check, to be satisfied, not switched off. The formatter question of G16 comes up
 
 **What we can honestly say.** The app reads the superblock and opens the filesystem without writing and
 without a full check. It can report what the disk says about itself and what went wrong while reading. It
-**cannot say "this disk is healthy"**: in the experiment an image with damaged file data had a clean
-superblock, opened without an error flag and closed without error, and failed only when the damaged file
-was read (checksum error). So the word on the screen is not "clean" alone.
+**cannot say "this disk is healthy"**: damage in a file's data shows only when that file is read (checksum
+error). So the word on the screen is not "clean" alone.
 
 | Shown | When | Source |
 |---|---|---|
 | **No damage recorded** · "The app does not check the whole disk." | none of the rows below | |
-| **Not unplugged cleanly** · "Recent changes are read from the journal; nothing is written to the disk." | `clean` is not set | `SbFlags0.clean` (`bcachefs-tools/fs/format.rs`; a hint, says its comment) |
+| **This stick was not removed safely** (the owner's words, 2026-12-24), a note beside any other row, not an error | `initialized` is set and `clean` is not | `SbFlags0.clean` (`bcachefs-tools/fs/format.rs`; a hint, says its comment) |
 | **A check is due** · "Run a check on a Linux computer." | recovery passes are requested | ext section, `recovery_passes_required`. Can also follow a version change, so it is not called damage |
 | **Damage recorded** | `has_errors`, `has_topology_errors`, or trees with lost data | `SbFlags0`; ext section, `btrees_lost_data` |
-| **Damage found while reading** | the engine met an inconsistency, or a checksum error, since the plug-in, also when every call succeeded (E3, gap G38) | `api::damage`: the engine's error counts, which start at none at the open, the btrees it marked lost since, and `Fs.flags` (`error`, `topology_error`, `errors_not_fixed`). The flags and failed calls alone miss most of it |
+| **Damage found while reading** | the engine met an inconsistency, or a checksum error, since the plug-in, also when every call succeeded (gap G38) | `api::damage`: the engine's error counts, which start at none at the open, the btrees it marked lost since, and `Fs.flags` (`error`, `topology_error`, `errors_not_fixed`), all together |
 | **Cannot be opened** and the reason | the superblock is readable, the open fails | the error of `open_engine` |
 | **Locked (encrypted)** beside any of the above | needs a passphrase | as today; state from the superblock only |
 
@@ -159,13 +158,13 @@ was read (checksum error). So the word on the screen is not "clean" alone.
   their growth since the open.
 - **A cable fault is not damage.** Today a failed read reaches the app as text and kind `Io` (G20). The step
   keeps the engine's error in `tools/fs-read/src/read.rs`, so a checksum error and a lost stick differ.
-- **Found on the way:** a disk can carry the option `errors=panic`. The engine then answers an inconsistency
-  with a Rust panic (`fs/init/error.rs`, `os/linux_user/kernel.rs`), which would poison our engine. The open
-  shows `errors=panic` in its options; the panic itself was not reached in the experiment. S1 sets the open
-  option `errors=ro`, which overrides the disk's; block-source.md's list of open options follows as a
-  factual correction.
-- **Due passes run at the open**, in memory only (seen with `check_extents`). On a large disk this may take
-  long (not measured); the screen must say "Opening ..." meanwhile.
+- **The open option `errors`** is not set (2026-12-24): what is decided and open is gap [G39](../gaps.md).
+- **Due passes do not run at the open** (corrected 2026-12-24): since plan-damage D1 the volume opens with
+  `norecovery`. That a check is due is read from the superblock. The snapshot says "Opening ..." while an open runs; today's
+  screen cannot show it, as Java asks for the text on the thread that opens.
+- **Built in S1** (2026-12-24): `Super` in `tools/fs-read`, `tools/app/rust/src/state.rs` (`DiskState`, `Snapshot`), `api::snapshot`.
+  A state the table did not have: **Something could not be read**, for a failed read of the device, never called damage.
+  If several are true: damage found, damage recorded, something unread, a check due, no damage recorded.
 - Contract: none changed; the provider's rows stay as they are.
 
 ### 4.2 Naming what else is on the stick
@@ -245,7 +244,7 @@ and need no egui.
 
 | # | Builds | Checked | Gate beside those |
 |---|---|---|---|
-| S1 | the states of 4.1 in `fs-read` and the registry; the snapshot; open option `errors=ro`; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
+| S1, **done 2026-12-24** but for the open option `errors` (G39) | the states of 4.1 in `fs-read` and the registry; the snapshot; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
 | S2 | naming NTFS, exFAT, MBR, GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
 | S3 | the log kept in memory, the report text (4.3) | host: size limit, cut lines, the report of a damaged image | `scripts/host-smoke.sh`, extended |
 | S4 | egui 0.34.3 in the lock, the stricter licence checks (section 2), both screens in Rust | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
@@ -277,7 +276,7 @@ An exFAT stick for S8 would be a second device, so it needs its own owner decisi
 - Never run on the tablet: egui's drawing, touch, the font, the time per frame. S5 only builds; S7 is the
   first real proof. If the graphics driver refuses, the plain text remains.
 - A state that says too much. The wording of 4.1 is the guard, and its table test.
-- The open may outlast the 600 s wait when passes are due on a large disk (not measured).
+- The open of a large disk may outlast the 600 s wait (not measured); due passes no longer add to it (`norecovery`).
 - The log of a healthy open can contain "going read-write" (seen with a due pass). It is the engine's
   in-memory state; the block source refuses writes. The report explains it in one line.
 - The Java grows by a view with real behaviour; the rule "no logic in Java" must hold in review.
@@ -298,7 +297,7 @@ the repository's workspace unchanged, no device.
   time and none bundled; a simulated press on the button was seen.
 - Android: a library with egui, the OpenGL painter and `abfs-app` links for `aarch64-linux-android`.
 - The superblock fields of 4.1 read from our own crate on copies of the smoke image: untouched, with a pass
-  requested, and with damaged data; the last reads as clean until the file is read.
+  requested, and with damaged data; the last has the clean mark, which is about the shutdown.
 - Read, not run: crates.io (versions, licences, required Rust), the crates' sources, Android's source for
   DocumentsUI, `GLSurfaceView` and fonts, Android 16's behaviour changes, the FSF's licence list.
 
@@ -325,8 +324,7 @@ Understandable without the rest. The recommendation is the first option each tim
    not check all of it.
    (a) "No damage recorded", "Not unplugged cleanly", "A check is due", "Damage recorded" or "found",
    "Cannot be opened". (b) Only "clean" or "damaged".
-   **Recommended: a.** In our test a disk with a broken file called itself clean; "clean" would be a false
-   promise.
+   **Recommended: a.** The disk's clean mark is about the shutdown, not the files; "clean" on our screen would promise more than we know.
 4. **How is the log kept and given out?** It can contain file names, the disk's name and the stick's model.
    (a) Kept in memory only, shown first, then passed on through Android's share menu. (b) The same, but also
    kept in a file inside the app, so that it survives a crash. (c) Saved as a file wherever the user picks.
