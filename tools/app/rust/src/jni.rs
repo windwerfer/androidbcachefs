@@ -113,7 +113,7 @@ impl Env {
 
     /// @e logged and thrown as @t, unless an exception is pending already.
     fn throw(&self, t: Throw, e: &AppError) {
-        log(Priority::Error, &e.to_string());
+        log(Priority::Error, &e.logged());
         if self.check().is_err() {
             return;
         }

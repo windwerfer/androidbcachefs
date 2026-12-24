@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Priority, log};
-use abfs_fs_read::{Cause, DoubtKind, SubvolInum};
+use abfs_fs_read::{Cause, DoubtKind, SubvolInum, Super};
 
 use crate::error::{AppError, Kind};
 use crate::id::uuid_text;
-use crate::state::{Disk, DiskState};
+use crate::state::{Access, Disk, DiskState};
 
 /// The most files and folders a list holds, and how many of these places only what is
 /// [`Entry::serious`] gets.
@@ -78,17 +78,13 @@ impl Entry {
     fn path_len(&self) -> usize {
         self.path.as_ref().map_or(0, String::len)
     }
-
-    fn has_whole_path(&self) -> bool {
-        self.path.as_ref().is_some_and(|p| p.starts_with('/'))
-    }
 }
 
 /// How many were met so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Count {
     pub met: u64,
-    /// There were others, not counted: @met is the least.
+    /// There were others, not counted: see [`Count::least`].
     pub more: bool,
 }
 
@@ -97,11 +93,16 @@ impl Count {
         self.met != 0 || self.more
     }
 
+    /// How many there were at least: never none if some were not counted.
+    pub fn least(self) -> u64 {
+        self.met.max(self.more.into())
+    }
+
     /// It with what it is of: @one or @many.
     fn text(self, one: &str, many: &str) -> Option<String> {
         let least = if self.more { "at least " } else { "" };
-        let of = if self.met == 1 { one } else { many };
-        self.any().then(|| format!("{least}{} {of}", self.met))
+        let of = if self.least() == 1 { one } else { many };
+        self.any().then(|| format!("{least}{} {of}", self.least()))
     }
 }
 
@@ -168,11 +169,36 @@ pub struct Losses {
     pub entries: Vec<Entry>,
 }
 
-/// The list of one disk as one writer left it: a disk written since has another @seq, so another list.
-struct List {
-    id: u64,
+/// A disk as one writer left it. A copy of its bytes has the same, until one of them is written to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Key {
+    internal_uuid: [u8; 16],
     uuid: [u8; 16],
     seq: u64,
+}
+
+impl Key {
+    pub(crate) fn of(said: &Super) -> Key {
+        Key {
+            internal_uuid: said.internal_uuid,
+            uuid: said.uuid,
+            seq: said.seq,
+        }
+    }
+
+    /// Whether @self is the disk of @newer before that was written.
+    fn is_before(&self, newer: &Key) -> bool {
+        let seq = newer.seq;
+        self.seq < seq && Key { seq, ..*self } == *newer
+    }
+}
+
+/// The list of one disk as one writer left it: a disk written since has another @key, so another list.
+struct List {
+    id: u64,
+    key: Key,
+    /// The same disk was seen as it was left by a later writer.
+    superseded: bool,
     /// As it was when it was closed last; None while it is open.
     closed: Option<Disk>,
     earlier: Option<DiskState>,
@@ -183,6 +209,11 @@ struct List {
 }
 
 impl List {
+    /// Whether it is that of the disk @key, closed.
+    fn is_closed(&self, key: &Key) -> bool {
+        self.key == *key && self.closed.is_some()
+    }
+
     /// Whether @more fits beside @used in @max, of which only what is @serious gets the last @reserved.
     fn fits(used: usize, more: usize, max: usize, reserved: usize, serious: bool) -> bool {
         used + more <= if serious { max } else { max - reserved }
@@ -191,6 +222,7 @@ impl List {
     /// @found noted: once for each file and folder, by the worst that was met.
     fn add(&mut self, mut found: Entry) {
         let old = self.entries.get(&found.inum);
+        let mut old_path = None;
         if old.is_none()
             && !Self::fits(
                 self.entries.len(),
@@ -208,23 +240,22 @@ impl List {
             met = *nr;
             self.counts.of(old).met -= 1;
             self.path_bytes -= old.path_len();
-            if old.has_whole_path() || found.path.is_none() {
-                found.path.clone_from(&old.path);
-            }
+            old_path = old.path.clone();
             if old.doubt() >= found.doubt() {
                 (found.kind, found.cause) = (old.kind, old.cause);
             }
         }
-        let bytes = found.path_len();
-        if !Self::fits(
-            self.path_bytes,
-            bytes,
-            PATHS_MAX,
-            PATHS_RESERVED,
-            found.serious(),
-        ) {
-            found.path = None;
-        }
+        // The one it had has its room already.
+        found.path = match old_path {
+            Some(path) if path.starts_with('/') => Some(path),
+            old_path => {
+                let (used, serious) = (self.path_bytes, found.serious());
+                let new = found.path.take().filter(|path| {
+                    Self::fits(used, path.len(), PATHS_MAX, PATHS_RESERVED, serious)
+                });
+                new.or(old_path)
+            }
+        };
         self.path_bytes += found.path_len();
         self.counts.of(&found).met += 1;
         self.entries.insert(found.inum, (met, found));
@@ -262,19 +293,19 @@ pub(crate) fn locked(lists: &Mutex<Lists>) -> MutexGuard<'_, Lists> {
 }
 
 impl Lists {
-    /// The list of the disk @uuid whose superblock was written @seq times, now open: the one it had
-    /// before if nobody wrote to it since, else a new one.
-    pub(crate) fn begin(&mut self, uuid: [u8; 16], seq: u64) -> u64 {
-        let same = |l: &&mut List| (l.uuid, l.seq) == (uuid, seq);
-        if let Some(list) = self.lists.iter_mut().find(same) {
+    /// The list of the disk @key, now open: the one it had before if nobody wrote to it since, else a
+    /// new one. One that is open is another disk's, a copy.
+    pub(crate) fn begin(&mut self, key: Key) -> u64 {
+        self.supersede(&key);
+        if let Some(list) = self.lists.iter_mut().find(|l| l.is_closed(&key)) {
             list.closed = None;
             return list.id;
         }
         self.last_id += 1;
         self.lists.push(List {
             id: self.last_id,
-            uuid,
-            seq,
+            key,
+            superseded: self.lists.iter().any(|l| key.is_before(&l.key)),
             closed: None,
             earlier: None,
             entries: HashMap::new(),
@@ -282,6 +313,20 @@ impl Lists {
             path_bytes: 0,
         });
         self.last_id
+    }
+
+    /// The disk @key seen: the lists it had before it was written are those of an earlier state.
+    fn supersede(&mut self, key: &Key) {
+        for list in self.lists.iter_mut().filter(|l| l.key.is_before(key)) {
+            list.superseded = true;
+        }
+    }
+
+    /// The disk @key seen but not opened: what the list says that it had when it was closed.
+    pub(crate) fn refused(&mut self, key: Key) -> Option<Listed> {
+        self.supersede(&key);
+        let list = self.lists.iter().find(|l| l.is_closed(&key));
+        list.map(List::listed)
     }
 
     fn get(&self, id: u64) -> Option<&List> {
@@ -328,7 +373,7 @@ impl Lists {
             };
             let dropped = self.lists.remove(at);
             if dropped.counts.any() {
-                let root = uuid_text(&dropped.uuid);
+                let root = uuid_text(&dropped.key.uuid);
                 log(
                     Priority::Warn,
                     &format!("{root}: its list of losses is no longer kept"),
@@ -337,11 +382,16 @@ impl Lists {
         }
     }
 
-    /// The disks that were closed and not opened again, each as it was then, with its list as it is now.
+    /// The disks that were closed and not opened again, each as it was then, with its list as it is now;
+    /// [`Access::Superseded`] if the disk was seen since as a later writer left it.
     pub(crate) fn closed(&self) -> Vec<Disk> {
         let closed = self.lists.iter().filter_map(|list| {
-            let listed = Some(list.listed());
-            list.closed.clone().map(|disk| Disk { listed, ..disk })
+            let mut disk = list.closed.clone()?;
+            disk.listed = Some(list.listed());
+            if list.superseded {
+                disk.access = Access::Superseded;
+            }
+            Some(disk)
         });
         closed.collect()
     }
@@ -350,7 +400,6 @@ impl Lists {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Access;
 
     fn entry(inum: u64, kind: Kind) -> Entry {
         let e = AppError::new(kind, "failed");
@@ -377,10 +426,19 @@ mod tests {
         }
     }
 
+    /// The disk @n written @seq times. All have one UUID for the user, as test images do.
+    fn key(n: u8, seq: u64) -> Key {
+        Key {
+            internal_uuid: [n; 16],
+            uuid: [7; 16],
+            seq,
+        }
+    }
+
     /// Lists with one of the disk 1, open, and its number.
     fn one() -> (Lists, u64) {
         let mut lists = Lists::default();
-        let id = lists.begin([1; 16], 5);
+        let id = lists.begin(key(1, 5));
         (lists, id)
     }
 
@@ -521,6 +579,44 @@ mod tests {
     }
 
     #[test]
+    fn some_that_were_not_counted_are_never_none() {
+        let (mut lists, id) = one();
+        for inum in 0..ENTRIES_MAX as u64 {
+            lists.add(id, folder(inum, Kind::Io));
+        }
+        lists.add(id, entry(u64::MAX, Kind::Damaged));
+        let line = lists.listed(id).unwrap().counts.line().unwrap();
+        let folders = format!("{ENTRIES_MAX} folders may miss entries");
+        assert_eq!(line, format!("So far: at least 1 file damaged, {folders}."));
+    }
+
+    #[test]
+    fn an_entry_keeps_the_path_it_had_when_there_is_no_room_left() {
+        let (mut lists, id) = one();
+        let long = |inum, kind, path: &str| Entry {
+            path: Some(path.into()),
+            ..entry(inum, kind)
+        };
+        lists.add(id, long(1, Kind::Io, "/a/f"));
+        lists.add(id, long(2, Kind::Io, "a/g"));
+        // Room only for what is serious, then none.
+        for (inum, bytes) in [(3, PATHS_MAX - PATHS_RESERVED), (4, PATHS_RESERVED - 7)] {
+            lists.add(id, long(inum, Kind::Damaged, &"/".repeat(bytes)));
+            for (inum, path) in [(1, "/a/f"), (2, "/x/a/g")] {
+                lists.add(id, long(inum, Kind::Io, path));
+            }
+            let entries = lists.losses(id).unwrap().entries;
+            let path = |inum| {
+                let e = entries.iter().find(|e| e.inum.inum == inum).unwrap();
+                e.path.clone().unwrap()
+            };
+            assert_eq!([path(1), path(2)], ["/a/f", "a/g"]);
+            let used: usize = entries.iter().map(Entry::path_len).sum();
+            assert_eq!(lists.get(id).unwrap().path_bytes, used);
+        }
+    }
+
+    #[test]
     fn beyond_the_room_for_paths_an_entry_is_counted_without_one() {
         let (mut lists, id) = one();
         let long = |inum, kind| Entry {
@@ -549,7 +645,7 @@ mod tests {
         let (mut lists, id) = one();
         lists.add(id, entry(1, Kind::Damaged));
         lists.close(id, disk(DiskState::DamageFound));
-        assert_eq!(lists.begin([1; 16], 5), id);
+        assert_eq!(lists.begin(key(1, 5)), id);
         assert!(lists.closed().is_empty(), "open again");
         let listed = lists.listed(id).unwrap();
         assert_eq!(listed.counts.damaged.met, 1);
@@ -559,12 +655,54 @@ mod tests {
         let earlier = lists.listed(id).unwrap().earlier;
         assert_eq!(earlier, Some(DiskState::DamageFound));
 
-        for other in [lists.begin([1; 16], 6), lists.begin([2; 16], 5)] {
+        let another = Key {
+            uuid: [8; 16],
+            ..key(1, 5)
+        };
+        for other in [key(1, 6), key(2, 5), another] {
+            let other = lists.begin(other);
             assert_ne!(other, id);
             let listed = lists.listed(other).unwrap();
             assert_eq!((listed.counts.any(), listed.earlier), (false, None));
         }
         assert_eq!(lists.losses(id).unwrap().entries.len(), 1, "still there");
+    }
+
+    #[test]
+    fn a_disk_written_since_leaves_its_list_as_that_of_an_earlier_state() {
+        let (mut lists, id) = one();
+        lists.add(id, entry(1, Kind::Damaged));
+        lists.close(id, disk(DiskState::DamageFound));
+        let access = |lists: &Lists| -> Vec<Access> {
+            let closed = lists.closed().into_iter();
+            closed.map(|disk| disk.access).collect()
+        };
+        // Neither another disk nor an older copy of this one says that it was written.
+        for other in [key(2, 6), key(1, 4)] {
+            assert_eq!(lists.refused(other), None);
+            assert_eq!(access(&lists), [Access::Closed]);
+        }
+        assert_eq!(lists.refused(key(1, 5)), lists.listed(id));
+        let newer = lists.begin(key(1, 6));
+        assert_eq!(access(&lists), [Access::Superseded]);
+        assert_eq!(lists.losses(id).unwrap().entries.len(), 1, "still there");
+        lists.close(newer, disk(DiskState::NoDamageRecorded));
+        assert_eq!(access(&lists), [Access::Superseded, Access::Closed]);
+        // One that did not open was seen too, and an older copy is the earlier state from the start.
+        assert_eq!(lists.refused(key(1, 7)), None);
+        assert_eq!(access(&lists), [Access::Superseded, Access::Superseded]);
+        let older = lists.begin(key(1, 3));
+        lists.close(older, disk(DiskState::NoDamageRecorded));
+        assert_eq!(access(&lists), vec![Access::Superseded; 3]);
+    }
+
+    #[test]
+    fn two_copies_open_at_once_have_a_list_each() {
+        let (mut lists, id) = one();
+        let copy = lists.begin(key(1, 5));
+        assert_ne!(copy, id);
+        lists.add(copy, entry(1, Kind::Damaged));
+        assert!(!lists.listed(id).unwrap().counts.any());
     }
 
     #[test]
@@ -583,7 +721,7 @@ mod tests {
     fn of_the_closed_disks_the_empty_lists_go_first() {
         let mut lists = Lists::default();
         let ids: Vec<u64> = (0..=CLOSED_MAX as u8)
-            .map(|n| lists.begin([n; 16], 1))
+            .map(|n| lists.begin(key(n, 1)))
             .collect();
         for (n, id) in ids.iter().enumerate() {
             if n != 2 {
@@ -593,7 +731,7 @@ mod tests {
         }
         assert_eq!(lists.closed().len(), CLOSED_MAX);
         assert_eq!(lists.losses(ids[2]), None, "it said nothing");
-        let next = lists.begin([99; 16], 1);
+        let next = lists.begin(key(99, 1));
         lists.add(next, entry(1, Kind::Damaged));
         lists.close(next, disk(DiskState::NoDamageRecorded));
         assert_eq!(lists.losses(ids[0]), None, "closed first");

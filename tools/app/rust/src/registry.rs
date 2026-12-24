@@ -18,7 +18,7 @@ use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
 use crate::error::{AppError, Kind, Result, source_kind};
 use crate::id::{DocId, uuid_text};
-use crate::losses::{Entry as Loss, Lists, What, locked as lists_of};
+use crate::losses::{Entry as Loss, Key, Lists, What, locked as lists_of};
 use crate::mime;
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
@@ -146,7 +146,8 @@ fn path(known: &HashMap<SubvolInum, Known>, inum: SubvolInum) -> Option<String> 
 
 /// Whether the failure @kind of an open or a listing puts what was asked for in the list. Not that the
 /// disk is gone: that is said of the disk, and would list all that is asked for after an unplug.
-/// Nor what says that there is no such document or no key.
+/// Nor what says that there is no such document or no key; that something is not there to which the disk
+/// itself refers has another kind ([`missing`]).
 fn is_loss(kind: Kind) -> bool {
     !matches!(
         kind,
@@ -182,8 +183,8 @@ struct Open {
     vol: Option<Volume>,
     /// The origins of damage logged, each once.
     logged: BTreeSet<Origin>,
-    /// Why it is gone (the device was unplugged); its documents are no longer found.
-    gone: Option<String>,
+    /// Why it is gone (the device was unplugged), of [`Kind::Gone`]; its documents are no longer found.
+    gone: Option<AppError>,
     /// Every entry listed since the open, by inode: a document's name and its directory.
     known: HashMap<SubvolInum, Known>,
     links: HashMap<SubvolInum, Link>,
@@ -217,13 +218,13 @@ impl Tree for VolTree<'_> {
         let Some(inum) = self
             .vol
             .lookup(dir, OsStr::from_bytes(name))
-            .map_err(|e| AppError::fs(&e, Kind::Io))?
+            .map_err(|e| missing(self.vol, AppError::fs(&e, Kind::Io)))?
         else {
             self.missed = Some(dir);
             return Ok(None);
         };
         remember(self.known, inum, name.to_vec(), dir);
-        let found = (inum, stat(self.vol, inum)?.kind);
+        let found = (inum, stat(self.vol, self.known, inum)?.kind);
         self.passed.push(found);
         Ok(Some(found))
     }
@@ -285,8 +286,33 @@ fn disk(said: &Super, device: &str, access: Access, damage: &Damage) -> Disk {
     }
 }
 
-fn stat(vol: &Volume, inum: SubvolInum) -> Result<Stat> {
-    vol.stat(inum).map_err(|e| AppError::fs(&e, Kind::Io))
+/// Whether the disk itself says that there is an inode @inum, as far as that was read (@known): it is the
+/// root, or an entry names it. Of any other id nothing says whether it was made up, is of a file deleted
+/// before, or of one that is lost.
+fn refers_to(known: &HashMap<SubvolInum, Known>, inum: SubvolInum) -> bool {
+    inum == ROOT || known.contains_key(&inum)
+}
+
+/// The failure @e on something the disk refers to: that it is not there is damage, or once a read failed
+/// perhaps only that.
+fn missing(vol: &Volume, e: AppError) -> AppError {
+    if e.kind != Kind::NotFound {
+        return e;
+    }
+    let doubt = vol.doubt_of_failure(e.unnamed());
+    e.told_as(doubt.kind.into())
+}
+
+/// The inode @inum. `NotFound` only if nothing refers to it ([`refers_to`]).
+fn stat(vol: &Volume, known: &HashMap<SubvolInum, Known>, inum: SubvolInum) -> Result<Stat> {
+    vol.stat(inum).map_err(|e| {
+        let e = AppError::fs(&e, Kind::Io);
+        if refers_to(known, inum) {
+            missing(vol, e)
+        } else {
+            e
+        }
+    })
 }
 
 impl Open {
@@ -298,7 +324,7 @@ impl Open {
 
     fn disk(&self) -> Disk {
         let access = match (&self.gone, &self.vol) {
-            (Some(why), _) => Access::Gone(why.clone()),
+            (Some(why), _) => Access::Gone(why.msg.clone()),
             (None, Some(_)) => Access::Open,
             (None, None) => Access::Locked,
         };
@@ -343,7 +369,7 @@ impl Open {
         let Some(vol) = self.vol.as_mut() else {
             return Err(locked(&self.title));
         };
-        let st = stat(vol, inum)?;
+        let st = stat(vol, &self.known, inum)?;
         match st.kind {
             Ino::Dir | Ino::File => Ok(Some((inum, st))),
             Ino::Other => Ok(None),
@@ -375,7 +401,7 @@ impl Open {
                     }
                 };
                 match target {
-                    Some((t, _)) => Ok(Some((t, stat(vol, t)?))),
+                    Some((t, _)) => Ok(Some((t, stat(vol, &self.known, t)?))),
                     None => Ok(None),
                 }
             }
@@ -403,7 +429,7 @@ impl Open {
     fn root_row(&mut self) -> Result<DocRow> {
         let mtime_ms = match &self.vol {
             Some(vol) => {
-                let st = stat(vol, ROOT)?;
+                let st = stat(vol, &self.known, ROOT)?;
                 Some(millis(st.mtime.sec, st.mtime.nsec))
             }
             None => None,
@@ -447,14 +473,19 @@ impl Open {
             return Ok(Vec::new());
         }
         let begin = self.failed_reads().0;
-        let vol = self.vol()?;
-        if stat(vol, dir)?.kind != Ino::Dir {
+        let Some(vol) = &self.vol else {
+            return Err(locked(&self.title));
+        };
+        if stat(vol, &self.known, dir)?.kind != Ino::Dir {
             return Err(AppError::new(
                 Kind::NotADirectory,
                 format!("{}: not a directory", self.doc_id(dir)),
             ));
         }
-        let entries = vol.read_dir(dir).map_err(|e| AppError::fs(&e, Kind::Io))?;
+        // The directory is there: what is not is something it names.
+        let entries = vol
+            .read_dir(dir)
+            .map_err(|e| missing(vol, AppError::fs(&e, Kind::Io)))?;
         let mut rows = Vec::with_capacity(entries.len());
         let mut lost = 0;
         let mut worst = None;
@@ -512,9 +543,9 @@ impl Open {
             // Known, whatever else could not be read.
             Kind::Damaged => Doubt {
                 kind: DoubtKind::Damaged,
-                why: e.msg,
+                why: e.unnamed().into(),
             },
-            _ => vol.doubt_of_failure(e.msg),
+            _ => vol.doubt_of_failure(e.unnamed()),
         }))
     }
 
@@ -588,7 +619,12 @@ impl Open {
         }
         let mut worst = self.incomplete.get(&inum).cloned();
         for at in read {
-            let doubt = vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io))?;
+            let doubt = match vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io)) {
+                Err(e) if e.kind == Kind::NotFound && refers_to(&self.known, at) => {
+                    Some(vol.doubt_of_failure(e.unnamed()))
+                }
+                doubt => doubt?,
+            };
             worst = worst.max(doubt);
         }
         for Entry { dir, name } in way.entries {
@@ -635,6 +671,21 @@ impl Open {
                 Kind::NotFound,
                 format!("{}: not a regular file", self.doc_id(inum)),
             )),
+        }
+    }
+
+    /// Whether the document @inum, @shown being its [`Self::shown`], is a file, or may be one: what it is
+    /// was not read, or it is a symlink that was not listed, so nobody knows where it leads.
+    fn may_be_file(&self, inum: SubvolInum, shown: &Result<Option<(SubvolInum, Stat)>>) -> bool {
+        match (shown, &self.vol) {
+            (Ok(Some((_, st))), _) => st.kind == Ino::File,
+            (Ok(None), Some(vol)) => {
+                let is = |st: Stat| st.kind == Ino::Symlink;
+                !self.known.contains_key(&inum) && stat(vol, &self.known, inum).is_ok_and(is)
+            }
+            (Ok(None), None) => false,
+            // Nothing refers to it.
+            (Err(e), _) => e.kind != Kind::NotFound,
         }
     }
 
@@ -739,6 +790,7 @@ impl Registry {
             )
             .into());
         }
+        let lists = &self.lists;
         let refused = |e: &abfs_fs_read::Error, otherwise| {
             let error = AppError::fs(e, otherwise);
             let mut disk = disk(
@@ -752,6 +804,7 @@ impl Registry {
             } else if e.device_error().is_some() {
                 disk.state = disk.state.max(DiskState::Unread);
             }
+            disk.listed = lists_of(lists).refused(Key::of(&sb));
             Refused {
                 error,
                 disk: Some(Box::new(disk)),
@@ -767,7 +820,7 @@ impl Registry {
         self.opens += 1;
         let mut open = Open {
             serial: self.opens,
-            list: lists_of(&self.lists).begin(sb.uuid, sb.seq),
+            list: lists_of(&self.lists).begin(Key::of(&sb)),
             uuid: sb.uuid,
             title: title(&sb),
             device: device.to_string(),
@@ -864,7 +917,7 @@ impl Registry {
     ) -> Result<T> {
         let open = &mut self.volumes[i];
         if let Some(why) = &open.gone {
-            return Err(AppError::new(Kind::Gone, why.clone()));
+            return Err(why.clone());
         }
         let begin = open.failed_reads().0;
         let mut result = f(open, inum);
@@ -880,7 +933,7 @@ impl Registry {
         if let Err(e) = &result
             && e.kind == Kind::Gone
         {
-            open.gone = Some(e.msg.clone());
+            open.gone = Some(e.clone());
         }
         result
     }
@@ -927,11 +980,10 @@ impl Registry {
         let opened = self.on(id, |open, inum| {
             let judged = open.vol()?.errors();
             let shown = open.shown(inum);
-            let no_file =
-                matches!(&shown, Ok(found) if found.is_none_or(|(_, st)| st.kind != Ino::File));
+            let may_be_file = open.may_be_file(inum, &shown);
             let opened = open.trusted_file(inum, shown);
             if let Err(e) = &opened
-                && !no_file
+                && may_be_file
             {
                 let file = open.refused_file(inum, e.kind);
                 asked = Some((open.list, file, path(&open.known, file)));
@@ -1202,22 +1254,24 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         check_geometry(source.size(), source.logical_block_size()).expect("a valid source");
+        let said = Super {
+            label: b"t".to_vec(),
+            uuid: [7; 16],
+            internal_uuid: [8; 16],
+            seq: 1,
+            needs_passphrase: true,
+            not_shut_down: true,
+            check_due: false,
+            damage: Damage::default(),
+        };
         let mut lists = Lists::default();
         let open = Open {
             serial: 1,
-            list: lists.begin([7; 16], 1),
+            list: lists.begin(Key::of(&said)),
             uuid: [7; 16],
             title: "t".into(),
             device: "d".into(),
-            said: Super {
-                label: b"t".to_vec(),
-                uuid: [7; 16],
-                seq: 1,
-                needs_passphrase: true,
-                not_shut_down: true,
-                check_due: false,
-                damage: Damage::default(),
-            },
+            said,
             source: source.clone(),
             vol: None,
             logged: BTreeSet::new(),

@@ -27,8 +27,11 @@
 //! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
 //! no damage, and every answer as if it had never been written.
 //!
-//! Each file held back is in the disk's list (plan-damage D4), at least as bad as it was said to be; the
-//! list of an undamaged image is empty, after the close too.
+//! Each file held back is in the disk's list (plan-damage D4), at least as bad as it was said to be, a
+//! symlink as its target or itself; the list of an undamaged image is empty, after the close too. All
+//! images have one UUID for the user, so each compared walk has a list of its own by its superblock's
+//! sequence number, and a sound image opened after a damaged one shows none of its damage. What the disk
+//! refers to and is not there is in the list, an id that nothing refers to is not.
 //!
 //! The state of the disk, which the screen shows, follows each such refusal, and what a locked disk
 //! says of itself is its state too. The option `errors` that a disk has stored changes no answer.
@@ -59,7 +62,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -67,10 +70,10 @@ use std::time::{Duration, Instant};
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
 use abfs_app::id::DocId;
-use abfs_app::losses;
+use abfs_app::losses::{self, Listed, What};
 use abfs_app::mime;
 use abfs_app::rows::Value;
-use abfs_app::state::{Access, DiskState};
+use abfs_app::state::{Access, DiskState, Failure};
 use abfs_block_source::FileSource;
 use abfs_fs_read::{
     Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
@@ -223,8 +226,8 @@ struct Walk<'a> {
     errors: Vec<String>,
     /// The files not opened because they cannot be trusted, and the kind of the refusal.
     held: Vec<(String, Kind)>,
-    /// Their ids.
-    held_ids: Vec<String>,
+    /// The id of each file met, by its path.
+    ids: BTreeMap<String, String>,
     /// A file whose wrong bytes were given out, or that the undamaged image does not have.
     wrong_file: Option<String>,
 }
@@ -310,6 +313,7 @@ impl Walk<'_> {
     /// The file read to its end, or to the first piece that is wrong.
     fn file(&mut self, id: String, path: &str) {
         self.sound(&id, path);
+        self.ids.insert(path.to_string(), id.clone());
         let base = self.base.and_then(|b| b.files.get(path));
         let mut data = Vec::new();
         let opened = match api::open(id.clone(), "r") {
@@ -320,7 +324,6 @@ impl Walk<'_> {
                     let known = damage(&self.root);
                     assert_eq!(known.state(), State::Damaged, "{path}: {e}: {known:?}");
                 }
-                self.held_ids.push(id);
                 return self.held.push((path.to_string(), e.kind));
             }
             Err(e) => return self.errors.push(format!("{path}: {e}")),
@@ -363,27 +366,41 @@ impl Walk<'_> {
     }
 }
 
-/// The symlink to a file that the trees of the damaged images have.
+/// The symlink to a file that the trees of the damaged images have, and the file.
 const LINK: &str = "/link-to-hello";
+const LINKED: &str = "/hello.txt";
 
 impl Walk<'_> {
-    /// Each file held back is in the list, but a symlink that is there as its target.
+    /// Each file held back is in the list, a symlink as itself or as its target.
     fn check_list(&self) {
         let listed = api::snapshot().disks[0].listed.expect("a list");
         let losses = api::losses(listed.list).expect("a list that is kept");
-        let found: BTreeMap<(u32, u64), DoubtKind> = losses
-            .entries
-            .iter()
-            .map(|e| ((e.inum.subvol, e.inum.inum), e.doubt()))
-            .collect();
-        for ((path, kind), id) in self.held.iter().zip(&self.held_ids) {
-            let inum = DocId::parse(id).expect("a document's id").inum;
-            match found.get(&(inum.subvol, inum.inum)) {
-                Some(doubt) => assert!(Some(*doubt) >= held_doubt(*kind), "{path}: {doubt:?}"),
-                None => assert_eq!(path, LINK, "held back as {kind:?}, not in the list"),
-            }
+        let has = |path: &str, kind: Kind| {
+            let id = self.ids.get(path).and_then(|id| DocId::parse(id));
+            losses.entries.iter().any(|e| {
+                let is = id.is_some_and(|id| id.inum == e.inum) || e.path.as_deref() == Some(path);
+                is && e.what == What::File && Some(e.doubt()) >= held_doubt(kind)
+            })
+        };
+        for (path, kind) in &self.held {
+            let listed = has(path, *kind) || (path == LINK && has(LINKED, *kind));
+            assert!(listed, "{path}: held back as {kind:?}, not in the list");
         }
     }
+}
+
+/// @faults of @image with a sequence number in its superblock that no open in this process had, so with
+/// a list of its own.
+fn with_own_list(image: &Path, mut faults: Faults) -> Faults {
+    static SEQ: AtomicU64 = AtomicU64::new(1 << 20);
+    let mut bytes = std::fs::read(image).unwrap();
+    for (at, patch) in &faults.patches {
+        bytes[*at as usize..][..patch.len()].copy_from_slice(patch);
+    }
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let own = superblocks(&bytes, |sb| sb.seq = seq.into());
+    faults.patches.extend(own);
+    faults
 }
 
 fn held_doubt(kind: Kind) -> Option<DoubtKind> {
@@ -437,6 +454,10 @@ fn walk(
     reads: &Arc<Mutex<Vec<u64>>>,
     base: Option<&Tree>,
 ) -> Result<Seen, String> {
+    let faults = match base {
+        Some(_) => with_own_list(image, faults),
+        None => faults,
+    };
     let dev = overlay(image, faults, gone_after, reads);
     let root = api::open_source(dev, "damage".into()).map_err(|e| e.to_string())?;
     let mut walk = Walk {
@@ -447,7 +468,7 @@ fn walk(
         lowest: None,
         errors: Vec::new(),
         held: Vec::new(),
-        held_ids: Vec::new(),
+        ids: BTreeMap::new(),
         wrong_file: None,
     };
     walk.dir(format!("{root}:1:4096"), "");
@@ -2049,6 +2070,299 @@ fn check_state_follows(small: &[(PathBuf, Vec<u64>)]) {
     );
 }
 
+/// What a disk's list has, as (what, kind, path).
+fn listed_of(listed: Option<Listed>) -> Vec<(What, Kind, Option<String>)> {
+    let losses = api::losses(listed.expect("a list").list).expect("a list that is kept");
+    let entries = losses.entries.into_iter();
+    entries.map(|e| (e.what, e.kind, e.path)).collect()
+}
+
+/// @image with @patches, the places @bad unreadable, and a list of its own ([`with_own_list`]).
+fn open_own(image: &Path, patches: Vec<Patch>, bad: Vec<u64>) -> Shown {
+    let faults = Faults {
+        patches,
+        bad,
+        ..Faults::default()
+    };
+    Shown::open(image, with_own_list(image, faults))
+}
+
+/// Whose list is whose, by the superblock: a damaged disk closed, then a sound one of the same UUID for the
+/// user; the first one opened again, not opened again, and as it is after somebody wrote to it.
+fn check_whose_list(smoke: &Path, bytes: &[u8], other: &Path) {
+    const FILE: &str = "random-1m.bin";
+    let seq = |image: &[u8]| {
+        let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
+        (sb.uuid.b, sb.user_uuid.b, sb.seq.get())
+    };
+    // No list of an earlier check is of this state of the disk.
+    let own = with_own_list(smoke, Faults::default()).patches;
+    let mut image = bytes.to_vec();
+    for (at, patch) in &own {
+        image[*at as usize..][..patch.len()].copy_from_slice(patch);
+    }
+    let (internal, user, nr) = seq(&image);
+    let patched = |patches: Vec<Patch>| Faults {
+        patches,
+        ..Faults::default()
+    };
+    let shown = Shown::open(smoke, patched(own.clone()));
+    let id = shown.id(FILE);
+    let before = shown.reads.lock().unwrap().len();
+    shown.read(&id).unwrap();
+    let at = shown.reads.lock().unwrap()[before];
+    shown.close();
+    let mut wrong = own.clone();
+    wrong.push((at, vec![bytes[at as usize] ^ 1]));
+    let shown = Shown::open(smoke, patched(wrong));
+    let e = shown.read(&shown.id(FILE)).unwrap_err();
+    assert_eq!(e.kind, Kind::Damaged, "{e}");
+    let list = api::snapshot().disks[0].listed.map(|l| l.list);
+    shown.close();
+    let damaged = (What::File, Kind::Damaged, Some(format!("/{FILE}")));
+    let damaged = std::slice::from_ref(&damaged);
+
+    let bytes = std::fs::read(other).unwrap();
+    let same_seq = superblocks(&bytes, |sb| sb.seq = nr.into());
+    let (other_internal, other_user, _) = seq(&bytes);
+    assert_eq!(user, other_user, "the images have one UUID for the user");
+    assert_ne!(internal, other_internal);
+    let shown = Shown::open(other, patched(same_seq));
+    let disk = api::snapshot().disks.remove(0);
+    assert_eq!(listed_of(disk.listed), [], "another disk's");
+    assert_eq!(disk.known(), DiskState::NoDamageRecorded);
+    shown.close();
+
+    // The same disk is refused: the stick goes in the open. It is told once, with what it had.
+    let failed = |faults: Faults| {
+        (1..)
+            .find_map(|after| {
+                let dev = overlay(smoke, faults.clone(), Some(after), &Arc::default());
+                api::open_source(dev, "refused".into()).expect_err("gone");
+                match api::snapshot().failure {
+                    Some(Failure::Disk(disk)) => Some(disk),
+                    _ => None,
+                }
+            })
+            .unwrap()
+    };
+    let disk = failed(patched(own.clone()));
+    assert_eq!(listed_of(disk.listed), damaged);
+    let of_smoke = || -> Vec<String> {
+        let text = api::status();
+        let lines = text.lines().filter(|l| l.starts_with("abfs-smoke ("));
+        lines
+            .map(|l| l.split_once(": ").unwrap().1.to_string())
+            .collect()
+    };
+    let is = |line: &String| line.starts_with("cannot be opened: ");
+    let lines = of_smoke();
+    assert_eq!(lines.iter().filter(|l| is(l)).count(), 1, "{lines:?}");
+    assert!(!lines.contains(&"closed".to_string()), "{lines:?}");
+
+    // Opened again it goes on.
+    let shown = Shown::open(smoke, patched(own));
+    assert_eq!(listed_of(api::snapshot().disks[0].listed), damaged);
+    shown.close();
+    let closed = || -> Vec<Access> {
+        let closed = api::snapshot().closed.into_iter();
+        closed
+            .filter(|d| d.listed.map(|l| l.list) == list)
+            .map(|d| d.access)
+            .collect()
+    };
+    assert_eq!(closed(), [Access::Closed]);
+
+    // Written to since: a new list, and the old one is of an earlier state, whether it opens or not.
+    let written = with_own_list(smoke, Faults::default()).patches;
+    let disk = failed(patched(written.clone()));
+    assert_eq!(disk.listed, None);
+    assert_eq!(closed(), [Access::Superseded]);
+    let lines = of_smoke();
+    assert!(!lines.contains(&"closed".to_string()), "{lines:?}");
+    let shown = Shown::open(smoke, patched(written));
+    let disk = api::snapshot().disks.remove(0);
+    assert_eq!(listed_of(disk.listed), []);
+    assert_eq!(disk.known(), DiskState::NoDamageRecorded);
+    assert_eq!(closed(), [Access::Superseded]);
+    let lines = of_smoke();
+    assert!(!lines.contains(&"closed".to_string()), "{lines:?}");
+    let earlier = |l: &String| l.starts_with("an earlier state of this disk");
+    assert!(lines.iter().any(earlier), "{lines:?}");
+    let at = api::snapshot().closed;
+    let at = at.iter().find(|d| d.listed.map(|l| l.list) == list);
+    assert_eq!(listed_of(at.unwrap().listed), damaged, "still readable");
+    shown.close();
+    println!("damage: lists: ok: each disk its own, and an earlier state is told as one");
+}
+
+/// What the disk refers to is not there: in the list, and the state follows. What only an id asks for
+/// that nothing refers to is not.
+fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FOLDER: &str = "nested";
+    const FILE: &str = "random-1m.bin";
+    const ROOT: u64 = 4096;
+    /// No image has as many inodes.
+    const MADE_UP: u64 = 1 << 40;
+    let shown = Shown::open(image, Faults::default());
+    let (folder, file) = (shown.inum(FOLDER), shown.inum(FILE));
+    let id = |inum: u64| format!("{}:1:{inum}", shown.root);
+    let ids = [ROOT, folder, file, MADE_UP].map(id);
+    let before = shown.reads.lock().unwrap().len();
+    shown.read(&ids[2]).unwrap();
+    let data = shown.reads.lock().unwrap()[before];
+    shown.close();
+    let [root_id, folder_id, file_id, made_up] = ids;
+    let list = || listed_of(api::snapshot().disks[0].listed);
+    // The inode gone, the checksum right, or wrong too: the first byte of each patch is the checksum's.
+    let gone = |inum, csum_right: bool| {
+        let mut patches = inode_gone(bytes, nodes, inum);
+        if !csum_right {
+            patches.iter_mut().for_each(|(_, made)| made[0] ^= 1);
+        }
+        patches
+    };
+    let at = |path: &str| Some(path.to_string());
+    let made_up_is_nothing = |shown: &Shown, what: &str| {
+        let before = list();
+        for id in [&made_up, &made_up.replace(":1:", ":77:")] {
+            let e = shown.list(id).unwrap_err();
+            assert_eq!(e.kind, Kind::NotFound, "{what}: {e}");
+            let e = api::open(id.clone(), "r").unwrap_err();
+            assert_eq!(e.kind, Kind::NotFound, "{what}: {e}");
+        }
+        assert_eq!(list(), before, "{what}: a made-up id");
+    };
+
+    for csum_right in [true, false] {
+        let what = format!("the root's inode gone, checksum right: {csum_right}");
+        let shown = open_own(image, gone(ROOT, csum_right), Vec::new());
+        let e = shown.list(&root_id).unwrap_err();
+        assert_eq!(e.kind, Kind::Damaged, "{what}: {e}");
+        assert!(e.msg.starts_with("inode 1:4096: "), "{what}: {e}");
+        assert_eq!(list(), [(What::Folder, Kind::Damaged, at("/"))], "{what}");
+        assert_eq!(shown.state(), DiskState::DamageFound, "{what}");
+        made_up_is_nothing(&shown, &what);
+        shown.close();
+
+        let what = format!("a folder's inode gone, checksum right: {csum_right}");
+        let shown = open_own(image, gone(folder, csum_right), Vec::new());
+        // Nothing read yet refers to it: it cannot be told from a made-up one.
+        let e = shown.list(&folder_id).unwrap_err();
+        assert_eq!(e.kind, Kind::NotFound, "{what}: {e}");
+        assert_eq!(list(), [], "{what}");
+        shown.list(&root_id).unwrap();
+        let e = shown.list(&folder_id).unwrap_err();
+        assert_eq!(e.kind, Kind::Damaged, "{what}: {e}");
+        let want = ["/", "/nested"].map(|path| (What::Folder, Kind::Damaged, at(path)));
+        assert_eq!(list(), want, "{what}");
+        assert_eq!(shown.state(), DiskState::DamageFound, "{what}");
+        shown.close();
+
+        let what = format!("a file's inode gone, checksum right: {csum_right}");
+        let shown = open_own(image, gone(file, csum_right), Vec::new());
+        shown.list(&root_id).unwrap();
+        let e = api::open(file_id.clone(), "r").unwrap_err();
+        assert_eq!(e.kind, Kind::Damaged, "{what}: {e}");
+        let lost = (What::File, Kind::Damaged, at("/random-1m.bin"));
+        assert!(list().contains(&lost), "{what}: {:?}", list());
+        shown.close();
+        println!("damage: missing, checksum right: {csum_right}: ok: root, folder and file listed");
+    }
+
+    // Once a read failed it is perhaps only that.
+    let shown = open_own(image, gone(ROOT, true), vec![data]);
+    shown.read(&file_id).unwrap_err();
+    let e = shown.list(&root_id).unwrap_err();
+    assert_eq!(e.kind, Kind::Unread, "{e}");
+    assert!(list().contains(&(What::Folder, Kind::Unread, at("/"))));
+    assert_eq!(shown.state(), DiskState::Unread);
+    shown.close();
+
+    // A subvolume that an entry names and that is not there: the folder does not list.
+    let shown = open_own(image, subvolume_gone(bytes, nodes, FOLDER), Vec::new());
+    let e = shown.list(&root_id).unwrap_err();
+    assert_eq!(e.kind, Kind::Damaged, "{e}");
+    assert_eq!(list(), [(What::Folder, Kind::Damaged, at("/"))]);
+    assert_eq!(shown.state(), DiskState::DamageFound);
+    // Where the listing failed at one name, the app is told it and the log is not.
+    assert!(!e.unnamed().contains(FOLDER), "{e}");
+    shown.close();
+    println!("damage: missing: ok: after a failed read unread; a subvolume: {e}");
+
+    // Sound, and with the node on the way marked: no loss.
+    let shown = open_own(image, Vec::new(), Vec::new());
+    api::open(made_up.clone(), "r").unwrap_err();
+    assert_eq!(shown.state(), DiskState::NoDamageRecorded);
+    made_up_is_nothing(&shown, "sound");
+    assert_eq!(list(), []);
+    // G38: the engine counts a subvolume that is not there as an error, whoever asked for it.
+    let state = shown.state();
+    println!("damage: missing: a made-up subvolume leaves a sound disk with {state:?}");
+    shown.close();
+    let marked = leaves(nodes, Btree::inodes).map(|node| csum_only(bytes, node).faults.patches);
+    let shown = open_own(image, marked.flatten().collect(), Vec::new());
+    made_up_is_nothing(&shown, "a marked node");
+    assert_eq!(list(), []);
+    shown.close();
+    println!("damage: missing: ok: made-up ids are not listed");
+}
+
+/// The entry @name of a folder, its target a subvolume that is not there, the checksum right.
+fn subvolume_gone(image: &[u8], nodes: &[Node], name: &str) -> Vec<Patch> {
+    const DT_DIR: u8 = 4;
+    const DT_SUBVOL: u8 = 16;
+    const NONE: u32 = 77;
+    const PARENT: u32 = 1;
+    const TARGET: usize = size_of::<u64>();
+    // An entry's value: the target, the type, the name, zeroes.
+    let entry = [&[DT_DIR], name.as_bytes(), &[0]].concat();
+    let patches: Vec<Patch> = leaves(nodes, Btree::dirents)
+        .flat_map(|node| node.bsets.iter().map(move |bset| (node, *bset)))
+        .filter_map(|(node, (from, to))| {
+            let at = (from..to - entry.len()).find(|at| image[*at..].starts_with(&entry))?;
+            let at = at - from;
+            let mut bytes = image[from..to].to_vec();
+            bytes[at - TARGET..at]
+                .copy_from_slice(&[NONE.to_le_bytes(), PARENT.to_le_bytes()].concat());
+            bytes[at] = DT_SUBVOL;
+            let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+            Some((from as u64, made))
+        })
+        .collect();
+    assert!(!patches.is_empty(), "no entry {name}");
+    patches
+}
+
+/// A symlink and a file refused by their ids before any folder was listed: both in the list, with no
+/// path. A folder is no file and is not.
+fn check_by_id(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    let shown = Shown::open(image, Faults::default());
+    let [link, file, folder] = [&LINK[1..], &LINKED[1..], "nested"].map(|path| shown.id(path));
+    shown.close();
+    let marked: Vec<Patch> = leaves(nodes, Btree::inodes)
+        .flat_map(|node| csum_only(bytes, node).faults.patches)
+        .collect();
+    for (id, is_listed) in [(&link, true), (&file, true), (&folder, false)] {
+        let shown = open_own(image, marked.clone(), Vec::new());
+        let e = api::open(id.clone(), "r").unwrap_err();
+        assert_eq!(e.kind, Kind::Unverified, "{e}");
+        let want = is_listed.then_some((What::File, Kind::Unverified, None));
+        let list = listed_of(api::snapshot().disks[0].listed);
+        assert_eq!(list, Vec::from_iter(want), "{e}");
+        shown.close();
+    }
+    // Listed before, the symlink is in the list as the file it leads to, though that was not asked for.
+    let shown = open_own(image, marked, Vec::new());
+    shown.list(&shown.top()).unwrap();
+    api::open(link, "r").unwrap_err();
+    let list = listed_of(api::snapshot().disks[0].listed);
+    let want = (What::File, Kind::Unverified, Some(LINKED.to_string()));
+    assert_eq!(list, [want]);
+    shown.close();
+    println!("damage: by id: ok: a symlink refused before any listing is listed as a file is");
+}
+
 /// The encrypted image, locked, with the superblock saying that it has errors.
 fn check_locked(image: &Path) {
     let bytes = std::fs::read(image).unwrap();
@@ -2437,6 +2751,9 @@ fn main() -> ExitCode {
     check_errors_option(&smoke, &smoke_bytes, &smoke_nodes, &smoke_base);
     check_relabelled(&smoke, &smoke_bytes);
     check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
+    check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
+    check_missing(&smoke, &smoke_bytes, &smoke_nodes);
+    check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());

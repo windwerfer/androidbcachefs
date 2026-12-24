@@ -48,7 +48,12 @@ pub struct AppError {
     /// only, it does not cross the boundary.
     pub cause: Cause,
     pub msg: String,
+    /// @msg without the names of files, if it has some.
+    unnamed: Option<String>,
 }
+
+/// Whether the log may have the names of files: in debug builds only, the debug APK's among them.
+const NAMES_LOGGED: bool = cfg!(any(debug_assertions, feature = "debug-image"));
 
 impl AppError {
     pub fn new(kind: Kind, msg: impl Into<String>) -> AppError {
@@ -60,6 +65,7 @@ impl AppError {
                 _ => Cause::Other,
             },
             msg: msg.into(),
+            unnamed: None,
         }
     }
 
@@ -71,13 +77,37 @@ impl AppError {
         let kind = read_kind(cause, e.device_error(), errno, otherwise);
         AppError {
             cause,
+            unnamed: e.unnamed(),
             ..AppError::new(kind, e.to_string())
+        }
+    }
+
+    /// The same failure as one of @kind.
+    pub fn told_as(self, kind: Kind) -> AppError {
+        AppError {
+            unnamed: self.unnamed,
+            ..AppError::new(kind, self.msg)
         }
     }
 
     /// The same failure, its device being gone.
     pub fn gone(self) -> AppError {
-        AppError::new(Kind::Gone, self.msg)
+        self.told_as(Kind::Gone)
+    }
+
+    /// What it was, without the names of files.
+    pub fn unnamed(&self) -> &str {
+        self.unnamed.as_deref().unwrap_or(&self.msg)
+    }
+
+    /// Its line in the log: as it is shown, but without the names of files in a release build.
+    pub fn logged(&self) -> String {
+        self.log_line(NAMES_LOGGED)
+    }
+
+    fn log_line(&self, names: bool) -> String {
+        let text = if names { &self.msg } else { self.unnamed() };
+        format!("{:?}: {text}", self.kind)
     }
 
     /// The refusal of the document @id for @doubt.
@@ -185,6 +215,24 @@ mod tests {
         }
         let gone = AppError::new(Kind::Io, "failed").gone();
         assert_eq!((gone.kind, gone.cause), (Kind::Gone, Cause::Gone));
+    }
+
+    #[test]
+    fn a_name_is_told_and_not_logged_in_a_release_build() {
+        let e = AppError {
+            unnamed: Some("lookup of an entry in 1:4096".into()),
+            ..AppError::new(Kind::Io, "lookup of \"secret\" in 1:4096")
+        };
+        // Also as another kind, and as that of a device that is gone.
+        for e in [e.clone(), e.clone().told_as(Kind::Damaged), e.gone()] {
+            let (kind, shown) = (format!("{:?}: ", e.kind), e.to_string());
+            assert_eq!(shown, kind.clone() + "lookup of \"secret\" in 1:4096");
+            assert_eq!(e.log_line(true), shown);
+            assert_eq!(e.log_line(false), kind + "lookup of an entry in 1:4096");
+            assert_eq!(e.logged(), e.log_line(NAMES_LOGGED));
+        }
+        let e = AppError::new(Kind::Gone, "usb:1-1: unplugged");
+        assert_eq!(e.log_line(false), "Gone: usb:1-1: unplugged");
     }
 
     #[test]

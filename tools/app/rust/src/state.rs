@@ -66,6 +66,9 @@ pub enum Access {
     Gone(String),
     /// The app closed it.
     Closed,
+    /// The app closed it, and the disk was seen since as somebody left it who wrote to it: what is said
+    /// here is of an earlier state of it.
+    Superseded,
     /// Its superblock was read, and why the open failed.
     CannotOpen(String),
 }
@@ -83,6 +86,11 @@ pub struct Disk {
     /// What its list says; None of a disk that was never open.
     pub listed: Option<Listed>,
 }
+
+/// The lines of a disk that is [`Access::Superseded`]: what it is, and that damage was known of it. What to
+/// do about damage is said of the disk as it is now.
+const SUPERSEDED: &str = "an earlier state of this disk, it was written to since";
+const DAMAGE_THEN: &str = "Damage was known then.";
 
 impl Disk {
     /// Its state, or the damage known of it when it was open before.
@@ -104,6 +112,7 @@ impl Disk {
             Access::Locked => (crate::registry::LOCKED.to_string(), true),
             Access::Gone(why) => (format!("gone: {why}"), false),
             Access::Closed => ("closed".to_string(), false),
+            Access::Superseded => (SUPERSEDED.to_string(), false),
             Access::CannotOpen(why) => (format!("cannot be opened: {why}"), false),
         };
         let mut lines = vec![format!(
@@ -111,11 +120,17 @@ impl Disk {
             self.title, self.root_id, self.device
         )];
         let state = self.known();
-        if reached || !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread) {
+        if self.access == Access::Superseded {
+            lines.extend(state.is_damage().then(|| DAMAGE_THEN.to_string()));
+        } else if reached || !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread) {
             lines.push(state.text().to_string());
         }
         lines.extend(self.listed.and_then(|l| l.counts.line()));
-        if self.not_removed_safely && !matches!(self.access, Access::Gone(_) | Access::Closed) {
+        let past = matches!(
+            self.access,
+            Access::Gone(_) | Access::Closed | Access::Superseded
+        );
+        if self.not_removed_safely && !past {
             lines.push("This stick was not removed safely.".to_string());
         }
         lines
@@ -160,10 +175,25 @@ impl Snapshot {
             lines
                 .push("No bcachefs disk is open. Plug in a USB disk and allow access.".to_string());
         }
+        // The disk that could not be opened again is not also one that was closed: once, with its list.
+        let failed = match &self.failure {
+            Some(Failure::Disk(disk)) => disk.listed.map(|l| l.list),
+            _ => None,
+        };
+        let is_failed = |disk: &&Disk| failed.is_some() && disk.listed.map(|l| l.list) == failed;
         let closed = self.closed.iter().filter(|disk| disk.has_losses());
-        lines.extend(closed.flat_map(Disk::lines));
+        lines.extend(closed.filter(|d| !is_failed(d)).flat_map(Disk::lines));
         match &self.failure {
-            Some(Failure::Disk(disk)) => lines.extend(disk.lines()),
+            Some(Failure::Disk(disk)) => {
+                // The list may have grown since.
+                let now = self.closed.iter().find(is_failed);
+                let listed = now.map_or(disk.listed, |disk| disk.listed);
+                let disk = Disk {
+                    listed,
+                    ..disk.clone()
+                };
+                lines.extend(disk.lines());
+            }
             Some(Failure::Other(e)) => lines.push(format!("Last failure: {e}")),
             None => {}
         }
@@ -316,6 +346,45 @@ mod tests {
                 DiskState::DamageFound.text()
             )
         );
+    }
+
+    #[test]
+    fn an_earlier_state_is_told_as_one() {
+        for (state, then) in STATES.into_iter().map(|s| (s, s.is_damage())) {
+            let mut was = disk(Access::Superseded, state, true);
+            was.listed = listed(1, 0, None);
+            let mut want = vec![format!("t (id) on d: {SUPERSEDED}")];
+            want.extend(then.then(|| DAMAGE_THEN.to_string()));
+            want.push("So far: 1 file damaged.".into());
+            assert_eq!(was.lines(), want, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_disk_that_does_not_open_again_is_told_once() {
+        let mut closed = disk(Access::Closed, DiskState::DamageFound, false);
+        closed.listed = listed(2, 0, Some(DiskState::DamageFound));
+        let refused = Access::CannotOpen("why".into());
+        let mut failed = disk(refused, DiskState::NoDamageRecorded, false);
+        // As it was when the open failed: one more was met since.
+        failed.listed = listed(1, 0, Some(DiskState::DamageFound));
+        let text = |failed: &Disk| {
+            let snapshot = Snapshot {
+                closed: vec![closed.clone()],
+                failure: Some(Failure::Disk(failed.clone())),
+                ..Snapshot::default()
+            };
+            let text = snapshot.text();
+            text.lines().skip(1).map(String::from).collect::<Vec<_>>()
+        };
+        let found = DiskState::DamageFound.text();
+        let refused = "t (id) on d: cannot be opened: why";
+        let counted = "So far: 2 files damaged.";
+        assert_eq!(text(&failed), [refused, found, counted]);
+        // Another disk, with a list of its own or none.
+        failed.listed = None;
+        let closed = "t (id) on d: closed";
+        assert_eq!(text(&failed), [closed, found, counted, refused]);
     }
 
     #[test]

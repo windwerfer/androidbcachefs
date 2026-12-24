@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
 use abfs_app::losses::{Listed, Losses, What};
-use abfs_app::state::{Access, Disk, DiskState, Failure};
+use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
 use abfs_fs_read::{Cause, DoubtKind, NamedSource, Origin, State};
@@ -263,9 +263,16 @@ fn check_open(kind: &str) {
                     panic!("{what}: {e}");
                 };
                 assert!(matches!(disk.access, Access::CannotOpen(_)), "{what}");
-                // After the lines of the disks closed before.
-                let shown = api::status();
-                let (_, shown) = shown.rsplit_once("cannot be opened: ").expect(&what);
+                // Without its list, which has what earlier opens of this image met.
+                let alone = Snapshot {
+                    failure: Some(Failure::Disk(Disk {
+                        listed: None,
+                        ..disk.clone()
+                    })),
+                    ..Snapshot::default()
+                };
+                let shown = alone.text();
+                assert!(shown.contains("cannot be opened: "), "{what}: {shown}");
                 let said = shown.contains("Damage found while reading");
                 assert_eq!(said, wrong, "{what}: {shown}");
                 refused += usize::from(wrong);
