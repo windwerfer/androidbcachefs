@@ -49,8 +49,8 @@ USBFS_ABI_TEST=usb::usbfs::tests::usb_usbfs_abi_ndk_header
 "$ROOT/scripts/apply-patches.sh"
 print_toolchain android-build "$ROOT/tools"
 # The commit the app's report names (tools/app/rust/src/report.rs).
-ABFS_BUILD=$(git -C "$ROOT" describe --always --dirty --abbrev=12)
-export ABFS_BUILD
+ABFS_BUILD=$(build_commit)
+if [[ -n "$ABFS_BUILD" ]]; then export ABFS_BUILD; else unset ABFS_BUILD; fi
 # cargo_android ARG...: cargo build of the release profile for the tablet.
 cargo_android() {
   (cd "$ROOT/tools" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \

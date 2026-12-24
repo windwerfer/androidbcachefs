@@ -29,6 +29,15 @@ scratch_dir() {
   esac
 }
 
+# build_commit: the commit of this checkout, `-dirty` after it if a tracked file differs from it. Nothing
+# where git does not say: a build goes on without.
+build_commit() {
+  local commit changes
+  commit=$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null) || return 0
+  changes=$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null) || return 0
+  printf '%s\n' "$commit${changes:+-dirty}"
+}
+
 # The clone's commits carry the identity of this repository.
 export_identity() {
   local name email
