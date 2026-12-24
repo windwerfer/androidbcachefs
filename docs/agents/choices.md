@@ -5,6 +5,35 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-23: taken by session d2-fix (the review of D2, G38)
+
+- **A symlink listed as a folder is a way to that folder,** as each folder entry is: the row carries the folder's id, so nothing
+  tells by which name an app came. A bad symlink therefore holds back every file below the folder it was listed as.
+- **A folder that misses entries is marked apart** (`Open::incomplete`): `doubt` of the folder says it, the files listed in it open.
+  The mark is that of the last listing; before one, nothing is known. A listing fails only for the whole device: a kind that
+  says so, or a read of the device's first bytes that fails after an entry was left out.
+- **A row that fails is damage of the folder,** or *unread* once any read of the volume failed: its entry is there, so what it
+  names is known to be missing. A symlink left out by the rules (dangling, absolute) is asked too, with the folder where its
+  target was not found, and is no sign if nothing speaks against it.
+- **A symlink's target shorter than its size is an error:** no target has a NUL, and lost data reads as zeroes.
+- **A half-done insert or collapse of a range is *damaged*, not *unverified*:** every checksum fits, and it is known that the
+  content is neither the old nor the new one (decision "two kinds of doubtful files"). As *unverified* the option "Open
+  unverified files too" would give it out. An insert noted but not begun, and one whose last step is written, are whole
+  and open; a collapse removes its range before it notes that it began, so it counts from its start.
+- **A noted truncate excuses only data past exactly the size it sets.** The size is set first, so the bytes up to it are right.
+- **In doubt of the list of these operations a file is *unverified* at most:** the list is no part of the file.
+- **An open file is judged again after a read, when the engine met an error since,** before the bytes are given out: only its inode
+  and data, not its names, which decided the file at the open. Errors in file data do not count, or a file with a second
+  copy, repaired at every read, would be judged at every read. While it is in doubt each read judges again and is refused.
+- **An entry is compared with the one its file remembers** (`bi_dir`, `bi_dir_offset`), by the rule of the engine's own lookup:
+  a file with several names may remember another one, if that is there and leads to it; none remembered is no sign; the
+  roots of subvolumes are left out.
+- **Kept, as it raised no false alarm:** none on the images at hand, after random links, renames, overwrites, exchanges, unlinks
+  and snapshots by the engine, closed or copied in the middle. It first doubted files on such copies, rightly: the engine
+  gave old inodes there. `tools/fs-read` now looks inodes up without the key cache; the engine itself is left as it is (G38).
+- **The damage test writes to copies of its own image files** with the engine, stopped by the engine's own test knob: nothing else
+  makes a half-done operation. The app opens nothing that way.
+
 ## 2026-12-23: taken by session damage-d2 (plan-damage D2, G38)
 
 - **Nodes that count as "on the way" to a file:** the subvolume's key; all of the snapshots btree, which decides the version of a key

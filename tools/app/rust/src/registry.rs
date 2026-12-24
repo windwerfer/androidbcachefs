@@ -13,7 +13,7 @@ use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
-use crate::error::{AppError, Kind, Result};
+use crate::error::{AppError, Kind, Result, source_kind};
 use crate::id::{DocId, uuid_text};
 use crate::mime;
 use crate::resolve::{self, Tree};
@@ -72,18 +72,32 @@ fn remember(
         });
 }
 
-/// The entries that lead from the root to each of @from, as far as listed (@known): every entry of
-/// each, and of the directories above it, once.
-fn way(known: &HashMap<SubvolInum, Known>, from: Vec<SubvolInum>) -> Vec<&Entry> {
-    let mut seen: HashSet<SubvolInum> = from.iter().copied().collect();
-    let mut todo = from;
-    let mut way = Vec::new();
+/// How a document is reached.
+#[derive(Debug, Default)]
+struct Way<'a> {
+    entries: Vec<&'a Entry>,
+    /// The document itself and what it is reached through: directories, and symlinks.
+    at: HashSet<SubvolInum>,
+}
+
+/// The entries that lead from the root to @from, as far as listed (@known): every entry of it, and
+/// of the directories above it, once; and where @also says that a document on the way depends on
+/// others, theirs too.
+fn way(
+    known: &HashMap<SubvolInum, Known>,
+    from: SubvolInum,
+    also: impl Fn(SubvolInum) -> Vec<SubvolInum>,
+) -> Way<'_> {
+    let mut way = Way::default();
+    let mut todo = vec![from];
     while let Some(at) = todo.pop() {
+        if !way.at.insert(at) {
+            continue;
+        }
+        todo.extend(also(at));
         for entry in known.get(&at).map_or(&[][..], |k| &k.entries) {
-            way.push(entry);
-            if seen.insert(entry.dir) {
-                todo.push(entry.dir);
-            }
+            way.entries.push(entry);
+            todo.push(entry.dir);
         }
     }
     way
@@ -93,7 +107,7 @@ fn way(known: &HashMap<SubvolInum, Known>, from: Vec<SubvolInum>) -> Vec<&Entry>
 /// no disk read, so a document not listed since the open is not below anything. Each directory
 /// is visited once, so a loop in @known (never made by a sound filesystem) ends.
 fn below(known: &HashMap<SubvolInum, Known>, ancestor: SubvolInum, inum: SubvolInum) -> bool {
-    inum == ancestor || way(known, vec![inum]).iter().any(|e| e.dir == ancestor)
+    way(known, inum, |_| Vec::new()).at.contains(&ancestor)
 }
 
 /// What a symlink resolved to (`resolve`).
@@ -103,6 +117,8 @@ struct Link {
     target: Option<(SubvolInum, Ino)>,
     /// What was looked up by name on the way, the target among it.
     passed: Vec<(SubvolInum, Ino)>,
+    /// The directory that did not have the name looked up last.
+    missed: Option<SubvolInum>,
 }
 
 /// One open filesystem.
@@ -124,14 +140,21 @@ struct Open {
     /// Every entry listed since the open, by inode: a document's name and its directory.
     known: HashMap<SubvolInum, Known>,
     links: HashMap<SubvolInum, Link>,
+    /// The symlinks that resolved to each directory: they are listed with its id, so each is a way
+    /// to it.
+    leading: HashMap<SubvolInum, Vec<SubvolInum>>,
+    /// The directories whose last listing left entries out that should perhaps be there, and why.
+    /// It says nothing against the entries listed.
+    incomplete: HashMap<SubvolInum, Doubt>,
 }
 
 /// An open volume's tree as [`resolve`] reads it; entries it lists are remembered as known, and
-/// kept in @passed.
+/// kept in @passed, and where one was not found in @missed.
 struct VolTree<'a> {
     vol: &'a mut Volume,
     known: &'a mut HashMap<SubvolInum, Known>,
     passed: Vec<(SubvolInum, Ino)>,
+    missed: Option<SubvolInum>,
 }
 
 impl Tree for VolTree<'_> {
@@ -149,6 +172,7 @@ impl Tree for VolTree<'_> {
             .lookup(dir, OsStr::from_bytes(name))
             .map_err(|e| AppError::fs(&e, Kind::Io))?
         else {
+            self.missed = Some(dir);
             return Ok(None);
         };
         remember(self.known, inum, name.to_vec(), dir);
@@ -233,10 +257,19 @@ impl Open {
                             vol: &mut *vol,
                             known: &mut self.known,
                             passed: Vec::new(),
+                            missed: None,
                         };
                         let target = resolve::resolve(&mut tree, dir, inum)?;
-                        let passed = tree.passed;
-                        self.links.insert(inum, Link { target, passed });
+                        let (passed, missed) = (tree.passed, tree.missed);
+                        let link = Link {
+                            target,
+                            passed,
+                            missed,
+                        };
+                        self.links.insert(inum, link);
+                        if let Some((dir, Ino::Dir)) = target {
+                            self.leading.entry(dir).or_default().push(inum);
+                        }
                         target
                     }
                 };
@@ -305,6 +338,9 @@ impl Open {
         })
     }
 
+    /// The rows of the directory @dir. An entry whose row fails, or that is left out though it cannot
+    /// be trusted, does not fail the others: @dir is noted as incomplete. A device that no longer
+    /// reads does.
     fn children(&mut self, dir: SubvolInum) -> Result<Vec<DocRow>> {
         if self.vol.is_none() && dir == ROOT {
             return Ok(Vec::new());
@@ -318,36 +354,119 @@ impl Open {
         }
         let entries = vol.read_dir(dir).map_err(|e| AppError::fs(&e, Kind::Io))?;
         let mut rows = Vec::with_capacity(entries.len());
+        let mut lost = 0;
+        let mut worst = None;
         for e in entries {
             let name = e.name.into_encoded_bytes();
             remember(&mut self.known, e.inum, name.clone(), dir);
-            rows.extend(self.row(e.inum, &name)?);
+            let failed = match self.row(e.inum, &name) {
+                Ok(Some(row)) => {
+                    rows.push(row);
+                    continue;
+                }
+                Ok(None) => None,
+                Err(e) => Some(e),
+            };
+            if let Some(doubt) = self.doubt_left_out(e.inum, failed)? {
+                lost += 1;
+                worst = worst.max(Some(doubt));
+            }
         }
+        if worst.is_some()
+            && let Err(e) = self.probe()
+        {
+            return Err(AppError::new(
+                source_kind(&e),
+                format!("{}: {e}", self.device),
+            ));
+        }
+        let mark = worst.map(|d: Doubt| Doubt {
+            why: format!("{lost} of its entries left out: {}", d.why),
+            ..d
+        });
+        self.note_incomplete(dir, mark);
         Ok(rows)
+    }
+
+    /// Why the entry @inum, which gets no row, should perhaps have one: None if it is rightly left
+    /// out. @failed is the error its row failed with. Err: a failure that is not the entry's own.
+    fn doubt_left_out(
+        &mut self,
+        inum: SubvolInum,
+        failed: Option<AppError>,
+    ) -> Result<Option<Doubt>> {
+        let own = |e: AppError| match e.kind {
+            Kind::Gone | Kind::Timeout | Kind::Refused | Kind::KeyNeeded | Kind::Internal => Err(e),
+            _ => Ok(e),
+        };
+        let failed = failed.map(own).transpose()?;
+        let failed = match self.doubt(inum) {
+            Ok(Some(doubt)) => return Ok(Some(doubt)),
+            Ok(None) => failed,
+            Err(e) => Some(own(e)?),
+        };
+        let vol = self.vol()?;
+        Ok(failed.map(|e| vol.doubt_of_failure(e.msg)))
+    }
+
+    /// @mark, of the listing of @dir just made, in place of the last one's; logged if it is new.
+    fn note_incomplete(&mut self, dir: SubvolInum, mark: Option<Doubt>) {
+        let Some(mark) = mark else {
+            self.incomplete.remove(&dir);
+            return;
+        };
+        if self.incomplete.get(&dir) != Some(&mark) {
+            log(
+                Priority::Warn,
+                &format!(
+                    "{}: {}: {:?}: {}",
+                    self.title,
+                    self.doc_id(dir),
+                    mark.kind,
+                    mark.why
+                ),
+            );
+            self.incomplete.insert(dir, mark);
+        }
+    }
+
+    /// Whether the device still reads: [`PROBE_BYTES`] at 0.
+    fn probe(&self) -> std::result::Result<(), SourceError> {
+        self.source.read_at(0, &mut [0; PROBE_BYTES])
+    }
+
+    /// What the document @at depends on besides its entries: as a symlink, all it was resolved
+    /// through; as a directory, the symlinks that carry its id.
+    fn depends_on(&self, at: SubvolInum) -> Vec<SubvolInum> {
+        let link = self.links.get(&at).into_iter();
+        let through = link.flat_map(|l| l.passed.iter().chain(&l.target).map(|(at, _)| *at));
+        let leading = self.leading.get(&at).into_iter().flatten().copied();
+        through.chain(leading).collect()
     }
 
     /// What speaks against the document @inum: against its inode and data, or a directory's names;
     /// against every entry it was listed as, and those of the directories above; for a symlink also
-    /// against its target and the way there. An id not listed since the open has no way: nothing was
-    /// said of its name.
+    /// against its target and the way there; for a directory, @inum or one above, against each
+    /// symlink that was listed as it; and what the last listing of the directory @inum left out. An
+    /// id not listed since the open has no way: nothing was said of its name.
     fn doubt(&mut self, inum: SubvolInum) -> Result<Option<Doubt>> {
         let shown = self.shown(inum);
         let vol = self.vol.as_ref().ok_or_else(|| locked(&self.title))?;
-        let mut read = vec![inum];
-        let mut from = vec![inum];
-        if let Some(link) = self.links.get(&inum) {
+        let way = way(&self.known, inum, |at| self.depends_on(at));
+        let mut read = HashSet::from([inum]);
+        read.extend(self.links.get(&inum).and_then(|l| l.target).map(|t| t.0));
+        for (at, link) in way.at.iter().filter_map(|at| self.links.get_key_value(at)) {
             let links = link.passed.iter().filter(|(_, kind)| *kind == Ino::Symlink);
             read.extend(links.map(|(link, _)| *link));
-            read.extend(link.target.map(|(target, _)| target));
-            from.extend(link.passed.iter().map(|(at, _)| *at));
-            from.extend(link.target.map(|(target, _)| target));
+            read.insert(*at);
+            read.extend(link.missed);
         }
-        let mut worst = None;
+        let mut worst = self.incomplete.get(&inum).cloned();
         for at in read {
             let doubt = vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io))?;
             worst = worst.max(doubt);
         }
-        for Entry { dir, name } in way(&self.known, from) {
+        for Entry { dir, name } in way.entries {
             let doubt = vol
                 .doubt_of_entry(*dir, OsStr::from_bytes(name))
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
@@ -388,6 +507,8 @@ impl Open {
 struct Handle {
     serial: u64,
     inum: SubvolInum,
+    /// [`Volume::errors`] just before the file was last judged.
+    judged: u64,
 }
 
 /// A document opened: its handle for `read` and `release`, and its size.
@@ -443,6 +564,8 @@ impl Registry {
             gone: None,
             known: HashMap::new(),
             links: HashMap::new(),
+            leading: HashMap::new(),
+            incomplete: HashMap::new(),
         };
         open.log_damage();
         self.volumes.push(open);
@@ -524,9 +647,7 @@ impl Registry {
         let mut result = f(open, inum);
         open.log_damage();
         if let Err(e) = &mut result {
-            if matches!(e.kind, Kind::Io | Kind::Unread)
-                && open.source.read_at(0, &mut [0; PROBE_BYTES]) == Err(SourceError::Gone)
-            {
+            if matches!(e.kind, Kind::Io | Kind::Unread) && open.probe() == Err(SourceError::Gone) {
                 e.kind = Kind::Gone;
             }
             if e.kind == Kind::Gone {
@@ -567,13 +688,22 @@ impl Registry {
     /// The regular file @id opened, if it can be trusted: a new handle, bound to this open of its
     /// volume, and its size.
     pub fn open_document(&mut self, id: &str) -> Result<Opened> {
-        let (serial, inum, size) = self.on(id, |open, inum| {
+        let (opened, size) = self.on(id, |open, inum| {
+            let judged = open.vol()?.errors();
             let (_, size) = open.trusted_file(inum)?;
-            Ok((open.serial, inum, size))
+            let serial = open.serial;
+            Ok((
+                Handle {
+                    serial,
+                    inum,
+                    judged,
+                },
+                size,
+            ))
         })?;
         self.last_handle += 1;
         let handle = self.last_handle;
-        self.handles.insert(handle, Handle { serial, inum });
+        self.handles.insert(handle, opened);
         Ok(Opened { handle, size })
     }
 
@@ -587,7 +717,9 @@ impl Registry {
 
     /// Up to @len bytes from @offset of the document open as @handle: fewer only at its end.
     /// `NotFound` for a handle not open; `Gone` once the volume it was opened on has closed,
-    /// whatever has been opened since.
+    /// whatever has been opened since. If the engine met an error since the file was judged, in this
+    /// read too, it is judged again before the bytes are given out: what was sound in memory may have
+    /// been read again, and badly. While it cannot be trusted every read is refused.
     pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
         let h = *self.handles.get(&handle).ok_or_else(|| not_open(handle))?;
         let i = self
@@ -600,16 +732,26 @@ impl Registry {
                     format!("handle {handle}: its volume was closed; open the document again"),
                 )
             })?;
-        self.on_volume(i, h.inum, |open, inum| {
+        let (buf, judged) = self.on_volume(i, h.inum, |open, inum| {
             let (file, _) = open.file(inum)?;
             let mut buf = vec![0; len];
-            let n = open
-                .vol()?
+            let vol = open.vol()?;
+            let n = vol
                 .read_at(file, offset, &mut buf)
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
             buf.truncate(n);
-            Ok(buf)
-        })
+            let errors = vol.errors();
+            if errors != h.judged
+                && let Some(doubt) = vol.doubt(file).map_err(|e| AppError::fs(&e, Kind::Io))?
+            {
+                return Err(AppError::doubted(&open.doc_id(inum), &doubt));
+            }
+            Ok((buf, errors))
+        })?;
+        if let Some(h) = self.handles.get_mut(&handle) {
+            h.judged = judged;
+        }
+        Ok(buf)
     }
 
     /// A line per volume, for the status text.
@@ -698,14 +840,66 @@ mod tests {
     fn the_way_has_every_entry_and_those_above_once() {
         // f 4 in /a 2 and in /a/b 3; /c 5 beside them.
         let known = listed(&[(2, 1), (3, 2), (5, 1), (4, 2), (4, 3)]);
-        let mut at: Vec<(u64, &[u8])> = way(&known, vec![ino(4)])
+        let alone = |_| Vec::new();
+        let mut at: Vec<(u64, &[u8])> = way(&known, ino(4), alone)
+            .entries
             .iter()
             .map(|e| (e.dir.inum, e.name.as_slice()))
             .collect();
         at.sort();
         assert_eq!(at, [(1, &b"n2"[..]), (2, b"n3"), (2, b"n4"), (3, b"n4")]);
-        assert!(way(&known, vec![ino(1)]).is_empty(), "the root has none");
-        assert!(way(&known, vec![ino(9)]).is_empty(), "not listed");
+        let none = |inum| way(&known, ino(inum), alone).entries.is_empty();
+        assert!(none(1), "the root has none");
+        assert!(none(9), "not listed");
+    }
+
+    #[test]
+    fn a_symlink_listed_as_a_folder_is_a_way_to_it() {
+        // /a 2 holds f 4 and the symlink 6 to the root; /c 5 holds the symlink 7 to /a, through the
+        // symlink 8 in /c.
+        let mut open = one_volume(false).0.volumes.remove(0);
+        open.known = listed(&[(2, 1), (4, 2), (5, 1), (6, 2), (7, 5), (8, 5)]);
+        for (link, target, passed) in [(6, 1, vec![]), (7, 2, vec![(8, Ino::Symlink)])] {
+            let target = (ino(target), Ino::Dir);
+            let mut passed: Vec<_> = passed.into_iter().map(|(i, kind)| (ino(i), kind)).collect();
+            passed.push(target);
+            let link_of = Link {
+                target: Some(target),
+                passed,
+                missed: None,
+            };
+            open.links.insert(ino(link), link_of);
+            open.leading.insert(target.0, vec![ino(link)]);
+        }
+        let way = way(&open.known, ino(4), |at| open.depends_on(at));
+        let at: BTreeSet<u64> = way.at.iter().map(|i| i.inum).collect();
+        assert_eq!(at, BTreeSet::from([1, 2, 4, 5, 6, 7, 8]));
+        assert_eq!(way.entries.len(), 6, "each entry once");
+        // For `is_child` a symlink is no way.
+        assert!(!below(&open.known, ino(5), ino(4)));
+    }
+
+    #[test]
+    fn an_entry_left_out_marks_its_folder_until_a_listing_has_it() {
+        let mut open = one_volume(false).0.volumes.remove(0);
+        let mark = Doubt {
+            kind: abfs_fs_read::DoubtKind::Damaged,
+            why: "1 of its entries left out".into(),
+        };
+        open.note_incomplete(ino(2), Some(mark.clone()));
+        assert_eq!(open.incomplete.get(&ino(2)), Some(&mark));
+        assert_eq!(open.incomplete.len(), 1);
+        open.note_incomplete(ino(2), None);
+        assert!(open.incomplete.is_empty());
+    }
+
+    #[test]
+    fn a_failure_of_the_device_is_not_one_of_an_entry() {
+        let mut open = one_volume(false).0.volumes.remove(0);
+        for kind in [Kind::Gone, Kind::Timeout, Kind::Refused, Kind::Internal] {
+            let failed = Some(AppError::new(kind, "failed"));
+            assert_eq!(open.doubt_left_out(ino(4), failed).unwrap_err().kind, kind);
+        }
     }
 
     /// A source that answers every read with @gone's answer, and counts the reads.
@@ -752,6 +946,8 @@ mod tests {
             gone: None,
             known: HashMap::new(),
             links: HashMap::new(),
+            leading: HashMap::new(),
+            incomplete: HashMap::new(),
         };
         let id = open.doc_id(ROOT);
         let registry = Registry {
@@ -835,6 +1031,7 @@ mod tests {
             Handle {
                 serial: 1,
                 inum: ino(4097),
+                judged: 0,
             },
         );
         assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::KeyNeeded, "open");

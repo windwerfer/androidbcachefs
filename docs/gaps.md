@@ -441,8 +441,8 @@ Withdrawn: it concerned tooling outside this repository.
   they match winbcachefs'.
 
 ## G38: a read of a damaged disk succeeds with wrong answers (E3)
-- **Status:** detected, and since 2026-12-23 a file that cannot be trusted does not open (plan-damage D2); folders still
-  list without a word, and no text tells the user (D4, D5). The engine still drops damaged keys, or uses
+- **Status:** detected, and since 2026-12-23 a file that cannot be trusted does not open (plan-damage D2); a folder that misses
+  entries is marked, and no text tells the user of either (D4, D5). The engine still drops damaged keys, or uses
   a node with a wrong checksum when there is no other copy, and answers with success: files are missing
   or full of zeroes. What the app does with it ([decision](agents/decisions.md), 2026-12-22: by default the
   read fails) is not built; until then it is one warning in the log.
@@ -461,15 +461,34 @@ Withdrawn: it concerned tooling outside this repository.
   folder without opening it): *damaged*, *unverified*, *unread*, or none. `api::open` refuses the three as `Damaged`,
   `Unverified`, `Unread`, before a handle exists. Which nodes count: [choices](agents/choices.md), 2026-12-23.
   - **Held back though right:** one marked node holds back every file it leads to, on a small disk all of them.
-  - **Not noticed for a file:** another extent of the same size showing through (an overwrite lost after a snapshot) under a
-    checksum that fits; data without checksums; an id opened before any folder listed it is judged without a folder entry.
-  - **A symlink whose target text is lost** under a fitting checksum is left out of its folder without a word.
-  - **Not made in a test:** data past the end of a file, and a size change that was cut off (`logged_ops`), which excuses it.
+  - **A symlink listed as a folder is a way to it:** its entry, inode, text and what it passes are judged for every file below
+    that folder, whichever name the app came by. Until the review of D2 they were not, and one flipped bit gave out
+    another folder's file.
+  - **A folder that misses entries:** an entry whose row fails, or a symlink with a lost target, is left out, logged, and
+    `api::doubt` of the folder says so; the files listed beside it open. The mark is that of the last listing, so
+    before one it says nothing. A lost target text is noticed: it is shorter than the size.
+  - **A size change that its writer did not finish** (`norecovery` does not finish it): a half-moved insert or collapse of a range
+    is *damaged*; a truncate opens, its data past the new end left alone.
+  - **An open file is judged again** when the engine met an error since, before the bytes of that read are given out.
+  - **An entry that leads to another file** is noticed also under a checksum that fits, when the file remembers another
+    name (`bi_dir`, `bi_dir_offset`); not if it remembers none.
+  - **Cost**, on the PC, at each open and not kept: a 1 GiB file in
+    64k extents 10 to 11 ms, with 262,144 extents 147 ms (the review measured 12 to 21 and 159 to 252 ms); a small file about
+    15 microseconds, each of its entries about as much. Not measured on the tablet.
+  - **Not noticed for a file, each under a node checksum that fits:** another extent of the same size showing through (an
+    overwrite lost after a snapshot), or a key of its extents or of shared data that leads to other data with a checksum
+    that fits it; a longer size (the rest reads as zeroes, as in a sparse file), or a shorter one within the last block; in
+    a case-insensitive folder, a name with a letter's case changed; data the kernel driver keeps inside the extents key, if that key
+    is lost, where the count of sectors agrees. Also: data without checksums, and an id opened before any folder listed it,
+    judged without a folder entry.
+  - **Not noticed for a folder, the same way:** an entry lost or renamed; a size or date in a row; a snapshot or subvolume in it, when its own key is
+    gone or changed: the engine leaves such an entry out of a listing, as it does for good reasons too.
 - **The rule holds in the test:** an answer, a listing or a piece of a file, is judged when it is given: if it is
   wrong, the damage, or on a sound disk the failed read, is known by then ([works](works.md#host-smoke-test)).
 - **Not detected, and wrong:** damage under a node checksum that fits. It is what the disk says, so only
-  keys that make no sense are noticed. The test makes the checksum again after a flip and counts these
-  cases without judging them. Silent ones, 3 of 60 on one image and 4 of 60 on another: a row of
+  keys that make no sense are noticed. The test makes the checksum again after a flip, prints each silent wrong
+  answer and fails if it falls under none of four named limits: a name lost or changed, a size or date in a row, a longer
+  size or one shorter within the last block, an extent key that leads to other data. Silent ones, 3 of 60 on one image and 4 of 60 on another: a row of
   `/nested/level1/level2/` changed (dirents, byte 1510 of the node, bit 1); one of the 8 rows of the
   root folder missing (dirents, byte 1265, bit 5; the second image only); `/large-5m.bin` with wrong
   bytes (extents, byte 1786 bit 7, and byte 1752 bit 3). A plain flip on a disk does not do this; a
@@ -480,6 +499,13 @@ Withdrawn: it concerned tooling outside this repository.
   btree: the engine records nothing. For the four btrees that are never empty (dirents, inodes, subvolumes, snapshots) the
   reader notices it since 2026-12-23 and says damaged; a lost extents root shows in each file's sector count. E10, a
   root relabelled as an unused btree, opens since `norecovery` and says damaged.
+- **An engine bug found on the way, avoided in the reader, not fixed in the engine and not in the shared list yet:** on a disk
+  not shut down whose files have a snapshot, `inode::find_by_inum` can give an inode as it was before: wrong size, dates and
+  link count, with success. It goes through the key cache; the fill (`btree/key_cache/fill.rs`, `btree_key_cache_fill`)
+  drops `WITH_JOURNAL` and looks in the journal only for a key of the very snapshot asked for, so a newer key of the snapshot
+  above is missed as long as the journal is not replayed, and with `norecovery` it never is. A file cut to 1 MiB before
+  the snapshot came out whole, in its old size. `tools/fs-read` looks inodes up past the key cache (`find_inode`). Other
+  callers in the engine still use the cached lookup; whether one matters to our reads was not looked at.
 - **Opened with `norecovery` since 2026-12-23** (plan-damage D1): the recovery passes no longer repair in memory, and hide,
   what is damaged. Sound disks, older formats and unclean ones answer as before ([works](works.md#host-smoke-test)).
 - **An unplugged stick whose newest journal flush is half written opens since engine patch 0021** (2026-12-23), whatever the

@@ -70,6 +70,8 @@ use with the USB OTG MVP (roadmap goal 5).
   `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
   copy) or `Unread` (that metadata could not be read; the disk may be sound). A wrong checksum in the
   file's data is found only by reading it, and fails that read.
+- An entry whose row cannot be made because of damage or a failed read is left out of its folder's listing, and
+  logged; the other entries are listed. A failure of the whole device fails the listing.
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
 - After the disk is unplugged, open descriptors fail every further read with an IO error, the root
   disappears, and queries on its documents throw `FileNotFoundException`. A descriptor opened before
@@ -106,6 +108,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-23 | a damaged folder opens (owner, 2026-12-22; review of plan-damage D2) | *Failure*: a bad entry does not fail its folder's listing |
 | 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Failure*: a file that cannot be trusted does not open; *Checks*: the damage test |
 | 2026-12-22 | factual correction | *Checks*: the script has a replug phase |
 | 2026-12-21 | factual correction (review-goal5 26) | *Checks*: the image test lists the root with flags 18, as *Roots* says |
