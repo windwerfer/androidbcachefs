@@ -5,9 +5,37 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session d4-fix (the review of D4, G38)
+
+- **A disk's list goes by the superblock's internal UUID too** (the manager's word): the one the format makes and nobody changes, beside the
+  UUID shown to the user and the sequence number. **Byte copies cannot be told apart:** a copy plugged in after the original
+  goes on with its list, until one of the two is written to. Two of them are never open at once (one UUID, one open); if that
+  changes, a list that is open is not given to a second disk.
+- **An earlier state of a disk:** once the disk is seen with a higher sequence number, opened or not, its older list is shown as "an
+  earlier state of this disk, it was written to since", with "Damage was known then." in place of "Copy your files first.": that is
+  advice for the disk as it is now. The list stays readable under its number.
+- **A disk that does not open again is told once,** as "cannot be opened", with what its list has; not as closed beside it.
+- **Something the disk refers to and that is not there is a loss:** the root folder; an inode that an entry met since the open names (listed,
+  or followed by a symlink); a subvolume that an entry of the folder being listed names. It is *damaged*, also when a
+  node on the way failed its checksum, since the reference says that it was there (as in D2 for entries); *unread* once any read of the
+  volume failed. The state of the disk follows. The error of that call is then `Damaged` or `Unread` with the same text, not `NotFound`.
+- **An id that nothing refers to stays `NotFound` and is not listed,** also with a marked node on the way, where it counted as *damaged*
+  before. **Not told apart:** a made-up id, one of a file deleted before, and one kept from an earlier open whose inode is lost, as long as
+  no folder that names it was listed since this open. In doubt it is not listed: the listing of its folder does that. After a failed read
+  such an open still says `Unread`, and is not listed either.
+- **A symlink refused by its id before any listing is listed as itself, without a path,** as a regular file is. Nobody knows yet where it
+  leads. If its folder is listed later and it is refused again, its target is a second entry.
+- **More files than a list holds:** the text says "at least 1" for a kind that has none in the list. A count of the rest would need
+  their inodes, which is what the bound is for.
+- **An entry keeps the path it had** when a better one has no room.
+- **File names do not go to the log in release builds:** an error carries its text twice where it has a name, once with "an entry" in
+  its place. The calling app gets the first, the log of a release build the second, with the folder's inode. Debug
+  builds, the debug APK among them, log the first. What a folder's mark says never has a name.
+- **In the damage test each compared walk has a list of its own,** by a sequence number of its own in the superblock.
+
 ## 2026-12-24: taken by session damage-d4 (plan-damage D4)
 
-- **A list belongs to a disk as one writer left it:** the UUID and the superblock's sequence number, which rises when somebody writes.
+- **A list belongs to a disk as one writer left it** (the internal UUID too since d4-fix, above): the UUID and the superblock's sequence number, which rises when somebody writes.
   The same disk plugged in again goes on with its list, so a loose cable does not begin the count anew. A disk written to since,
   for example repaired, gets a new list; the old one stays under its own number. A copy of the disk made byte by
   byte counts as the same disk.

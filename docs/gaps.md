@@ -440,7 +440,9 @@ Withdrawn: it concerned tooling outside this repository.
   - damage in what was not read yet, and what shows only while the filesystem is closed (it is in the log);
   - a superblock read from its backup copy, and kinds of error that the superblock says to be silent about;
   - with an image opened by its path (`open_engine_path`, tools only) not every failed read. The app opens block sources.
-- **The list** (`api::losses`): only what some app asked for, so always "so far". A file that a later read gave whole stays in it, also
+- **The list** (`api::losses`): a byte copy of a disk goes on with the list of the original, as nothing on it differs. A file or folder
+  whose inode is lost, asked for by an id from an earlier open before its folder is listed, is `NotFound` and not in the list:
+  nothing tells it from a made-up id. The list has only what some app asked for, so always "so far". A file that a later read gave whole stays in it, also
   if one bad transfer was the reason. How many bytes are missing is not known before D6. It is lost with the process (G29).
   Its memory at the bounds is not measured.
 - **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
