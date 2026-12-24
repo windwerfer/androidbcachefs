@@ -13,16 +13,20 @@ moved unchanged.
   without it, and what a listing leaves out stays left out. A folder is no file, so opening it as one fails as before.
 - **A matter of the file, not of the disk** (the manager's word): a bad sector in one file does not end the option for the others. The worse
   of two kinds is told, so *unverified* can hide that something else on the way was not read; a doubt therefore says that
-  beside its kind (`Doubt::unread`), and such a file is refused, as `Unverified`. A journal not read whole makes every file *unread*.
+  beside its kind (`Doubt::unchecked`: not all of the way could be checked), and such a file is refused, as `Unverified`. A journal not read whole makes every file *unread*.
 - **What the judgement can miss** (read in the code, not run): a marked node does not end it, only one that cannot be read, a lost root or an
   error of the engine does. What lies behind is not looked at, but the end itself is in the doubt, as *unread* or *damaged*, so the
   option never admits such a file. A node read well at the open and not when it is read again later fails the read: the engine gives an
   error for it, no hole and no end of file, and the file is judged again after an error elsewhere. The engine puts an empty btree in the
   place of a root it could not read only for btrees that no file's data, size or name comes from. So no way was found by which
   something unread looks like a hole.
-- **Not unread, but a hole all the same:** a marked leaf of the extents that lost some of its keys. The sector sum makes the
-  file *damaged*, unless its inode says that the sum is not kept up (`i_sectors_dirty`): then the option gives out zeroes
-  there. That is one of the "few" that may be wrong ([gaps](../gaps.md) G38).
+- **A sector sum that cannot be used** (the manager's word): extents lost with a marked node read as a hole, and only the sum tells it. If the
+  inode says that its sum is not kept up (`i_sectors_dirty`), a mark makes the file `unchecked` too and the option does not admit
+  it. It stays *cannot be verified* in kind, list and counts.
+- **Which marks count there** (read in the code): those on the file's extents, and also on the subvolume and the snapshots, which decide what
+  extents are seen, on the inode, whose older version can have a larger size, on the list of unfinished operations, and a part of the
+  journal, which can hold any of them. Not the names, which say nothing of the content, nor shared extents: a missing one is *damaged*
+  without the sum. The pinned engine tests this flag and never sets it, so such files come from other versions, if there are any.
 - **Decided at the open.** The option is looked at when the open begins on the engine thread, and the handle keeps it until its release: a copy
   that runs goes on after a switch-off, and new opens are refused. An app that opens the file again for each read gets an
   error in the middle. A handle opened while it was off stays refused if its file becomes doubtful, also after a switch-on.

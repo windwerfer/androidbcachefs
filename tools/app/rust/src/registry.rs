@@ -156,10 +156,10 @@ fn is_loss(kind: Kind) -> bool {
     )
 }
 
-/// Whether the option "Open unverified files too" gives out the file that @doubt is of: nothing on the way
-/// to it may be unread, which the worse kind alone would hide.
+/// Whether the option "Open unverified files too" gives out the file that @doubt is of: all of the way to it
+/// must have been checked, which the kind alone does not say.
 fn admits(doubt: &Doubt) -> bool {
-    doubt.kind == DoubtKind::Unverified && !doubt.unread
+    doubt.kind == DoubtKind::Unverified && !doubt.unchecked
 }
 
 /// A regular file that an open gives out.
@@ -1533,7 +1533,7 @@ mod tests {
     }
 
     #[test]
-    fn the_option_admits_only_unverified_files_with_nothing_unread_on_their_way() {
+    fn the_option_admits_only_unverified_files_whose_whole_way_was_checked() {
         for (kind, admitted) in [
             (DoubtKind::Damaged, false),
             (DoubtKind::Unverified, true),

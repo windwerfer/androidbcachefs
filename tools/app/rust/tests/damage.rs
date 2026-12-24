@@ -2313,19 +2313,103 @@ fn check_marked_and_unread(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Pa
     let shown = open_own(image, marked, vec![unread.at as u64]);
     let doubt = api::doubt(refused.clone()).unwrap().expect("a doubt");
     assert!(
-        doubt.kind == DoubtKind::Unverified && doubt.unread,
+        doubt.kind == DoubtKind::Unverified && doubt.unchecked,
         "{doubt:?}"
     );
     let e = shown.read(refused).unwrap_err();
     assert_eq!(e.kind, Kind::Unverified, "{e}");
     let doubt = api::doubt(opens.clone()).unwrap().expect("a doubt");
     assert!(
-        doubt.kind == DoubtKind::Unverified && !doubt.unread,
+        doubt.kind == DoubtKind::Unverified && !doubt.unchecked,
         "{doubt:?}"
     );
     assert!(shown.read(opens).unwrap() == want);
     shown.close();
     println!("damage: marked and unread: ok: only the file with both on its way is refused: {e}");
+}
+
+/// The inode @inum of a file of @size bytes, all of them in extents, saying that its sector sum is not kept
+/// up, the checksum right.
+fn sum_not_kept(image: &[u8], nodes: &[Node], inum: u64, size: u64) -> Vec<Patch> {
+    /// `i_sectors_dirty`, in the first byte of the flags, which are the word before the two numbers.
+    const DIRTY: u8 = 1 << 6;
+    const FLAGS: usize = size_of::<u64>();
+    let numbers = [(size / SECTOR as u64).to_le_bytes(), size.to_le_bytes()].concat();
+    let mut patches = Vec::new();
+    for node in leaves(nodes, Btree::inodes) {
+        for &(from, to) in &node.bsets {
+            let keys = keys(image, node, (from, to)).into_iter();
+            let of = keys.filter(|(_, key)| key.p.offset == inum);
+            let found: Vec<usize> = of
+                .filter_map(|(at, _)| {
+                    let mut words = at.step_by(size_of::<u64>());
+                    words.find(|word| image[*word..to].starts_with(&numbers))
+                })
+                .collect();
+            if found.is_empty() {
+                continue;
+            }
+            let mut bytes = image[from..to].to_vec();
+            for at in found {
+                bytes[at - FLAGS - from] |= DIRTY;
+            }
+            let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+            patches.push((from as u64, made));
+        }
+    }
+    assert!(!patches.is_empty(), "no inode {inum} of {size} bytes");
+    patches
+}
+
+/// A file of the smoke image whose inode says that its sector sum is not kept up, with the option "Open
+/// unverified files too": sound, or with only the names on its way marked, it opens; with the extents
+/// marked it does not, as an extent could be gone with nothing to tell it by.
+fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
+    const FILE: &str = "random-1m.bin";
+    const HELLO: &str = "hello.txt";
+    let [want, hello_want] = [FILE, HELLO].map(|f| std::fs::read(tree.join(f)).unwrap());
+    let shown = Shown::open(image, Faults::default());
+    let [file, hello] = [FILE, HELLO].map(|path| shown.id(path));
+    let inum = shown.inum(FILE);
+    shown.close();
+    let marked = |btree: Btree| -> Vec<Patch> {
+        let of = leaves(nodes, btree);
+        of.flat_map(|n| csum_only(bytes, n).faults.patches)
+            .collect()
+    };
+    let gone = extent_gone(bytes, nodes, inum).map(|mut patches| {
+        // The first byte of each is the checksum's.
+        patches.iter_mut().for_each(|(_, made)| made[0] ^= 1);
+        ("an extent gone with a marked node", patches, false)
+    });
+    let has_gone = gone.is_some();
+    let flagged = sum_not_kept(bytes, nodes, inum, want.len() as u64);
+    let _option = UnverifiedToo::on();
+    let cases = [
+        ("nothing marked", Vec::new(), true),
+        ("the names marked", marked(Btree::dirents), true),
+        ("the extents marked", marked(Btree::extents), false),
+    ];
+    for (what, patches, opens) in cases.into_iter().chain(gone) {
+        let shown = open_own(image, [flagged.clone(), patches].concat(), Vec::new());
+        shown.list(&shown.top()).unwrap();
+        match shown.read(&file) {
+            Ok(read) => assert!(opens && read == want, "{what}"),
+            Err(e) => assert!(!opens && e.kind == Kind::Unverified, "{what}: {e}"),
+        }
+        let doubt = api::doubt(file.clone()).unwrap();
+        assert_eq!(doubt.is_some_and(|d| d.unchecked), !opens, "{what}");
+        if !opens {
+            let list = listed_of(api::snapshot().disks[0].listed);
+            let is = (What::File, Kind::Unverified, Some(format!("/{FILE}")));
+            assert_eq!(list, [is], "{what}");
+        }
+        assert!(shown.read(&hello).unwrap() == hello_want, "{what}");
+        shown.close();
+    }
+    println!(
+        "damage: a sum not kept up: ok: refused with its extents marked; one gone: {has_gone}"
+    );
 }
 
 /// @image with @marked, nodes whose checksum alone is wrong: each of @files, an id and what it holds, is
@@ -2804,6 +2888,7 @@ fn main() -> ExitCode {
     check_missing(&smoke, &smoke_bytes, &smoke_nodes);
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
     check_unverified_too(&small);
+    check_sum_not_kept(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());

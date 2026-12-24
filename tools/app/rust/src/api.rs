@@ -254,8 +254,8 @@ pub fn check_mode(mode: &str) -> Result<()> {
 }
 
 /// The option "Open unverified files too" (plan-damage D12), off when the process starts. While it is @on,
-/// a file that would be refused as `Unverified` opens under its own name, unless something on the way to it
-/// could not be read either ([`Doubt::unread`]); one that is `Damaged` or `Unread` never does. [`doubt`],
+/// a file that would be refused as `Unverified` opens under its own name, unless not all of the way to it
+/// could be checked ([`Doubt::unchecked`]); one that is `Damaged` or `Unread` never does. [`doubt`],
 /// the counts and [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on
 /// the engine thread, and its handle stays with that until its release. Waits for no engine call; any
 /// thread may call it. For Rust only, as [`damage`]; its text is

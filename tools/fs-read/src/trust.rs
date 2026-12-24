@@ -52,8 +52,9 @@ pub struct Doubt {
     pub kind: DoubtKind,
     /// The first thing found of that kind, for the log.
     pub why: String,
-    /// Something on the way could not be read, also if @kind is a worse one.
-    pub unread: bool,
+    /// Not all of the way could be checked, whatever @kind is: something on it could not be read, or what
+    /// failed its checks may have lost a part of the data, and the inode has no sum to tell it by.
+    pub unchecked: bool,
 }
 
 impl Doubt {
@@ -61,11 +62,11 @@ impl Doubt {
         Doubt {
             kind,
             why: why.into(),
-            unread: kind == DoubtKind::Unread,
+            unchecked: kind == DoubtKind::Unread,
         }
     }
 
-    /// The worse of two, and whether either has something unread.
+    /// The worse of two, unchecked if either is.
     pub fn worst(a: Option<Doubt>, b: Option<Doubt>) -> Option<Doubt> {
         let (Some(a), Some(b)) = (&a, &b) else {
             return a.or(b);
@@ -76,7 +77,7 @@ impl Doubt {
             a
         };
         Some(Doubt {
-            unread: a.unread || b.unread,
+            unchecked: a.unchecked || b.unchecked,
             ..worse.clone()
         })
     }
@@ -133,6 +134,17 @@ fn half_shifted(state: LoggedOpFinsertState, src: u64, dst: u64) -> bool {
     }
 }
 
+/// What was @found of a file's snapshot, inode and extents, or else speaks against the @whole disk, if the
+/// inode's sector sum cannot be used: data lost with a node or a part of the journal would then read as a hole
+/// and nothing would tell. No doubt comes of the sum alone.
+fn without_sum(found: Option<Doubt>, whole: Option<&Doubt>) -> Option<Doubt> {
+    let doubt = found.or_else(|| whole.cloned());
+    doubt.map(|d| Doubt {
+        unchecked: true,
+        ..d
+    })
+}
+
 /// The inode @inum as its subvolume sees it, looked up in the btree and the journal's keys, without
 /// the key cache: keep it so, the damage test (`Cut::Unplug`) checks it (docs/agents/choices.md,
 /// 2026-12-23).
@@ -178,13 +190,13 @@ impl Judge<'_> {
         self.add_doubt(Doubt::new(kind, why));
     }
 
-    /// Of one kind the first stays; that something is unread always does.
+    /// Of one kind the first stays; that something is unchecked always does.
     fn add_doubt(&mut self, doubt: Doubt) {
         match &mut self.found {
-            Some(found) if found.kind >= doubt.kind => found.unread |= doubt.unread,
+            Some(found) if found.kind >= doubt.kind => found.unchecked |= doubt.unchecked,
             found => {
-                let unread = doubt.unread || found.as_ref().is_some_and(|d| d.unread);
-                *found = Some(Doubt { unread, ..doubt });
+                let unchecked = doubt.unchecked || found.as_ref().is_some_and(|d| d.unchecked);
+                *found = Some(Doubt { unchecked, ..doubt });
             }
         }
     }
@@ -285,7 +297,9 @@ impl Judge<'_> {
         if extents.lost {
             self.add(DoubtKind::Damaged, "its data is marked as lost");
         }
-        if extents.sectors != bi.bi_sectors && !bi.flag(InodeFlags::i_sectors_dirty) {
+        if bi.flag(InodeFlags::i_sectors_dirty) {
+            self.found = without_sum(self.found.take(), self.vol.whole.as_ref());
+        } else if extents.sectors != bi.bi_sectors {
             self.add(
                 DoubtKind::Damaged,
                 format!(
@@ -675,8 +689,8 @@ mod tests {
     #[test]
     fn damaged_wins_over_unverified_and_that_over_unread() {
         use DoubtKind as K;
-        for (kinds, worst, unread) in [
-            (&[][..], None, false),
+        let cases: [(&[K], Option<K>, bool); 8] = [
+            (&[], None, false),
             (&[K::Unread], Some(K::Unread), true),
             (&[K::Unverified], Some(K::Unverified), false),
             (&[K::Damaged], Some(K::Damaged), false),
@@ -688,17 +702,36 @@ mod tests {
                 Some(K::Damaged),
                 true,
             ),
-        ] {
+        ];
+        for (kinds, worst, unchecked) in cases {
             let one = |kind: &K| Some(Doubt::new(*kind, "z"));
-            let said = |d: Option<Doubt>| (d.as_ref().map(|d| d.kind), d.is_some_and(|d| d.unread));
+            let said =
+                |d: Option<Doubt>| (d.as_ref().map(|d| d.kind), d.is_some_and(|d| d.unchecked));
             let up = kinds.iter().map(one).fold(None, Doubt::worst);
-            assert_eq!(said(up), (worst, unread), "{kinds:?}");
+            assert_eq!(said(up), (worst, unchecked), "{kinds:?}");
             let down = kinds.iter().rev().map(one).fold(None, Doubt::worst);
-            assert_eq!(said(down), (worst, unread), "{kinds:?}, the worst first");
+            assert_eq!(said(down), (worst, unchecked), "{kinds:?}, the worst first");
         }
         let [a, b] = ["a", "b"].map(|why| Some(Doubt::new(K::Unverified, why)));
         assert_eq!(Doubt::worst(a.clone(), b.clone()), b);
         assert_eq!(Doubt::worst(b.clone(), a), b);
+    }
+
+    #[test]
+    fn without_its_sum_a_file_with_a_doubt_is_unchecked() {
+        let [found, whole] = ["found", "whole"].map(|why| Doubt::new(DoubtKind::Unverified, why));
+        let unchecked = |d: &Doubt| {
+            Some(Doubt {
+                unchecked: true,
+                ..d.clone()
+            })
+        };
+        assert_eq!(without_sum(None, None), None, "the sum alone is no doubt");
+        assert_eq!(without_sum(None, Some(&whole)), unchecked(&whole));
+        for whole in [None, Some(&whole)] {
+            let is = without_sum(Some(found.clone()), whole);
+            assert_eq!(is, unchecked(&found));
+        }
     }
 
     #[test]

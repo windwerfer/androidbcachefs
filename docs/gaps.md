@@ -465,9 +465,9 @@ Withdrawn: it concerned tooling outside this repository.
     sector two tries of the device; the seconds are not measured. For D8;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
 - **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`; written, not yet tested, on no screen yet) can give
-  out a wrong file, as it says itself. Two kinds have no sign at all: a file whose range was being inserted or collapsed when its writer
-  stopped, if the damaged node is the one that noted it and the note is lost; and one that lost extents with a damaged node while its
-  inode says that its sector sum is not kept up, which reads as zeroes there. A file with something unread on its own way stays refused.
+  out a wrong file, as it says itself. One kind has no sign at all: a file whose range was being inserted or collapsed when its writer
+  stopped, if the damaged node is the one that noted it and the note is lost. It does not open a file with something unread on its own way,
+  nor one with a damaged node on the way to its data whose inode says that its sector sum is not kept up: lost extents would read as zeroes.
 - **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
   journal, if its journals take more than 64 MiB (below that `read_entire_journal` opens it; choices, 2026-12-23).
   A journal in which no flush has a good checksum is kept in memory whole, up to 1/128 of the device: not measured.
