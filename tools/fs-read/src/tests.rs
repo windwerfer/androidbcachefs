@@ -270,6 +270,10 @@ fn a_lookup_that_finds_no_entry_is_none_and_other_failures_errors() {
         .expect_err("an entry whose target is missing");
     let shown = err.to_string();
     assert!(shown.starts_with("lookup of \"x\" in 1:4096: "), "{shown}");
+    let logged = err.unnamed().expect("it has a name");
+    assert_eq!(logged, shown.replace("\"x\"", "an entry"));
+    let nameless = Error::engine("inode 1:4096", Errcode::ENOENT_inode.into());
+    assert_eq!(nameless.unnamed(), None);
     assert!(err.engine_error().is_some());
 }
 

@@ -201,6 +201,8 @@ fn check_volume(name: &str, dev: NamedSource, tree: &Path) {
         (LABEL, UUID, false),
         "{name}: superblock"
     );
+    assert_ne!(sb.internal_uuid, UUID, "{name}: the format makes its own");
+    assert_ne!(sb.internal_uuid, [0; 16], "{name}: internal UUID");
     let fs = abfs_fs_read::open_engine(std::slice::from_ref(&dev), None)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut vol = Volume::new(fs).unwrap_or_else(|e| panic!("{name}: {e}"));

@@ -79,6 +79,8 @@ fn says_damaged(e: BchError) -> bool {
 #[derive(Debug, Clone)]
 pub struct Error {
     what: String,
+    /// @what without the names of files, if it has some.
+    unnamed: Option<String>,
     engine: Option<BchError>,
     cause: Cause,
     device: Option<SourceError>,
@@ -88,6 +90,7 @@ impl Error {
     fn new(what: impl Into<String>) -> Error {
         Error {
             what: what.into(),
+            unnamed: None,
             engine: None,
             cause: Cause::Other,
             device: None,
@@ -97,6 +100,7 @@ impl Error {
     fn engine(what: impl Into<String>, e: BchError) -> Error {
         Error {
             what: what.into(),
+            unnamed: None,
             engine: Some(e),
             cause: if says_damaged(e) {
                 Cause::Damaged
@@ -104,6 +108,15 @@ impl Error {
                 Cause::Other
             },
             device: None,
+        }
+    }
+
+    /// As [`Error::engine`], of an entry of the directory @dir: @what, its name and the directory.
+    fn entry(what: &str, name: &OsStr, dir: SubvolInum, e: BchError) -> Error {
+        let dir = format!("in {}:{}", dir.subvol, dir.inum);
+        Error {
+            unnamed: Some(format!("{what} an entry {dir}")),
+            ..Error::engine(format!("{what} {name:?} {dir}"), e)
         }
     }
 
@@ -125,6 +138,17 @@ impl Error {
 
     pub fn cause(&self) -> Cause {
         self.cause
+    }
+
+    /// The text without the names of files, for a log; None if it has none.
+    pub fn unnamed(&self) -> Option<String> {
+        let what = self.unnamed.clone()?;
+        let error = Error {
+            what,
+            unnamed: None,
+            ..self.clone()
+        };
+        Some(error.to_string())
     }
 
     /// What the device said, if a read of it failed in the call: the last one's error.
@@ -364,6 +388,9 @@ pub struct Super {
     pub label: Vec<u8>,
     /// As [`Volume::uuid`].
     pub uuid: [u8; 16],
+    /// Made by the format and never changed, where the other may be: two disks with one @uuid differ in
+    /// it, unless one is a copy of the other's bytes.
+    pub internal_uuid: [u8; 16],
     /// Rises each time the superblock is written, so with each use by who may write.
     pub seq: u64,
     /// Whether its open needs a passphrase: encrypted, the key wrapped under one. One encrypted
@@ -383,6 +410,7 @@ impl Super {
         Super {
             label: sb.label().to_vec(),
             uuid: sb.uuid().into_bytes(),
+            internal_uuid: sb.uuid.b,
             seq: sb.seq.get(),
             needs_passphrase: needs_passphrase(sb.crypt()),
             not_shut_down: sb.initialized() && !sb.clean(),
@@ -514,10 +542,7 @@ fn found(
     match looked {
         Ok(inum) => Ok(Some(inum)),
         Err(e) if e.matches(Errcode::ENOENT_str_hash_lookup) => Ok(None),
-        Err(e) => Err(Error::engine(
-            format!("lookup of {name:?} in {}:{}", dir.subvol, dir.inum),
-            e,
-        )),
+        Err(e) => Err(Error::entry("lookup of", name, dir, e)),
     }
 }
 
@@ -713,14 +738,13 @@ impl Volume {
 
     fn entries(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
         let fs = self.engine();
-        let at = || format!("{}:{}", dir.subvol, dir.inum);
         let mut hash = self.dir_hash(dir)?;
         let mut names = Names {
             names: Vec::new(),
             pos: 0,
         };
         dirent::readdir(fs, dir, &mut hash, &mut names)
-            .map_err(|e| Error::engine(format!("readdir of {}", at()), e))?;
+            .map_err(|e| Error::engine(format!("readdir of {}:{}", dir.subvol, dir.inum), e))?;
         names.names.sort();
         names
             .names
@@ -728,7 +752,7 @@ impl Volume {
             .map(|name| {
                 let name = OsString::from_vec(name);
                 let inum = dirent::lookup(fs, dir, &hash, &name)
-                    .map_err(|e| Error::engine(format!("lookup of {:?} in {}", name, at()), e))?;
+                    .map_err(|e| Error::entry("lookup of", &name, dir, e))?;
                 Ok(DirEntry { name, inum })
             })
             .collect()

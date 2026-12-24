@@ -478,19 +478,20 @@ impl Volume {
     /// What speaks against the inode @inum and what hangs on it: a file's or symlink's data, a
     /// directory's names. None: it can be trusted, except that the data itself is not read; a wrong
     /// checksum there fails the read. Not judged: by which names it was found
-    /// ([`Volume::doubt_of_entry`]). An inode that is not there is an error, nothing else being
-    /// wrong.
+    /// ([`Volume::doubt_of_entry`]). An inode that is not there is an error, also if a node on the way
+    /// failed its checksum: whether there was one is for the caller to know, by what refers to it
+    /// ([`Volume::doubt_of_failure`]). Once a read of the volume failed it is a doubt.
     pub fn doubt(&self, inum: SubvolInum) -> Result<Option<Doubt>> {
-        let what = || format!("judging {}:{}", inum.subvol, inum.inum);
-        self.judge(what, |judge| judge.document(inum))
+        let failed = |e| Error::engine(format!("judging {}:{}", inum.subvol, inum.inum), e);
+        self.judge(failed, |judge| judge.document(inum))
     }
 
     /// What speaks against the entry @name of the directory @dir leading where it does: the
     /// directory's own inode, and the entry. Not judged: the directory's other names, nor the way
     /// to it.
     pub fn doubt_of_entry(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<Doubt>> {
-        let what = || format!("judging {name:?} in {}:{}", dir.subvol, dir.inum);
-        self.judge(what, |judge| judge.entry(dir, name))
+        let failed = |e| Error::entry("judging", name, dir, e);
+        self.judge(failed, |judge| judge.entry(dir, name))
     }
 
     /// What the failure @why of a call says of what it asked for: that it is damaged, or once a read
@@ -519,7 +520,7 @@ impl Volume {
 
     fn judge(
         &self,
-        what: impl Fn() -> String,
+        failed: impl Fn(BchError) -> Error,
         ask: impl FnOnce(&mut Judge) -> Judged<()>,
     ) -> Result<Option<Doubt>> {
         // An older state is read: a wrong node may be a sound one, used again since.
@@ -535,10 +536,10 @@ impl Volume {
         match ask(&mut judge) {
             Ok(()) | Err(Stop::Noted) => {}
             Err(Stop::Engine(e)) if e.matches(Errno::ENOMEM) => {
-                return self.noted(begin, Err(Error::engine(what(), e)));
+                return self.noted(begin, Err(failed(e)));
             }
-            Err(Stop::Missing(e)) if judge.found.is_none() && !judge.read_failed() => {
-                return self.noted(begin, Err(Error::engine(what(), e)));
+            Err(Stop::Missing(e)) if !judge.read_failed() => {
+                return self.noted(begin, Err(failed(e)));
             }
             Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
         }
