@@ -8,8 +8,10 @@ each project", "files from the cloud computer come through one private artifact"
 
 - Long jobs without a device: processor time there costs no quota and leaves the owner's computer free.
   What is read and written there does cost: short tasks, short reports, no logs in the answer.
-- Not for the tablet, the stick, small edits or the short checks before a commit. Engine fuzzing stays with
-  winbcachefs.
+- It does not sit idle: after each push the manager looks for its next job, such as long tests, fuzzing, reading many
+  damaged images, or a try on upstream's newest code. A script does the work; Claude looks in now and then
+  ([decision](decisions.md), 2026-12-24).
+- Not for the tablet, the stick, small edits or the short checks before a commit.
 - This project uses only its own environment. If none is listed, tell the owner and go on without it.
 - Until a full run there has matched one here, the run on the owner's computer counts.
 

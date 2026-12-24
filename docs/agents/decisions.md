@@ -6,6 +6,13 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: the cloud computer is kept busy
+
+Owner decision (Thomas, 2026-12-24), adds to "long jobs may run on a cloud computer" (2026-12-22): it does not sit idle. After each
+push the manager looks for its next job: long tests that need no device, fuzzing, reading many damaged images, a try on
+upstream's newest code. A script does the work there and Claude looks in only now and then, as computing time costs no quota and
+what Claude reads and writes does. As before, its report is a claim to check, it does not push, and it gets no logins or private data.
+
 ## 2026-12-24: SonarCloud, code that needs no test may be left out of the coverage
 
 Owner decision (Thomas, 2026-12-24): where testing is not important or not necessary, and it really makes sense not to test, the
