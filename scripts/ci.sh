@@ -20,15 +20,20 @@ TAIL_LINES=30
 host_check() {
   cd "$ROOT/bcachefs-tools" && cargo check --locked -p bcachefs-kernel
 }
+# The tests of tools/ that need no image, as hosted CI runs them; host-smoke runs the others.
+tools_tests() {
+  cd "$ROOT/tools" && RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP cargo test --locked --workspace
+}
 
 # NAME COMMAND...: in the order they run. android-check applies patches/, which host-check,
-# engine-tests and lint need.
+# tools-tests, engine-tests and lint need.
 GATES=(
   "docs-check $ROOT/scripts/docs-check.sh"
   "keyutils-check $ROOT/scripts/keyutils-check.sh"
   "android-check $ROOT/scripts/android-check.sh"
   "android-build $ROOT/scripts/android-build.sh"
   "host-check host_check"
+  "tools-tests tools_tests"
   "engine-tests $ROOT/scripts/engine-tests.sh"
   "lint $ROOT/scripts/lint.sh"
   "host-smoke $ROOT/scripts/host-smoke.sh"

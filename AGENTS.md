@@ -116,6 +116,7 @@ What to read before a kind of change:
 | **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the tablet tests and hosted CI, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
 | Engine for the host | `cd bcachefs-tools && CARGO_TARGET_DIR=/var/tmp/abfs/target cargo check --locked -p bcachefs-kernel` |
+| Tests of `tools/` that need no image | `cd tools && cargo test --locked --workspace`, with `RUSTC_BOOTSTRAP` as `scripts/ci.sh` sets it |
 | Tests of the engine patches | `scripts/engine-tests.sh`: the 30 tests that patches 0006, 0007 and 0012 to 0021 bring (G14, G37), each by its full name; fails also when one of them did not run |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents, links, roles and trailers | `scripts/docs-check.sh` |

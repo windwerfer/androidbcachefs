@@ -55,5 +55,8 @@ Central. 2026-12-23, with Google's copy of it (decision that day), baa7f8e in ne
 start 4 s, `scripts/ci.sh` **passed all 7 gates of that commit** in 740 s: android-check 57 s, android-build 312 s, host-check
 48 s, lint 83 s, host-smoke 238 s. The gate engine-tests came later and has not run there.
 
-Not tested: the script as it is here, with its guard (that run had the cloud session's version, the same steps
-without it); a really new container, so the installation of the packages.
+2026-12-24, 1f2af8b, set up by `scripts/cloud-setup.sh` as it is here: `scripts/ci.sh` passed all 8 gates in 1611 s, engine-tests among them,
+as it had on the owner's computer the same day. So a full run there counts now ("Giving it a job"). Then 30 rounds of the damage test, each with
+another seed: 6000 cases of damage, 1235 with wrong answers, the damage known at each.
+
+Not tested: a really new container, so the installation of the packages.
