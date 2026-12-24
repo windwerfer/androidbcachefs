@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: more than one cloud computer
+
+Owner decision (Thomas, 2026-12-24), adds to "a cloud environment for each project" (2026-12-22): this project may use two or three cloud
+computers at once, if that speeds up the work. The rules are the same for each.
+
 ## 2026-12-24: unfinished work may go to test branches on GitHub
 
 Owner decision (Thomas, 2026-12-24), adds to "the manager pushes to GitHub" (same day): the manager may push unfinished work to a

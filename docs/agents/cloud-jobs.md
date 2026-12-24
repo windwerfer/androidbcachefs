@@ -12,7 +12,8 @@ each project", "files from the cloud computer come through one private artifact"
   damaged images, or a try on upstream's newest code. A script does the work; Claude looks in now and then
   ([decision](decisions.md), 2026-12-24).
 - Not for the tablet, the stick, small edits or the short checks before a commit.
-- This project uses only its own environment. If none is listed, tell the owner and go on without it.
+- This project uses only its own cloud computers, two or three at once if that is quicker ([decision](decisions.md),
+  2026-12-24). If none is listed, tell the owner and go on without it.
 - Until a full run there has matched one here, the run on the owner's computer counts.
 
 ## Setting it up
