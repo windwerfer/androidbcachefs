@@ -30,8 +30,8 @@ use bcachefs_kernel::posix::logged_ops_format::{
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
 
-use crate::damage::{Origin, Sign, btree_name};
-use crate::{Error, Result, SECTOR_BYTES, SubvolInum, Volume};
+use crate::damage::{Origin, Sign, btree_name, worse};
+use crate::{Cause, Error, Result, SECTOR_BYTES, SubvolInum, Volume};
 
 /// What is wrong with an answer. The later one wins if several are true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,31 +172,11 @@ impl Judge<'_> {
 
     /// The btree @btree has the root it had.
     fn root(&mut self, btree: Btree) -> Judged<()> {
-        let error = self.fs.btree.cache.roots.error(btree.0).is_some();
-        if error || self.vol.watch.borrow().rootless().contains(&btree) {
+        if self.vol.lost_root(btree) {
             self.add_failure(format!("btree {} lost its root", btree_name(btree.0)));
             return Err(Stop::Noted);
         }
         Ok(())
-    }
-
-    /// Whether a read failed at one of the places @key, a node's, says it is.
-    fn node_unread(&self, key: &BkeyI) -> bool {
-        let watch = self.vol.watch.borrow();
-        let Some(failed) = watch.failed() else {
-            return watch.read_failed(self.fs);
-        };
-        let bytes = u64::from(self.fs.btree_sectors()) * SECTOR_BYTES;
-        let key = BkeySC::from(key)
-            .arm::<BtreePtrs>()
-            .expect("a btree node's key, its pointer");
-        key.ptrs(self.fs).any(|ptr| {
-            let at = ptr.offset() * SECTOR_BYTES;
-            let members = self.vol.members.iter().enumerate();
-            members
-                .filter(|(_, member)| member.number == ptr.dev())
-                .any(|(source, _)| failed.over(source, &(at..at + bytes)))
-        })
     }
 
     /// The nodes of @btree, from the root down to the leaves, that a walk over the keys @start to
@@ -213,7 +193,7 @@ impl Judge<'_> {
                 let what = |says: &str| format!("a node of btree {} {says}", btree_name(btree.0));
                 if node.flags.read_error(Relaxed) {
                     unreadable = true;
-                    if self.node_unread(node.key()) {
+                    if self.vol.node_unread(node.key()).is_some() {
                         self.add(DoubtKind::Unread, what("could not be read"));
                     } else {
                         self.add(DoubtKind::Damaged, what("is not one"));
@@ -318,6 +298,19 @@ impl Judge<'_> {
             Ok(ControlFlow::<()>::Continue(()))
         })?;
         Ok(found)
+    }
+
+    /// The sectors that the inode @inum counts more than its extents have; None if that cannot be told.
+    fn missing(&mut self, inum: SubvolInum) -> Judged<Option<u64>> {
+        let snapshot = self.snapshot(inum.subvol)?;
+        let bi = self.inode(inum)?;
+        self.all_of(Btree::extents, bi.bi_inum)?;
+        let extents = self.extents(bi.bi_inum, snapshot, u64::MAX)?;
+        Ok(if bi.flag(InodeFlags::i_sectors_dirty) {
+            None
+        } else {
+            bi.bi_sectors.checked_sub(extents.sectors)
+        })
     }
 
     /// What the logged operations say of @inum. In doubt of them the file cannot be verified, never
@@ -500,6 +493,53 @@ impl Volume {
         let mut judge = self.judge_of();
         judge.add_failure(why);
         self.told(judge.found).expect("the failure just added")
+    }
+
+    /// Whether the btree @btree is without the root it had.
+    pub(crate) fn lost_root(&self, btree: Btree) -> bool {
+        let error = self.engine().btree.cache.roots.error(btree.0).is_some();
+        error || self.watch.borrow().rootless().contains(&btree)
+    }
+
+    /// Why reads failed at the places @key, a node's, says it is; None if none did.
+    pub(crate) fn node_unread(&self, key: &BkeyI) -> Option<Cause> {
+        let fs = self.engine();
+        let watch = self.watch.borrow();
+        let Some(failed) = watch.failed() else {
+            return watch.why_reads_failed(fs);
+        };
+        let bytes = u64::from(fs.btree_sectors()) * SECTOR_BYTES;
+        let key = BkeySC::from(key)
+            .arm::<BtreePtrs>()
+            .expect("a btree node's key, its pointer");
+        let causes = key.ptrs(fs).flat_map(|ptr| {
+            let at = ptr.offset() * SECTOR_BYTES;
+            let members = self.members.iter().enumerate();
+            members
+                .filter(|(_, member)| member.number == ptr.dev())
+                .filter_map(|(source, _)| failed.cause_over(source, &(at..at + bytes)))
+                .collect::<Vec<_>>()
+        });
+        causes.reduce(worse)
+    }
+
+    /// The bytes of the regular file @inum that its inode counts and no extent has: data that is gone,
+    /// or space set aside for some. They are not in the [`Gaps`] of a rescue, as they read as
+    /// zeroes like a hole and nothing says where they are. None if it cannot be told: a node on the
+    /// way cannot be read, or the two numbers do not fit together.
+    ///
+    /// [`Gaps`]: crate::Gaps
+    pub fn missing(&self, inum: SubvolInum) -> Result<Option<u64>> {
+        let begin = self.begin();
+        let found = match self.judge_of().missing(inum) {
+            Ok(sectors) => Ok(sectors.and_then(|n| n.checked_mul(SECTOR_BYTES))),
+            Err(Stop::Noted) => Ok(None),
+            Err(Stop::Missing(e) | Stop::Engine(e)) => Err(Error::engine(
+                format!("the sums of {}:{}", inum.subvol, inum.inum),
+                e,
+            )),
+        };
+        self.noted(begin, found)
     }
 
     /// @doubt, about to be told. Damage is known of the whole volume from then on.

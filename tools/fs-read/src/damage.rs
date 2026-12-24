@@ -301,10 +301,16 @@ pub(crate) struct Mark {
     nodes_wrong: u64,
 }
 
+/// Why reads failed that failed for @a and for @b: a bad medium only if both did.
+pub(crate) fn worse(a: Cause, b: Cause) -> Cause {
+    if a == Cause::Medium { b } else { a }
+}
+
 #[derive(Debug, Default)]
 struct Failures {
-    /// The source's number and the bytes asked for.
-    places: BTreeSet<(usize, u64, u64)>,
+    /// The source's number and the bytes asked for, and why it failed there: a bad medium only if
+    /// that was all.
+    places: BTreeMap<(usize, u64, u64), Cause>,
     /// How many failed, and how many of them on a bad medium.
     failed: u64,
     medium: u64,
@@ -324,9 +330,13 @@ impl FailedReads {
     fn add(&self, source: usize, offset: u64, len: usize, e: &SourceError) {
         let mut reads = self.lock();
         let end = offset.saturating_add(len as u64);
-        reads.places.insert((source, offset, end));
+        let cause = device_cause(e);
+        let place = reads.places.entry((source, offset, end));
+        place
+            .and_modify(|was| *was = worse(*was, cause))
+            .or_insert(cause);
         reads.failed += 1;
-        reads.medium += u64::from(device_cause(e) == Cause::Medium);
+        reads.medium += u64::from(cause == Cause::Medium);
         if reads.last != Some(SourceError::Gone) {
             reads.last = Some(e.clone());
         }
@@ -373,11 +383,23 @@ impl FailedReads {
 
     /// Whether one of @source failed that had a byte of @range.
     pub(crate) fn over(&self, source: usize, range: &Range<u64>) -> bool {
+        self.cause_over(source, range).is_some()
+    }
+
+    /// Why those of @source failed that had a byte of @range: a bad medium only if that was all.
+    pub(crate) fn cause_over(&self, source: usize, range: &Range<u64>) -> Option<Cause> {
         let reads = self.lock();
         reads
             .places
             .range((source, 0, 0)..(source, range.end, 0))
-            .any(|&(_, _, end)| end > range.start)
+            .filter(|((_, _, end), _)| *end > range.start)
+            .map(|(_, cause)| *cause)
+            .reduce(worse)
+    }
+
+    /// Why any failed: a bad medium only if that was all.
+    fn cause(&self) -> Option<Cause> {
+        self.lock().places.values().copied().reduce(worse)
     }
 }
 
@@ -696,6 +718,15 @@ impl Watch {
         &self.rootless
     }
 
+    /// Why reads of the volume failed, ever: a bad medium only if that was all, and known only of
+    /// block sources.
+    pub(crate) fn why_reads_failed(&self, fs: &Fs) -> Option<Cause> {
+        match &self.failed {
+            Some(failed) => failed.cause(),
+            None => self.read_failed(fs).then_some(Cause::Other),
+        }
+    }
+
     pub(crate) fn read_failed(&self, fs: &Fs) -> bool {
         match &self.failed {
             Some(failed) => failed.any(),
@@ -858,6 +889,31 @@ mod tests {
         ] {
             assert_eq!(failed.over(source, &range), over, "{source}: {range:?}");
         }
+    }
+
+    #[test]
+    fn a_place_is_bad_only_if_nothing_else_was_said_of_it() {
+        let medium = SourceError::Io(IoCause::Sense {
+            key: SENSE_MEDIUM_ERROR,
+            asc: 0x11,
+            ascq: 0,
+        });
+        let failed = FailedReads::default();
+        assert_eq!(failed.cause(), None);
+        failed.add(0, 0, 512, &medium);
+        failed.add(0, 512, 512, &medium);
+        failed.add(1, 0, 512, &medium);
+        assert_eq!(failed.cause_over(0, &(0..1024)), Some(Cause::Medium));
+        assert_eq!(failed.cause_over(0, &(1024..2048)), None);
+        assert_eq!(failed.cause(), Some(Cause::Medium));
+        // The same place again, before and after it.
+        failed.add(0, 512, 512, &SourceError::Timeout);
+        failed.add(0, 512, 512, &medium);
+        failed.add(1, 0, 512, &SourceError::Gone);
+        assert_eq!(failed.cause_over(0, &(0..512)), Some(Cause::Medium));
+        assert_eq!(failed.cause_over(0, &(0..513)), Some(Cause::Other));
+        assert_eq!(failed.cause_over(1, &(0..1)), Some(Cause::Gone));
+        assert!(failed.cause().is_some_and(|cause| cause != Cause::Medium));
     }
 
     #[test]

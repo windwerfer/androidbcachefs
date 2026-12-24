@@ -451,8 +451,16 @@ Withdrawn: it concerned tooling outside this repository.
 - **The list** (`api::losses`): a byte copy of a disk goes on with the list of the original, as nothing on it differs. A file or folder
   whose inode is lost, asked for by an id from an earlier open before its folder is listed, is `NotFound` and not in the list:
   nothing tells it from a made-up id. The list has only what some app asked for, so always "so far". A file that a later read gave whole stays in it, also
-  if one bad transfer was the reason. How many bytes are missing is not known before D6. It is lost with the process (G29).
+  if one bad transfer was the reason. How many bytes are missing is not in it: the rescue read counts them (D6), nobody asks it yet. It is lost with the process (G29).
   Its memory at the bounds is not measured.
+- **What the rescue read does not give** (plan-damage D6, `Volume::rescue_at`; written, not yet tested, used by nobody yet):
+  - a file whose inode, or the way to it, cannot be read;
+  - the place of an extent that is gone without a trace: only a number for the whole file (`Volume::missing`), which can include
+    space that was only set aside;
+  - a word about wrong bytes in data stored without checksums;
+  - what lies behind a pointer to a bucket used again since: an error, not a gap;
+  - a bad sector of an image file: the system says only EIO, so it is an error. Of a stick it is told by the sense key;
+  - what one bad transfer of a btree node hid, until the volume is closed and opened again.
 - **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
   journal, if its journals take more than 64 MiB (below that `read_entire_journal` opens it; choices, 2026-12-23).
   A journal in which no flush has a good checksum is kept in memory whole, up to 1/128 of the device: not measured.

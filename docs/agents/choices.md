@@ -5,6 +5,30 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session damage-d6 (plan-damage D6)
+
+- **A rescue read is a call of its own,** `Volume::rescue_at`, with a list of gaps that the caller keeps for the file. `read_at` and the
+  open go the way they went.
+- **The smallest unit that can be lost alone** is what one checksum or one compression covers: our program gets such a part of a
+  file whole or not at all, however little of it is asked for. In the test images that is up to 64 KiB of plain and 256 KiB of compressed data.
+  Data with neither is lost block by block (512 bytes there). Data kept in the btree is lost as a whole.
+- **Zeroes only for:** data that is wrong each time it is read (twice, as in D3) or marked as bad or lost by a writer; a bad sector; shared data that the
+  file points to and that is not there; and what lies below a btree node that arrived wrong or is on a bad sector. **Everything else
+  is an error,** also when a bad sector was met beside it, and then nothing is added to the gaps: a device that is gone, a timeout,
+  a refusal, a pointer to a bucket used again since, a missing encryption key, an inode or a snapshot that cannot be read.
+- **Two lists, *lost* and *unknown*.** Below a node that cannot be read there may be data or a hole; nobody can tell, so it is not
+  counted as lost.
+- **The btree is asked before the data,** so that shared data that is not there is never read: a read of it is a reason to repair for the
+  engine, and we only look.
+- **An extent that is gone without a trace** reads as zeroes like a hole. `Volume::missing` gives the difference of the sums for the
+  whole file, a number without a place, and it can have space in it that was only set aside. It is not added to the gaps. None if it cannot be told.
+- **A file that cannot be verified is read as it is,** no gap for that alone. The caller learns the kind from `Volume::doubt`, as at an open.
+  A rescue does not refuse a disk of which an older state may be read (*unread*): whether to offer it is D8's.
+- **The gaps are at most 16,384 ranges for each list,** joined where they touch; beyond that the count says "at least". A byte read twice counts
+  once, so the count does not depend on how or how often an app reads.
+- **A bad sector is not tried again by us:** the USB source did. Work for one call is bounded by the length of the buffer, not by the file's size.
+- **The helpers that damage btree nodes in the damage test are a module now** (`tests/nodes`), used by the rescue test too.
+
 ## 2026-12-24: taken by session s3-fix (the review of S3)
 
 - **Two forms of the report** (the manager's word): the default one leaves out what is on stderr, the messages of the engine and of the USB code,

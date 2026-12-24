@@ -34,6 +34,7 @@ use bcachefs_kernel::util::vstructs::Validated;
 
 mod damage;
 mod read;
+mod rescue;
 mod trust;
 
 use damage::{Before, FailedReads, Mark, Watch};
@@ -43,6 +44,7 @@ use bcachefs_kernel::os::block_source::SourceError;
 pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 pub use damage::{Damage, Origin, Sign, State};
 pub use read::MAX_IO_SIZE;
+pub use rescue::{Gaps, Ranges};
 pub use trust::{Doubt, DoubtKind};
 
 /// Why a call failed, as far as what is done about it differs.
@@ -785,16 +787,19 @@ impl Volume {
     /// once more: it is damaged if it is wrong again, else the second answer counts, that the device is
     /// gone among them. How often the engine read it before does not matter.
     fn read_piece(&mut self, inum: SubvolInum, bi: &InodeUnpacked, p: Piece) -> Result<()> {
-        twice(|| {
-            self.look();
-            let begin = self.begin();
-            let read = read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len]);
-            self.look();
-            read.map_err(|e| {
-                let watch = self.watch.borrow();
-                let device = watch.failed().and_then(|f| f.since(begin));
-                e.met(watch.data_damaged_since(begin), device)
-            })
+        twice(|| self.read_once(inum, bi, p))
+    }
+
+    /// [`Self::read_piece`], once.
+    fn read_once(&mut self, inum: SubvolInum, bi: &InodeUnpacked, p: Piece) -> Result<()> {
+        self.look();
+        let begin = self.begin();
+        let read = read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len]);
+        self.look();
+        read.map_err(|e| {
+            let watch = self.watch.borrow();
+            let device = watch.failed().and_then(|f| f.since(begin));
+            e.met(watch.data_damaged_since(begin), device)
         })
     }
 
