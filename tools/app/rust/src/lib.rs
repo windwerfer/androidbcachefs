@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod error;
+mod foreign;
 pub mod id;
 mod jni;
 pub mod losses;

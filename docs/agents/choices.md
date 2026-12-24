@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session goal6-s2 (plan-goal6 S2)
+
+- **Also named: BitLocker and LUKS.** A BitLocker stick has a boot sector much like FAT's, and an encrypted disk should not
+  be called unknown if six or eight bytes tell.
+- **Not named:** ISO 9660, UDF, plain HFS, ReFS, swap, LVM, RAID and others: "not known to this app". A stick written from an
+  installer image mostly has a partition table too, and that is named. ext2, ext3 and ext4 get one name, as do FAT12, FAT16 and FAT32.
+- **Several marks, several names,** where the bytes do not tell which is current (the rules: plan-goal6 4.2). No date or guess.
+- **Two fixed reads,** 8 KiB at 0 and 512 bytes at 64 KiB. Checksums are not checked and places the disk names are not read, so the
+  text says "looks like".
+- **A disk with bcachefs's mark in the superblock or its layout** keeps the engine's error, whatever else is on it.
+- **The name is part of the error's message,** so it shows in the existing "Last failure" line and in the log; `state.rs` is unchanged.
+
 ## 2026-12-24: taken by session d4-fix (the review of D4, G38)
 
 - **A disk's list goes by the superblock's internal UUID too** (the manager's word): the one the format makes and nobody changes, beside the

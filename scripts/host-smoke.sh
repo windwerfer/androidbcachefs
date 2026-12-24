@@ -11,7 +11,8 @@
 # 4096-byte blocks (plan-goal5 S3: tools/usb-sim's simulated device, SCSI over Bulk-Only Transport,
 # the commands on the read-only allow-list); the stick gone mid-walk, a clean error; a walk through
 # faults it recovers from, the same tree. Copies with one bit flipped in a btree node, or a node
-# that cannot be read, which must not be read wrong without that known. Exits non-zero on any failure.
+# that cannot be read, which must not be read wrong without that known. Disks without bcachefs, which the
+# app must name. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
@@ -374,6 +375,19 @@ if ( "$BCACHEFS" recovery-pass --set check_extents "$STATE/check-due.img" &&
 else
   tail -n 20 "$STATE_LOG" | sed 's/^/  state: /'
   problem "state: the app said the wrong state of a disk (log $STATE_LOG)"
+fi
+
+# What the app says of a disk without bcachefs (tools/app/rust/tests/foreign.rs, plan-goal6 S2): disks the
+# test makes in memory, also as USB sticks of 512- and 4096-byte blocks, are named; a failed read is told as
+# that; and the smoke image with the marks of others in front opens as before.
+FOREIGN_LOG=$ABFS/images/foreign.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release -p abfs-app --test foreign -- --include-ignored --nocapture) \
+    > "$FOREIGN_LOG" 2>&1 && grep -qa '^test result: ok. 2 passed' "$FOREIGN_LOG"; then
+  grep -aoE 'foreign: [^:]*: ok.*' "$FOREIGN_LOG" | sed 's/^/host-smoke: /'
+else
+  tail -n 20 "$FOREIGN_LOG" | sed 's/^/  foreign: /'
+  problem "foreign: a disk without bcachefs was not named, or one with it was (log $FOREIGN_LOG)"
 fi
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic

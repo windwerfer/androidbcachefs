@@ -324,6 +324,8 @@ Withdrawn: it concerned tooling outside this repository.
   whole-disk sticks only, E6).
 - A source is read from byte 0 as one filesystem. A stick with an MBR or GPT and bcachefs in a
   partition is not found. Needs read-only MBR and GPT parsing as a source over a byte range.
+- Since 2026-12-24 the app says that such a stick has a partition table and that this version reads only disks
+  without one ([plan-goal6](agents/plan-goal6.md) 4.2). It does not look into the partitions.
 
 ## G28: only LUN 0 of a USB device
 - **Status:** open (plan-goal5 2.1).

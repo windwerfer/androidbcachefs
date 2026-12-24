@@ -17,6 +17,7 @@ use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
 use crate::error::{AppError, Kind, Result, source_kind};
+use crate::foreign;
 use crate::id::{DocId, uuid_text};
 use crate::losses::{Entry as Loss, Key, Lists, What, locked as lists_of};
 use crate::mime;
@@ -781,7 +782,8 @@ impl Registry {
     /// The filesystem on @dev, named @device in its root's summary, opened read-only and
     /// registered; its root id. An encrypted one is registered locked, without an open.
     pub fn open(&mut self, dev: NamedSource, device: &str) -> std::result::Result<String, Refused> {
-        let sb = abfs_fs_read::read_super(&dev).map_err(|e| AppError::fs(&e, Kind::Io))?;
+        let sb = abfs_fs_read::read_super(&dev)
+            .map_err(|e| foreign::refusal(dev.source.as_ref(), device, &e))?;
         let root_id = uuid_text(&sb.uuid);
         if self.volumes.iter().any(|v| v.uuid == sb.uuid) {
             return Err(AppError::new(

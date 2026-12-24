@@ -1,6 +1,6 @@
 # Plan goal 6: a minimal GUI
 
-> **Status:** plan; S1 is built (2026-12-24), without the open option `errors`; the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
+> **Status:** plan; S1 and S2 are built (2026-12-24); the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
 > **Pin:** `66f0d49` · **Gaps:** G15, G16, G17, G21, G22, G27, G29, G30, G35 ([gaps](../gaps.md)) ·
 > **Contracts:** [jni-boundary](../contracts/jni-boundary.md),
 > [documents-provider](../contracts/documents-provider.md),
@@ -169,24 +169,45 @@ error). So the word on the screen is not "clean" alone.
 
 ### 4.2 Naming what else is on the stick
 
-**Is it small? Yes, as detection only.** One function in Rust over the existing block source, called when
-no bcachefs superblock is found. It reads the first sectors and compares fixed marks:
+**Built in S2** (2026-12-24), as detection only: `tools/app/rust/src/foreign.rs`, called when no bcachefs
+superblock can be read. It reads the first 8 KiB and 512 bytes at 64 KiB through the block source and compares fixed
+marks; no number from the disk is used as a place to read. A failed read is told as that, never as "not known".
+A disk whose superblock or layout has bcachefs's mark keeps the engine's error.
 
-| Found | How |
-|---|---|
-| NTFS, exFAT | the name at byte 3 of the boot sector |
-| FAT32, if the owner wants it (Q5) | the name at byte 82 of the boot sector |
-| MBR | the mark 55 AA at byte 510 and plausible entries; a FAT, NTFS or exFAT boot sector has the same mark, so those are tested first |
-| GPT | `EFI PART` in block 1, for 512 and 4096-byte blocks |
-| inside a partition | the boot sector or bcachefs superblock at the start of each partition, at most the 4 MBR entries or the first 16 of a GPT |
+| Found | The marks (bytes from the start; numbers little-endian unless said) | Written down in |
+|---|---|---|
+| NTFS | `NTFS` and four spaces at 3; 512 to 4096 bytes a sector at 11 | Linux `fs/ntfs3/super.c` (55 AA is not required there); util-linux `ntfs.c` |
+| exFAT | `EXFAT` and three spaces at 3; 53 zero bytes at 11; 55 AA at 510 | Linux `fs/exfat/exfat_raw.h`; util-linux `exfat.c` |
+| FAT12, FAT16, FAT32 | plausible sector and cluster size, reserved sectors, number of tables and medium at 11, 13, 14, 16 and 21; and its name at 54 or 82, or 55 AA at 510 without the name of JFS or HPFS at 54 | util-linux `vfat.c` |
+| BitLocker | `-FVE-FS-` at 3; or `MSWIN4.1` at 3 and one of its two identifiers at 424 | util-linux `bitlocker.c`; libbde, *BitLocker Drive Encryption (BDE) format* |
+| LUKS | `LUKS` BA BE at 0, version 1 or 2 at 6 (big-endian) | util-linux `luks.c`; cryptsetup `lib/luks2/luks2.h` |
+| XFS | `XFSB` at 0 | Linux `fs/xfs/libxfs/xfs_format.h` |
+| APFS | `NXSB` at 32, blocks of 4096 to 65536 bytes at 36 | util-linux `apfs.c`; linux-apfs-rw `apfs_raw.h` |
+| HFS+ | `H+` or `HX` at 1024, version 4 or 5 at 1026 (big-endian) | Linux `fs/hfsplus/hfsplus_raw.h` |
+| ext2, ext3, ext4 | 53 EF at 1080; plausible block size, blocks and inodes a group at 1048, 1056 and 1064 | Linux `fs/ext4/ext4.h` |
+| F2FS | 10 20 F5 F2 at 1024 | Linux `include/linux/f2fs_fs.h`, `include/uapi/linux/magic.h` |
+| btrfs | `_BHRfS_M` at 64 KiB + 64 | Linux `include/uapi/linux/btrfs_tree.h`, `fs/btrfs/fs.h` |
+| MBR | 55 AA at 510; the first byte of all four entries (at 446, 16 bytes each) 0 or 80; one entry with a type, a length and a start after sector 0 and on the disk | Linux `block/partitions/msdos.c`; util-linux `dos.c` |
+| GPT | such an MBR with an entry of type EE; `EFI PART` at 512 or 4096 | Linux `block/partitions/efi.c`, `efi.h`; util-linux `gpt.c` |
 
-The last row matters: a stick sold as exFAT normally has a partition table, so without it the app would
-only say "partition table". It also lets the app say "bcachefs in a partition: this version reads whole-disk
-sticks only" (G27). Extended partitions are not followed. All numbers from the disk are untrusted: bounded
-reads, no panic. The marks are to be checked against the published formats in S2.
+Read there: Linux v6.16, util-linux v2.41 (`libblkid/src/superblocks/` and `partitions/`), cryptsetup v2.7.5.
 
-Today the user sees `invalid_sb_layout at sb/io.rs:477` for such a stick. The error kind stays
-`Unsupported`; no contract changes.
+**If several match:**
+
+1. A GPT with its header wins over whatever the first sector names: a partitioning program may keep the first 440
+   bytes of what was there. A header without the EE entry in the MBR is a leftover and not named.
+2. BitLocker before FAT, then NTFS, exFAT, FAT: at most one of them. Their 55 AA alone is no partition table; the
+   entries decide. An entry from sector 0 on, as `mkfs.fat --mbr` writes, is none.
+3. A partition table wins over LUKS, XFS and APFS, which write the whole first sector when they are made.
+4. Where the bytes do not tell (a FAT, exFAT or NTFS boot sector with a real table in it; marks at 1024 or 64 KiB beside
+   something in the first sector), all are named, and that some may be left from an earlier use.
+
+Everything else, an encrypted disk without a mark among it, is "not known to this app". No text speaks of damage or of formatting.
+**Not built:** looking into partitions, which the first version of this plan had here. Tables are named, not followed (G27).
+
+Before S2 the user saw `invalid_sb_layout at sb/io.rs:477` for such a stick, with the kind `Io`. It is `Unsupported` now, as
+[jni-boundary](../contracts/jni-boundary.md) has it for a device this version does not read; Java gets the same exception as
+before. No contract changes.
 
 ### 4.3 Exporting the log and the errors
 
@@ -245,7 +266,7 @@ and need no egui.
 | # | Builds | Checked | Gate beside those |
 |---|---|---|---|
 | S1, **done 2026-12-24** but for the open option `errors` (G39) | the states of 4.1 in `fs-read` and the registry; the snapshot; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
-| S2 | naming NTFS, exFAT, MBR, GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
+| S2, **done 2026-12-24** | naming other file systems, encryption, MBR and GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
 | S3 | the log kept in memory, the report text (4.3) | host: size limit, cut lines, the report of a damaged image | `scripts/host-smoke.sh`, extended |
 | S4 | egui 0.34.3 in the lock, the stricter licence checks (section 2), both screens in Rust | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
 | S5 | the contract text (Q2), `UiView`, the boundary calls, the renderer, the fallback; Back, insets, dark mode, rotation | build only: exports, `libEGL.so`, Android lint | `scripts/android-build.sh`, extended |
