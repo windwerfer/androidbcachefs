@@ -7,6 +7,7 @@ use std::ffi::CString;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
@@ -24,6 +25,9 @@ use crate::state::{Failure, Snapshot};
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
 static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
 
+/// The option "Open unverified files too": of the app, not of a disk, and gone with the process.
+static UNVERIFIED_TOO: AtomicBool = AtomicBool::new(false);
+
 thread_local! {
     /// The open volumes: used on the engine thread only.
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::new(Arc::clone(&LISTS)));
@@ -36,6 +40,7 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     closed: Vec::new(),
     failure: None,
     stopped: None,
+    unverified_too: false,
 });
 
 fn shown() -> MutexGuard<'static, Snapshot> {
@@ -209,8 +214,8 @@ pub fn damage(root_id: String) -> Result<Damage> {
 }
 
 /// What speaks against the document @id, a file or a folder, without opening it: None if it can be
-/// trusted as far as is known without reading its data. A file with a doubt does not [`open`], a
-/// folder still lists. For Rust only, as [`damage`].
+/// trusted as far as is known without reading its data. A file with a doubt does not [`open`], unless
+/// [`set_unverified_too`] lets it; a folder still lists. For Rust only, as [`damage`].
 pub fn doubt(id: String) -> Result<Option<Doubt>> {
     on_engine(move |r| r.doubt(&id))
 }
@@ -248,12 +253,28 @@ pub fn check_mode(mode: &str) -> Result<()> {
     }
 }
 
+/// The option "Open unverified files too" (plan-damage D12), off when the process starts. While it is @on,
+/// a file that would be refused as `Unverified` opens under its own name, unless a read of its disk failed
+/// since the disk was opened; one that is `Damaged` or `Unread` never does. [`doubt`], the counts and
+/// [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on the engine
+/// thread, and its handle stays with that until its release. Waits for no engine call; any thread may call
+/// it. For Rust only, as [`damage`]; [`ABOUT_UNVERIFIED_TOO`](crate::state::ABOUT_UNVERIFIED_TOO) is its text.
+pub fn set_unverified_too(on: bool) {
+    if UNVERIFIED_TOO.swap(on, Ordering::SeqCst) != on {
+        let is = if on { "on" } else { "off" };
+        log(
+            Priority::Info,
+            &format!("the option to open unverified files too: {is}"),
+        );
+    }
+}
+
 /// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
 /// and [`release`], and its size. One that cannot be trusted ([`doubt`]) is refused as `Damaged`,
-/// `Unverified` or `Unread`: no handle, no byte.
+/// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
-    on_engine(move |r| r.open_document(&id))
+    on_engine(move |r| r.open_document(&id, UNVERIFIED_TOO.load(Ordering::SeqCst)))
 }
 
 /// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
@@ -273,11 +294,12 @@ pub fn snapshot() -> Snapshot {
     let stopped = poisoned().map(|first| Stopped::Poisoned(first.clone()).unnamed());
     Snapshot {
         stopped,
+        unverified_too: UNVERIFIED_TOO.load(Ordering::SeqCst),
         ..shown().clone()
     }
 }
 
-/// The files and folders refused or not completely read so far, of the disk whose
+/// The files and folders refused, not completely read or not verified so far, of the disk whose
 /// [`Listed`](crate::losses::Listed) in the [`snapshot`] names @list: open, gone or closed. None if that
 /// list is no longer kept. Waits for no engine call, as [`snapshot`].
 pub fn losses(list: u64) -> Option<Losses> {
@@ -328,6 +350,17 @@ mod tests {
         }
         for good in ["smoke.img", "..img", "a b.img"] {
             check_image_name(good).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_option_is_off_until_it_is_set_and_shown_as_it_is() {
+        assert!(!snapshot().unverified_too, "off when the process starts");
+        for on in [true, true, false] {
+            std::thread::spawn(move || set_unverified_too(on))
+                .join()
+                .expect("set by another thread");
+            assert_eq!(snapshot().unverified_too, on);
         }
     }
 

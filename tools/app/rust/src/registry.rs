@@ -156,6 +156,44 @@ fn is_loss(kind: Kind) -> bool {
     )
 }
 
+/// Whether the option "Open unverified files too" gives out a file with a doubt of @kind, @failed being how
+/// many reads of its disk failed since the open: none may have, as then a part of the file may be unread
+/// too, which the worse kind hides.
+fn admits(kind: DoubtKind, failed: u64) -> bool {
+    kind == DoubtKind::Unverified && failed == 0
+}
+
+/// A regular file that an open gives out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Given {
+    file: SubvolInum,
+    size: u64,
+    /// What speaks against it, if it is given out all the same ([`admits`]).
+    doubted: Option<AppError>,
+}
+
+/// @file (its inode and size) as an open gives it out, @doubted being what speaks against it: that is why
+/// it is refused, also if there is no such file, unless it is @admitted.
+fn given(
+    file: Result<(SubvolInum, u64)>,
+    doubted: Option<AppError>,
+    admitted: bool,
+) -> Result<Given> {
+    match (file, doubted) {
+        (Ok((file, size)), None) => Ok(Given {
+            file,
+            size,
+            doubted: None,
+        }),
+        (Ok((file, size)), Some(e)) if admitted => Ok(Given {
+            file,
+            size,
+            doubted: Some(e),
+        }),
+        (_, Some(e)) | (Err(e), None) => Err(e),
+    }
+}
+
 /// What a symlink resolved to (`resolve`).
 #[derive(Debug, Clone, Default)]
 struct Link {
@@ -629,18 +667,24 @@ impl Open {
         Ok(worst)
     }
 
-    /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted; that comes
-    /// first, as damage may be why it is not a file.
+    /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted, or with
+    /// @unverified_too if not even that option [`admits`] it; that comes first, as damage may be why it is
+    /// not a file.
     fn trusted_file(
         &mut self,
         inum: SubvolInum,
         shown: Result<Option<(SubvolInum, Stat)>>,
-    ) -> Result<(SubvolInum, u64)> {
+        unverified_too: bool,
+    ) -> Result<Given> {
         let file = shown.and_then(|shown| self.regular(inum, shown));
-        match self.doubt(inum)? {
-            Some(doubt) => Err(AppError::doubted(&self.doc_id(inum), &doubt)),
-            None => file,
-        }
+        let doubt = self.doubt(inum)?;
+        let admitted = unverified_too && doubt.as_ref().is_some_and(|d| self.admits(d));
+        let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
+        given(file, doubted, admitted)
+    }
+
+    fn admits(&self, doubt: &Doubt) -> bool {
+        admits(doubt.kind, self.failed_reads().0)
     }
 
     /// The regular file @inum names (itself or a symlink's target) and its size.
@@ -725,6 +769,8 @@ struct Handle {
     path: Option<String>,
     /// [`Volume::errors`] just before the file was last judged.
     judged: u64,
+    /// The option "Open unverified files too" as it was at the open: it stays that of the handle.
+    unverified_too: bool,
 }
 
 /// A document opened: its handle for `read` and `release`, and its size.
@@ -964,22 +1010,27 @@ impl Registry {
         self.on(id, Open::doubt)
     }
 
-    /// The regular file @id opened, if it can be trusted: a new handle, bound to this open of its
-    /// volume, and its size.
-    pub fn open_document(&mut self, id: &str) -> Result<Opened> {
+    /// The regular file @id opened, if it can be trusted, or with @unverified_too also if it only cannot
+    /// be verified ([`admits`]): a new handle, bound to this open of its volume, and its size. In the list
+    /// it is either way.
+    pub fn open_document(&mut self, id: &str, unverified_too: bool) -> Result<Opened> {
         let mut asked = None;
         let opened = self.on(id, |open, inum| {
             let judged = open.vol()?.errors();
             let shown = open.shown(inum);
             let may_be_file = open.may_be_file(inum, &shown);
-            let opened = open.trusted_file(inum, shown);
-            if let Err(e) = &opened
+            let opened = open.trusted_file(inum, shown, unverified_too);
+            let doubted = match &opened {
+                Ok(given) => given.doubted.clone(),
+                Err(e) => Some(e.clone()),
+            };
+            if let Some(e) = doubted
                 && may_be_file
             {
                 let file = open.refused_file(inum, e.kind);
-                asked = Some((open.list, file, path(&open.known, file)));
+                asked = Some((open.list, file, path(&open.known, file), e));
             }
-            let (file, size) = opened?;
+            let Given { file, size, .. } = opened?;
             Ok((
                 Handle {
                     serial: open.serial,
@@ -988,14 +1039,13 @@ impl Registry {
                     file,
                     path: path(&open.known, file),
                     judged,
+                    unverified_too,
                 },
                 size,
             ))
         });
-        if let Err(e) = &opened
-            && let Some((list, file, path)) = asked
-        {
-            self.refused(list, file, path, e);
+        if let Some((list, file, path, doubted)) = asked {
+            self.doubted(list, file, path, opened.as_ref().err().unwrap_or(&doubted));
         }
         let (opened, size) = opened?;
         self.last_handle += 1;
@@ -1004,8 +1054,9 @@ impl Registry {
         Ok(Opened { handle, size })
     }
 
-    /// The open of @file at @path refused with @e, in the list @list if the file is lost by it.
-    fn refused(&self, list: u64, file: SubvolInum, path: Option<String>, e: &AppError) {
+    /// The open of @file at @path refused with @e, or given out in spite of it: in the list @list if the
+    /// file is one for it.
+    fn doubted(&self, list: u64, file: SubvolInum, path: Option<String>, e: &AppError) {
         if is_loss(e.kind) {
             lists_of(&self.lists).add(list, Loss::new(What::File, file, path, e));
         }
@@ -1023,21 +1074,33 @@ impl Registry {
     /// `NotFound` for a handle not open; `Gone` once the volume it was opened on has closed,
     /// whatever has been opened since. If the engine met an error since the file was judged, in this
     /// read too, it is judged again before the bytes are given out: what was sound in memory may have
-    /// been read again, and badly. While it cannot be trusted every read is refused. A file
-    /// of which a read failed, whatever the reason, is in the list: it was not completely read.
+    /// been read again, and badly. While it cannot be trusted every read is refused, but for one that the
+    /// option its handle was opened with [`admits`]. A file of which a read failed, whatever the reason, is
+    /// in the list: it was not completely read. So is one found doubtful and given out.
     pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
         let h = self.handles.get(&handle).cloned();
         let h = h.ok_or_else(|| not_open(handle))?;
         let read = self.read_open(handle, &h, offset, len);
-        if let Err(e) = &read {
+        let doubted = match &read {
+            Ok((_, doubted)) => doubted.as_ref(),
+            Err(e) => Some(e),
+        };
+        if let Some(e) = doubted {
             let loss = Loss::new(What::File, h.file, h.path, e);
             lists_of(&self.lists).add(h.list, loss);
         }
-        read
+        read.map(|(buf, _)| buf)
     }
 
-    /// As [`Self::read`], @handle being @h.
-    fn read_open(&mut self, handle: u64, h: &Handle, offset: u64, len: usize) -> Result<Vec<u8>> {
+    /// As [`Self::read`], @handle being @h; and what was found to speak against the file, if the bytes are
+    /// given out all the same.
+    fn read_open(
+        &mut self,
+        handle: u64,
+        h: &Handle,
+        offset: u64,
+        len: usize,
+    ) -> Result<(Vec<u8>, Option<AppError>)> {
         let i = self
             .volumes
             .iter()
@@ -1048,7 +1111,7 @@ impl Registry {
                     format!("handle {handle}: its volume was closed; open the document again"),
                 )
             })?;
-        let (buf, judged) = self.on_volume(i, h.inum, |open, inum| {
+        let (buf, judged, doubted) = self.on_volume(i, h.inum, |open, inum| {
             let (file, _) = open.file(inum)?;
             let mut buf = vec![0; len];
             let vol = open.vol()?;
@@ -1057,17 +1120,22 @@ impl Registry {
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
             buf.truncate(n);
             let errors = vol.errors();
+            let mut doubted = None;
             if errors != h.judged
                 && let Some(doubt) = vol.doubt(file).map_err(|e| AppError::fs(&e, Kind::Io))?
             {
-                return Err(AppError::doubted(&open.doc_id(inum), &doubt));
+                let e = AppError::doubted(&open.doc_id(inum), &doubt);
+                if !(h.unverified_too && open.admits(&doubt)) {
+                    return Err(e);
+                }
+                doubted = Some(e);
             }
-            Ok((buf, errors))
+            Ok((buf, errors, doubted))
         })?;
         if let Some(h) = self.handles.get_mut(&handle) {
             h.judged = judged;
         }
-        Ok(buf)
+        Ok((buf, doubted))
     }
 
     /// Every volume as it is now, for the [`crate::state::Snapshot`].
@@ -1359,7 +1427,10 @@ mod tests {
         let (mut r, source, id) = one_volume(false);
         let inside = id.replace(":4096", ":4097");
         assert_eq!(r.document(&inside).unwrap_err().kind, Kind::KeyNeeded);
-        assert_eq!(r.open_document(&inside).unwrap_err().kind, Kind::KeyNeeded);
+        for unverified_too in [false, true] {
+            let e = r.open_document(&inside, unverified_too).unwrap_err();
+            assert_eq!(e.kind, Kind::KeyNeeded);
+        }
         assert!(r.handles.is_empty(), "no handle for a failed open");
         assert!(r.children(&id).unwrap().is_empty());
         assert_eq!(source.reads.load(Ordering::Relaxed), 0, "not probed");
@@ -1391,6 +1462,7 @@ mod tests {
                 file: ino(4097),
                 path: Some("/f".into()),
                 judged: 0,
+                unverified_too: false,
             },
         );
         assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::KeyNeeded, "open");
@@ -1451,7 +1523,7 @@ mod tests {
         let (r, ..) = one_volume(false);
         let refuse = |inum, kind| {
             let e = AppError::new(kind, "failed");
-            r.refused(1, ino(inum), None, &e);
+            r.doubted(1, ino(inum), None, &e);
         };
         for (inum, kind) in [
             (1, Kind::Gone),
@@ -1469,6 +1541,39 @@ mod tests {
         assert_eq!(kinds, [Kind::Damaged, Kind::Unverified, Kind::Timeout]);
         let listed = r.disks().remove(0).listed.unwrap();
         assert_eq!(listed.counts, losses(&r).counts);
+    }
+
+    #[test]
+    fn the_option_admits_only_unverified_files_of_a_disk_without_failed_reads() {
+        for (kind, admitted) in [
+            (DoubtKind::Damaged, false),
+            (DoubtKind::Unverified, true),
+            (DoubtKind::Unread, false),
+        ] {
+            assert_eq!(admits(kind, 0), admitted, "{kind:?}");
+            assert!(!admits(kind, 1), "{kind:?}, a read failed");
+        }
+    }
+
+    #[test]
+    fn a_doubt_refuses_a_file_unless_it_is_admitted_and_then_stays_known() {
+        let file = (ino(4), 5);
+        let doubted = AppError::new(Kind::Unverified, "doubted");
+        let none = AppError::new(Kind::NotFound, "none");
+        let sound = given(Ok(file), None, false).unwrap();
+        assert_eq!((sound.file, sound.size), file);
+        assert_eq!(sound.doubted, None);
+        let refused = given(Ok(file), Some(doubted.clone()), false);
+        assert_eq!(refused, Err(doubted.clone()));
+        let admitted = given(Ok(file), Some(doubted.clone()), true).unwrap();
+        assert_eq!((admitted.file, admitted.size), file);
+        assert_eq!(admitted.doubted, Some(doubted.clone()));
+        // No file: refused for the same reason with the option and without.
+        for admitted in [false, true] {
+            let e = given(Err(none.clone()), Some(doubted.clone()), admitted).unwrap_err();
+            assert_eq!(e, doubted);
+            assert_eq!(given(Err(none.clone()), None, admitted), Err(none.clone()));
+        }
     }
 
     #[test]

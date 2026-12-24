@@ -5,6 +5,26 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session damage-d12 (plan-damage D12)
+
+- **The option "Open unverified files too" is in memory only** (the manager's word), of the app and not of a disk, so it is off again after
+  the process ends: there is no settings screen yet that could keep it. `api::set_unverified_too`, for Rust only; the snapshot has its state.
+- **What it changes: opening a file, also through a symlink.** Nothing else is refused as "cannot be verified": folders list
+  without it, and what a listing leaves out stays left out. A folder is no file, so opening it as one fails as before.
+- **It does not apply to a disk of which a read failed since it was opened,** whatever failed, until the disk is opened again. The worse of
+  two kinds is told, so *unverified* can hide that something else on the way was not read. The price: one bad sector in one
+  file ends the option for that disk. The refusal says `Unverified`, as without the option.
+- **Decided at the open.** The option is looked at when the open begins on the engine thread, and the handle keeps it until its release: a copy
+  that runs goes on after a switch-off, and new opens are refused. An app that opens the file again for each read gets an
+  error in the middle. A handle opened while it was off stays refused if its file becomes doubtful, also after a switch-on.
+- **What the registry remembers does not depend on it** (names, symlinks, folders that miss entries), so a switch empties nothing.
+- **Counted and listed as without it,** when the file is opened; also a file that becomes doubtful while such a handle reads it. An error
+  in its data then makes the same entry a damaged one.
+- **A half-done insert or collapse stays *damaged*,** also when the node that notes it is marked. If the note itself cannot be found, the
+  file is *unverified* and opens with the option ([gaps](../gaps.md) G38).
+- **No lock:** one atomic value. The switch does not wait for the engine, so a screen may call it.
+- **The words** are `state::ABOUT_UNVERIFIED_TOO`, one text, with the three kinds of place in the index and without a number.
+
 ## 2026-12-24: taken by session damage-d6 (plan-damage D6)
 
 - **A rescue read is a call of its own,** `Volume::rescue_at`, with a list of gaps that the caller keeps for the file. `read_at` and the

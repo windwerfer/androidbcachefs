@@ -7,6 +7,12 @@ use abfs_fs_read::{Damage, Origin, State as Known};
 
 use crate::losses::Listed;
 
+/// What the option "Open unverified files too" means, for beside its switch. It names the kinds of place in
+/// the disk's index that may be damaged, and no number: none is known for a user's disk.
+pub const ABOUT_UNVERIFIED_TOO: &str = "Files that cannot be verified: a damaged place in the disk's index \
+    leads to them, where it keeps names and folders, sizes and dates, or where the data is. Most of these \
+    files are probably fine, a few may be wrong. Files known to be damaged still do not open.";
+
 /// What is known of a disk's damage. The later one wins if several are true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiskState {
@@ -159,6 +165,8 @@ pub struct Snapshot {
     pub failure: Option<Failure>,
     /// Why no call runs any more, until the app starts again.
     pub stopped: Option<String>,
+    /// The option "Open unverified files too" ([`crate::api::set_unverified_too`]). Not in the text.
+    pub unverified_too: bool,
 }
 
 impl Snapshot {
@@ -209,6 +217,30 @@ impl Snapshot {
 mod tests {
     use super::*;
     use crate::losses::{Count, Counts};
+
+    #[test]
+    fn the_option_is_explained_without_a_promise_or_a_number() {
+        let text = ABOUT_UNVERIFIED_TOO;
+        for part in [
+            "index",
+            "probably fine",
+            "a few may be wrong",
+            "damaged still",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains(|c: char| c.is_ascii_digit()), "{text}");
+        assert!(!text.contains("  ") && !text.contains('\n'), "{text}");
+        let on = Snapshot {
+            unverified_too: true,
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            on.text(),
+            Snapshot::default().text(),
+            "no place on a screen"
+        );
+    }
 
     #[test]
     fn known_damage_wins_then_a_failed_read_then_a_check_that_is_due() {

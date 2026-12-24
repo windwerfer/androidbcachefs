@@ -36,6 +36,10 @@
 //! The state of the disk, which the screen shows, follows each such refusal, and what a locked disk
 //! says of itself is its state too. The option `errors` that a disk has stored changes no answer.
 //!
+//! With the option "Open unverified files too" (plan-damage D12) a file that only cannot be verified is
+//! given out as it was written, and is in the list as without it; a damaged one, and any of a disk of which
+//! a read failed, is refused as before. A handle keeps the option it was opened with.
+//!
 //! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
 //! back the files below. A size change that its writer did not finish is made by the engine on copies
@@ -2149,6 +2153,193 @@ fn check_by_id(image: &Path, bytes: &[u8], nodes: &[Node]) {
     println!("damage: by id: ok: a symlink refused before any listing is listed as a file is");
 }
 
+/// The option "Open unverified files too", on as long as this lives.
+struct UnverifiedToo;
+
+impl UnverifiedToo {
+    fn on() -> UnverifiedToo {
+        api::set_unverified_too(true);
+        UnverifiedToo
+    }
+}
+
+impl Drop for UnverifiedToo {
+    fn drop(&mut self) {
+        api::set_unverified_too(false);
+    }
+}
+
+/// The option "Open unverified files too" on each of the images @small: what it gives out, and what not.
+fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
+    const FILE: &str = "random-1m.bin";
+    const HELLO: &str = "hello.txt";
+    let mut nr_damaged = 0;
+    for (image, reads) in small {
+        let bytes = std::fs::read(image).unwrap();
+        let nodes = nodes(&bytes, reads);
+        let tree = image.parent().unwrap().join("tree");
+        let [want, hello_want] = [FILE, HELLO].map(|f| std::fs::read(tree.join(f)).unwrap());
+        let marked = |btree: Btree| -> Vec<Patch> {
+            let of = nodes.iter().filter(|n| n.btree == btree);
+            of.flat_map(|n| csum_only(&bytes, n).faults.patches)
+                .collect()
+        };
+        let shown = Shown::open(image, Faults::default());
+        let [file, hello, link, folder] =
+            [FILE, HELLO, &LINK[1..], "nested"].map(|path| shown.id(path));
+        let inum = shown.inum(FILE);
+        let before = shown.reads.lock().unwrap().len();
+        assert!(shown.read(&file).unwrap() == want);
+        let is_node = |at: &u64| nodes.iter().any(|n| n.at as u64 == *at);
+        let read = shown.reads.lock().unwrap()[before..].to_vec();
+        let data = read.into_iter().find(|at| !is_node(at)).expect("its data");
+        shown.close();
+
+        for btree in BTREES {
+            check_same_list(
+                image,
+                marked(btree),
+                &folder,
+                &[(&file, &want), (&link, &hello_want)],
+            );
+        }
+        let marked = marked(Btree::inodes);
+        check_switched(image, &marked, &file, &want);
+
+        // Damaged, by itself and with the node on the way marked too.
+        let gone = extent_gone(&bytes, &nodes, inum);
+        let lost = Some(extents_lost(&bytes, &nodes, inum)).filter(|lost| !lost.is_empty());
+        for patches in gone.into_iter().chain(lost) {
+            nr_damaged += 1;
+            for more in [Vec::new(), marked.clone()] {
+                let patches = [patches.clone(), more].concat();
+                for on in [false, true] {
+                    let _option = on.then(UnverifiedToo::on);
+                    let shown = open_own(image, patches.clone(), Vec::new());
+                    let e = shown.read(&file).unwrap_err();
+                    assert_eq!(e.kind, Kind::Damaged, "on: {on}: {e}");
+                    if on {
+                        assert!(shown.read(&hello).unwrap() == hello_want);
+                    }
+                    shown.close();
+                }
+            }
+        }
+
+        let _option = UnverifiedToo::on();
+        let list = || listed_of(api::snapshot().disks[0].listed);
+        let is = |kind| [(What::File, kind, Some(format!("/{FILE}")))];
+        // Its data wrong too: no wrong byte, and from then on it is a damaged file.
+        let wrong = (data, vec![bytes[data as usize] ^ 1]);
+        let shown = open_own(image, [marked.clone(), vec![wrong]].concat(), Vec::new());
+        shown.list(&shown.top()).unwrap();
+        let opened = api::open(file.clone(), "r").unwrap();
+        assert_eq!(list(), is(Kind::Unverified));
+        let e = shown.read(&file).unwrap_err();
+        assert_eq!(e.kind, Kind::Damaged, "{e}");
+        assert_eq!(list(), is(Kind::Damaged));
+        api::release(opened.handle).unwrap();
+        shown.close();
+
+        // Once a read of the disk failed, nothing unverified is given out any more.
+        let shown = open_own(image, marked.clone(), vec![data]);
+        let opened = api::open(hello.clone(), "r").unwrap();
+        assert!(api::read(opened.handle, 0, READ_SIZE).unwrap() == hello_want);
+        let e = shown.read(&file).unwrap_err();
+        assert_eq!(e.kind, Kind::Io, "{e}");
+        let e = api::open(hello, "r").unwrap_err();
+        assert_eq!(e.kind, Kind::Unverified, "{e}");
+        let e = api::read(opened.handle, 0, READ_SIZE).unwrap_err();
+        assert_eq!(e.kind, Kind::Unverified, "{e}");
+        api::release(opened.handle).unwrap();
+        shown.close();
+
+        // The same if what cannot be read is on the way to the file, and the mark is told in its place.
+        for node in leaves(&nodes, Btree::extents) {
+            let faults = Faults {
+                patches: marked.clone(),
+                bad: vec![node.at as u64],
+                ..Faults::default()
+            };
+            let dev = overlay(image, faults, None, &Arc::default());
+            match api::open_source(dev, "unread".into()) {
+                Ok(root) => {
+                    let e = api::open(file.clone(), "r").unwrap_err();
+                    println!("damage: unverified too: an extents node unreadable: {e}");
+                    api::close(root).unwrap();
+                }
+                Err(e) => println!("damage: unverified too: not opened: {e}"),
+            }
+        }
+    }
+    assert!(nr_damaged > 0, "no extent of a file gone or lost");
+    println!(
+        "damage: unverified files too: ok: {} images, {nr_damaged} with a damaged file",
+        small.len()
+    );
+}
+
+/// @image with @marked, nodes whose checksum alone is wrong: each of @files, an id and what it holds, is
+/// refused without the option and right with it; the rows, the doubts, the folder @folder asked for as a
+/// file, the list and the counts are the same.
+fn check_same_list(image: &Path, marked: Vec<Patch>, folder: &str, files: &[(&String, &Vec<u8>)]) {
+    let [off, on] = [false, true].map(|on| {
+        let _option = on.then(UnverifiedToo::on);
+        assert_eq!(api::snapshot().unverified_too, on);
+        let shown = open_own(image, marked.clone(), Vec::new());
+        let rows = shown.list(&shown.top()).unwrap();
+        for (id, want) in files {
+            match shown.read(id) {
+                Ok(read) => assert!(on && read == **want, "{id}, on: {on}"),
+                Err(e) => assert!(!on && e.kind == Kind::Unverified, "{id}, on: {on}: {e}"),
+            }
+            assert_eq!(shown.doubt(id), Some(DoubtKind::Unverified), "{id}");
+        }
+        let e = api::open(folder.to_string(), "r").expect_err("a folder is no file");
+        let listed = api::snapshot().disks[0].listed;
+        let counts = listed.expect("a list").counts;
+        assert_eq!(counts.unverified.met, files.len() as u64);
+        assert_eq!(counts.damaged.met, 0);
+        let state = shown.state();
+        shown.close();
+        (rows, e.kind, listed_of(listed), counts, state)
+    });
+    assert_eq!(off, on);
+}
+
+/// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
+/// this thread and then by another one.
+fn check_switched(image: &Path, marked: &[Patch], id: &str, want: &[u8]) {
+    const SWITCHES: usize = 200;
+    const OPENS: usize = 20;
+    let shown = open_own(image, marked.to_vec(), Vec::new());
+    let open = || api::open(id.to_string(), "r");
+    let option = UnverifiedToo::on();
+    let handle = open().unwrap().handle;
+    let half = want.len() / 2;
+    let mut read = api::read(handle, 0, half).unwrap();
+    drop(option);
+    assert_eq!(open().unwrap_err().kind, Kind::Unverified);
+    read.extend(api::read(handle, half as u64, want.len()).unwrap());
+    assert!(read == want, "read on after the option was switched off");
+    api::release(handle).unwrap();
+
+    std::thread::scope(|s| {
+        s.spawn(|| (0..SWITCHES).for_each(|n| api::set_unverified_too(n % 2 == 0)));
+        for _ in 0..OPENS {
+            match shown.read(id) {
+                Ok(read) => assert!(read == want),
+                Err(e) => assert_eq!(e.kind, Kind::Unverified, "{e}"),
+            }
+        }
+    });
+    api::set_unverified_too(false);
+    assert_eq!(open().unwrap_err().kind, Kind::Unverified);
+    let list = listed_of(api::snapshot().disks[0].listed);
+    assert_eq!(list.len(), 1, "{list:?}");
+    shown.close();
+}
+
 /// The encrypted image, locked, with the superblock saying that it has errors.
 fn check_locked(image: &Path) {
     let bytes = std::fs::read(image).unwrap();
@@ -2380,16 +2571,39 @@ fn check_cut_off(image: &Path, tree: &Path, dir: &Path) {
             Cut::Collapse | Cut::Shorten | Cut::Mark => {
                 assert_eq!(read.unwrap_err().kind, Kind::Damaged, "{cut:?}");
                 assert_eq!(shown.state(), DiskState::DamageFound, "{cut:?}");
+                let _option = UnverifiedToo::on();
+                let e = shown.read(&id).unwrap_err();
+                assert_eq!(e.kind, Kind::Damaged, "{cut:?}, unverified files too: {e}");
             }
         }
         let other = shown.id("random-1m.bin");
         assert_eq!(shown.doubt(&other), None, "{cut:?}: another file");
         let said = shown.doubt(&id);
+        let reads = shown.reads.lock().unwrap().clone();
         shown.close();
+        if cut == Cut::Collapse {
+            check_marked_ops(&copy, &reads, &id);
+        }
         std::fs::remove_file(&copy).unwrap();
         println!("damage: a size change cut off, {cut:?}: ok: the file {said:?}, others trusted");
     }
     std::fs::remove_dir(dir).unwrap();
+}
+
+/// The file @id of @image, half moved, and the checksum alone wrong of the nodes among @reads that note it:
+/// with the option "Open unverified files too" it is damaged as before.
+fn check_marked_ops(image: &Path, reads: &[u64], id: &str) {
+    let bytes = std::fs::read(image).unwrap();
+    let nodes = nodes(&bytes, reads);
+    let marked: Vec<Patch> = leaves(&nodes, Btree::logged_ops)
+        .flat_map(|node| csum_only(&bytes, node).faults.patches)
+        .collect();
+    assert!(!marked.is_empty(), "no node of the unfinished operations");
+    let _option = UnverifiedToo::on();
+    let shown = open_own(image, marked, Vec::new());
+    let e = shown.read(id).unwrap_err();
+    assert_eq!(e.kind, Kind::Damaged, "{e}");
+    shown.close();
 }
 
 /// The root of a btree that is never empty, recorded as another's: the disk
@@ -2540,6 +2754,7 @@ fn main() -> ExitCode {
     check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
     check_missing(&smoke, &smoke_bytes, &smoke_nodes);
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
+    check_unverified_too(&small);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());

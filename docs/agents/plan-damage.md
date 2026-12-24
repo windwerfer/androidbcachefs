@@ -197,7 +197,7 @@ One worker each. Lines are rough estimates, not measured. D1 to D8 need no scree
 | D9 | Notification with the count, and its service. After D4 | Lint and build; the text in Rust tests | 60 / 120 |
 | D10 | Switches, question marks, list on the screen. **Needs the screens of goal 6** | Texts and states in Rust tests | 200 / 10 |
 | D11 | The tablet: every "tablet" above, with a damaged image, no stick | None; `--phase image` with new checks | 100 / 60 |
-| D12 | The option "Open unverified files too" ([decision](decisions.md), 2026-12-23) as a Rust call: unverified files open in the normal entry, damaged and unread ones never; still counted. Its place on the screen comes later | Off: as D2. On: only the unverified ones open; switched while a file is open; off again after a restart or not: to be settled | not estimated |
+| D12, **written 2026-12-24, not yet compiled or tested** (`api::set_unverified_too`; [choices](choices.md)) | The option "Open unverified files too" ([decision](decisions.md), 2026-12-23) as a Rust call: unverified files open in the normal entry, damaged and unread ones never; still counted. Its place on the screen comes later | Off: as D2. On: only the unverified ones open; switched while a file is open; off again after a restart | not estimated |
 
 D2 depends on D1; D12 on D2 and D4; D4 on D2 and D3; D5 on D4; D6 on D3; D7 on D6; D8 on D4 and D6. D11 may check D5 early.
 

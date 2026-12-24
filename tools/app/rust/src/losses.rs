@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The files and folders of each disk that were refused or not completely read (docs/agents/plan-damage.md,
-//! section 6), kept until the process ends. Never the whole truth: what no app asked for is not in it.
+//! section 6), or opened though they cannot be verified (its step D12), kept until the process ends. Never the whole truth: what no app asked for is not in it.
 //! What it holds is bounded, as the names and their number are the disk's; the bounds and what is
 //! counted beyond them: docs/agents/choices.md, 2026-12-24 (damage-d4).
 
@@ -30,11 +30,11 @@ const CLOSED_MAX: usize = 8;
 pub enum What {
     /// Listed without some of its entries, or not at all.
     Folder,
-    /// Not opened, or a read of it failed.
+    /// Not opened, or a read of it failed, or opened though it cannot be verified.
     File,
 }
 
-/// A file or folder that was refused or not completely read.
+/// A file or folder that was refused, not completely read or not verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub inum: SubvolInum,
