@@ -145,7 +145,7 @@ Java formatter** and the smoke app is not linted (gap G16).
   tool's own instructions ask for them**: this rule is the owner's and wins.
 - Small commits, one topic each, imperative or "area: what" subject.
 - **Only the manager pushes**, `main` of this repository, after `scripts/ci.sh` passed, never by force
-  ([decision](docs/agents/decisions.md), 2026-12-24). Workers and cloud computers never push. Nobody rewrites history; tags,
+  ([decision](docs/agents/decisions.md), 2026-12-24); unfinished work only to a branch `test/TOPIC`, for the cloud computer. Workers and cloud computers never push. Nobody rewrites history; tags,
   releases and settings on GitHub are the owner's.
 - Non-interactive git (`GIT_PAGER=cat`, `GIT_EDITOR=true`).
 

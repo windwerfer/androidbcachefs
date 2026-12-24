@@ -6,6 +6,12 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: unfinished work may go to test branches on GitHub
+
+Owner decision (Thomas, 2026-12-24), adds to "the manager pushes to GitHub" (same day): the manager may push unfinished work to a
+branch of its own, so that the cloud computer can test it early. Its name says what it is: `test/TOPIC`. `main` still gets only what
+passed `scripts/ci.sh`.
+
 ## 2026-12-24: the cloud computer is kept busy
 
 Owner decision (Thomas, 2026-12-24), adds to "long jobs may run on a cloud computer" (2026-12-22): it does not sit idle. After each
