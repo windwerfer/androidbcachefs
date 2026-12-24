@@ -1,6 +1,6 @@
 # Block-source contract
 
-> **Status:** draft · **Last updated:** 2026-12-20
+> **Status:** draft · **Last updated:** 2026-12-24
 
 A block source is where the engine's bytes come from. There are two:
 
@@ -59,7 +59,8 @@ Through the trait the engine opens nothing itself. Read-only rests on these laye
 4. **One constructor:** every open of the engine goes through one function, never a second copy of
    the options: `open_devs` in `tools/fs-read` sets `read_only` and `nochanges` (no write asked
    of a device, nothing written back) and `norecovery` (the journal's keys are read, none is replayed,
-   and no recovery pass runs: we see the disk as it is). For a filesystem not shut down whose journals take at most 64 MiB it also sets
+   and no recovery pass runs: we see the disk as it is) and `errors=fix_safe` (every disk is read under the
+   same one, whatever it has stored). For a filesystem not shut down whose journals take at most 64 MiB it also sets
    `read_entire_journal`, which keeps every journal entry ([gaps](../gaps.md) G38). It calls `read_super_dev` and
    `OpenFs::open_devs`; `open_engine` (sources) and `read_image` (a path, which the engine opens
    `O_RDONLY` with these options) both call it. After a walk the engine's own write counter
@@ -106,6 +107,7 @@ A source's constructor and its *read at* return a `Result`. The error says which
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-24 | none: the brief (d3-fix) | Read-only layer 4: the open option `errors` ([gaps](../gaps.md) G39; factual) |
 | 2026-12-24 | "how we write about bcachefs", "the notes on the engine are kept outside the repository" | Read-only layer 4: wording only |
 | 2026-12-23 | none: the brief (engine patch 0021) | Read-only layer 4: why `read_entire_journal` is set (factual) |
 | 2026-12-23 | plan-damage D1 | Read-only layer 4: the open options `norecovery` and `read_entire_journal`; the constructor is in `tools/fs-read` (factual) |

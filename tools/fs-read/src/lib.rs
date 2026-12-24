@@ -17,7 +17,7 @@ use std::sync::{Arc, Once};
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::{
-    Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
+    ErrorAction, Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
 };
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
@@ -268,8 +268,8 @@ fn key_for(
 /// The engine opened read-only on @devs, the one place its options are made (block-source.md,
 /// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
 /// written back; `norecovery`, so the journal's keys are read beside the btrees and no recovery pass
-/// runs: we see the disk as it is; and
-/// `read_entire_journal` where [`needs_whole_journal`]. An encrypted filesystem is unlocked with the key derived
+/// runs: we see the disk as it is; `errors`, so that every disk is read under the same one, whatever
+/// it has stored; and `read_entire_journal` where [`needs_whole_journal`]. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
 /// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
 /// @failed has the failed reads of @devs, if they are block sources.
@@ -283,6 +283,7 @@ fn open_devs(
     opts.set_read_only(true);
     opts.set_nochanges(true);
     opts.set_norecovery(true);
+    opts.set_errors(ErrorAction::fix_safe);
 
     let (key, before, members) = look_before(label, devs, &mut opts, passphrase)?;
     let fs = OpenFs::open_devs(devs.iter().copied(), &mut opts, key.as_ref())

@@ -448,5 +448,6 @@ Withdrawn: it concerned tooling outside this repository.
 - **Not tested:** the kinds of damage G14 lists, and a filesystem over several devices (G32).
 
 ## G39: the `errors` option of a disk
-- **Status:** open; notes kept outside the repository. The app leaves the option as the disk has it; whether the open sets
-  one of its own is to be decided.
+- **Status:** closed 2026-12-24 (session d3-fix): the open sets `errors=fix_safe` in `open_devs` (`tools/fs-read`), so every disk is
+  read under the same one, whatever it has stored. The damage test reads images with each of the four values stored, sound
+  and damaged, and compares the answers. Notes are kept outside the repository.

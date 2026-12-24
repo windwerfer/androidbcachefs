@@ -158,7 +158,7 @@ error). So the word on the screen is not "clean" alone.
   their growth since the open.
 - **A cable fault is not damage.** Today a failed read reaches the app as text and kind `Io` (G20). The step
   keeps the engine's error in `tools/fs-read/src/read.rs`, so a checksum error and a lost stick differ.
-- **The open option `errors`** is not set (2026-12-24): what is decided and open is gap [G39](../gaps.md).
+- **The open option `errors`** is set to `fix_safe` (2026-12-24, gap [G39](../gaps.md)), so every disk is read under the same one.
 - **Due passes do not run at the open** (corrected 2026-12-24): since plan-damage D1 the volume opens with
   `norecovery`. That a check is due is read from the superblock. The snapshot says "Opening ..." while an open runs; today's
   screen cannot show it, as Java asks for the text on the thread that opens.

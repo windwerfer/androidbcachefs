@@ -18,6 +18,7 @@ moved unchanged.
   (another node than the one looked for: only if no read failed in the open), or no read had failed before (for a btree's root: none in the open). In doubt it stays *other*.
 - **A failed read in a refused open** gives the disk the state *unread*, which such a disk does not show.
 - **A timeout is told as one and the device not asked again,** also when it only left a file *unread*; in a listing it fails the listing.
+- **`errors=fix_safe` at the open** (the manager's word): the option's default, so what most disks have.
 - **In a label, control characters, line separators and bidirectional controls are shown as U+FFFD,** as bytes that are no text already are.
   File names are not changed: they are what an app asks for, each on a row of its own.
 
@@ -32,7 +33,7 @@ moved unchanged.
   its disks in use and shut down.
 - **The snapshot is a copy made after each engine call,** so taking it waits for no open. Today's screen still does: `UsbVolumes`
   asks for the text on the worker thread that opens the disks, so "Opening ..." does not show there. The egui screen can.
-- **The option `errors` is left as the disk has it,** for now ([gaps](../gaps.md) G39).
+- **The option `errors` is left as the disk has it,** for now ([gaps](../gaps.md) G39; replaced the same day by d3-fix, above).
 - **Words:** for damage the screen says to copy the files before the disk is used or repaired on a Linux computer (the owner's
   "rescue first").
 

@@ -28,7 +28,7 @@
 //! no damage, and every answer as if it had never been written.
 //!
 //! The state of the disk, which the screen shows, follows each such refusal, and what a locked disk
-//! says of itself is its state too.
+//! says of itself is its state too. The option `errors` that a disk has stored changes no answer.
 //!
 //! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
@@ -80,8 +80,8 @@ use bcachefs_kernel::data::io_misc;
 use bcachefs_kernel::data::ptrs::PtrsMut;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Jset, JsetEntryType,
-    MetadataVersion, Sb, SbFeatures, SbFieldClean, SbFieldType, SbHead,
+    Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, ErrorAction, Jset,
+    JsetEntryType, MetadataVersion, Sb, SbFeatures, SbFieldClean, SbFieldType, SbHead,
 };
 use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
@@ -2017,6 +2017,42 @@ fn check_locked(image: &Path) {
     println!("damage: locked: ok: damage recorded is its state");
 }
 
+/// The smoke image with each value of the option `errors` stored, and a node of each of [`BTREES`] with
+/// a wrong header: the open sets the option, so the answers and the damage known are the same.
+fn check_errors_option(image: &Path, bytes: &[u8], nodes: &[Node], base: &Tree) {
+    let mut cases = vec![("undamaged".to_string(), Vec::new())];
+    for node in nodes.iter().filter(|n| BTREES.contains(&n.btree)) {
+        // The btree's id and the level, after the checksum and the magic.
+        let at = node.at + size_of::<Csum>() + size_of::<u64>();
+        let what = format!("the header of a {} node wrong", name(node));
+        cases.push((what, vec![(at as u64, vec![bytes[at] ^ 0x80])]));
+    }
+    for (what, patches) in cases {
+        let mut first = None;
+        for action in [
+            ErrorAction::fix_safe,
+            ErrorAction::continue_,
+            ErrorAction::ro,
+            ErrorAction::panic,
+        ] {
+            let mut patches = patches.clone();
+            patches.extend(superblocks(bytes, |sb| sb.set_error_action(action)));
+            let faults = Faults {
+                patches,
+                ..Faults::default()
+            };
+            let seen = walk(image, faults, None, &Arc::default(), Some(base))
+                .unwrap_or_else(|e| panic!("{what}, errors={}: {e}", action.0));
+            let dirs: Vec<_> = seen.tree.dirs.into_iter().collect();
+            let files: Vec<_> = seen.tree.files.into_keys().collect();
+            let said = (dirs, files, seen.held, seen.errors, seen.damage);
+            let first = first.get_or_insert_with(|| said.clone());
+            assert!(*first == said, "{what}, errors={}: {said:?}", action.0);
+        }
+        println!("damage: the option errors, {what}: ok: the same with each stored value");
+    }
+}
+
 /// What the writer does to the file [`CUT_FILE`] of an image, and is stopped in the middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cut {
@@ -2282,7 +2318,7 @@ fn main() -> ExitCode {
     let (smoke, smoke_tree) = at("smoke", "smoke.img");
     let (many, many_tree) = at("many", "many.img");
 
-    let (_, smoke_reads) = undamaged("smoke", &smoke, Vec::new(), &smoke_tree);
+    let (smoke_base, smoke_reads) = undamaged("smoke", &smoke, Vec::new(), &smoke_tree);
     let (_, many_reads) = undamaged("many", &many, Vec::new(), &many_tree);
     let mut small = vec![(smoke.clone(), smoke_reads.clone())];
     for (kind, file) in [
@@ -2352,6 +2388,7 @@ fn main() -> ExitCode {
     let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
     check_state_follows(&small);
     check_locked(&dir.join("encrypted/encrypted.img"));
+    check_errors_option(&smoke, &smoke_bytes, &smoke_nodes, &smoke_base);
     check_relabelled(&smoke, &smoke_bytes);
     check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
     for btree in BTREES {
