@@ -46,12 +46,40 @@ pub enum DoubtKind {
     Damaged,
 }
 
-/// Why a file or folder cannot be trusted.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+/// Why a file or folder cannot be trusted. Two of them are combined by [`Doubt::worst`] only.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doubt {
     pub kind: DoubtKind,
     /// The first thing found of that kind, for the log.
     pub why: String,
+    /// Something on the way could not be read, also if @kind is a worse one.
+    pub unread: bool,
+}
+
+impl Doubt {
+    pub fn new(kind: DoubtKind, why: impl Into<String>) -> Doubt {
+        Doubt {
+            kind,
+            why: why.into(),
+            unread: kind == DoubtKind::Unread,
+        }
+    }
+
+    /// The worse of two, and whether either has something unread.
+    pub fn worst(a: Option<Doubt>, b: Option<Doubt>) -> Option<Doubt> {
+        let (Some(a), Some(b)) = (&a, &b) else {
+            return a.or(b);
+        };
+        let worse = if (b.kind, &b.why) > (a.kind, &a.why) {
+            b
+        } else {
+            a
+        };
+        Some(Doubt {
+            unread: a.unread || b.unread,
+            ..worse.clone()
+        })
+    }
 }
 
 /// Why a judgement ended early.
@@ -147,11 +175,17 @@ fn last_sector(size: u64, block: u64) -> u64 {
 
 impl Judge<'_> {
     fn add(&mut self, kind: DoubtKind, why: impl Into<String>) {
-        if self.found.as_ref().is_none_or(|d| d.kind < kind) {
-            self.found = Some(Doubt {
-                kind,
-                why: why.into(),
-            });
+        self.add_doubt(Doubt::new(kind, why));
+    }
+
+    /// Of one kind the first stays; that something is unread always does.
+    fn add_doubt(&mut self, doubt: Doubt) {
+        match &mut self.found {
+            Some(found) if found.kind >= doubt.kind => found.unread |= doubt.unread,
+            found => {
+                let unread = doubt.unread || found.as_ref().is_some_and(|d| d.unread);
+                *found = Some(Doubt { unread, ..doubt });
+            }
         }
     }
 
@@ -321,7 +355,10 @@ impl Judge<'_> {
         let before = self.found.take();
         let asked = self.nodes(Btree::logged_ops, start, end);
         if let Some(doubt) = std::mem::replace(&mut self.found, before) {
-            self.add(doubt.kind.min(DoubtKind::Unverified), doubt.why);
+            self.add_doubt(Doubt {
+                kind: doubt.kind.min(DoubtKind::Unverified),
+                ..doubt
+            });
         }
         let mut found = CutOff::default();
         match asked {
@@ -583,7 +620,7 @@ impl Volume {
             }
             Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
         }
-        let found = self.told(judge.found.max(self.whole.clone()));
+        let found = self.told(Doubt::worst(judge.found, self.whole.clone()));
         self.noted(begin, Ok(found))
     }
 
@@ -612,18 +649,16 @@ impl Volume {
             signs.any(|s| matches!(s, Sign::Error(name) if is_journal_error(name)))
         };
         if self.journal_unread() || journal(Origin::Unread) {
-            return Some(Doubt {
-                kind: DoubtKind::Unread,
-                why: "the journal could not be read whole".into(),
-            });
+            let why = "the journal could not be read whole";
+            return Some(Doubt::new(DoubtKind::Unread, why));
         }
         let unverified = self.engine().journal_keys_get().is_some_and(|journal| {
             let mut replays = journal.value().replays();
             replays.any(|(replay, _)| !replay.csum_good)
         });
-        (unverified || journal(Origin::Found)).then(|| Doubt {
-            kind: DoubtKind::Unverified,
-            why: "a part of the journal failed its checks".into(),
+        (unverified || journal(Origin::Found)).then(|| {
+            let why = "a part of the journal failed its checks";
+            Doubt::new(DoubtKind::Unverified, why)
         })
     }
 }
@@ -639,18 +674,31 @@ mod tests {
 
     #[test]
     fn damaged_wins_over_unverified_and_that_over_unread() {
-        let doubt = |kind| {
-            Some(Doubt {
-                kind,
-                why: "z".into(),
-            })
-        };
-        let kinds = [DoubtKind::Unread, DoubtKind::Unverified, DoubtKind::Damaged];
-        let mut below = None;
-        for kind in kinds {
-            assert_eq!(below.clone().max(doubt(kind)), doubt(kind));
-            below = doubt(kind);
+        use DoubtKind as K;
+        for (kinds, worst, unread) in [
+            (&[][..], None, false),
+            (&[K::Unread], Some(K::Unread), true),
+            (&[K::Unverified], Some(K::Unverified), false),
+            (&[K::Damaged], Some(K::Damaged), false),
+            (&[K::Unverified, K::Damaged], Some(K::Damaged), false),
+            (&[K::Unread, K::Unverified], Some(K::Unverified), true),
+            (&[K::Unread, K::Damaged], Some(K::Damaged), true),
+            (
+                &[K::Unread, K::Unverified, K::Damaged],
+                Some(K::Damaged),
+                true,
+            ),
+        ] {
+            let one = |kind: &K| Some(Doubt::new(*kind, "z"));
+            let said = |d: Option<Doubt>| (d.as_ref().map(|d| d.kind), d.is_some_and(|d| d.unread));
+            let up = kinds.iter().map(one).fold(None, Doubt::worst);
+            assert_eq!(said(up), (worst, unread), "{kinds:?}");
+            let down = kinds.iter().rev().map(one).fold(None, Doubt::worst);
+            assert_eq!(said(down), (worst, unread), "{kinds:?}, the worst first");
         }
+        let [a, b] = ["a", "b"].map(|why| Some(Doubt::new(K::Unverified, why)));
+        assert_eq!(Doubt::worst(a.clone(), b.clone()), b);
+        assert_eq!(Doubt::worst(b.clone(), a), b);
     }
 
     #[test]

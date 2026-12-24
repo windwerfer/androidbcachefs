@@ -156,11 +156,10 @@ fn is_loss(kind: Kind) -> bool {
     )
 }
 
-/// Whether the option "Open unverified files too" gives out a file with a doubt of @kind, @failed being how
-/// many reads of its disk failed since the open: none may have, as then a part of the file may be unread
-/// too, which the worse kind hides.
-fn admits(kind: DoubtKind, failed: u64) -> bool {
-    kind == DoubtKind::Unverified && failed == 0
+/// Whether the option "Open unverified files too" gives out the file that @doubt is of: nothing on the way
+/// to it may be unread, which the worse kind alone would hide.
+fn admits(doubt: &Doubt) -> bool {
+    doubt.kind == DoubtKind::Unverified && !doubt.unread
 }
 
 /// A regular file that an open gives out.
@@ -530,7 +529,7 @@ impl Open {
             };
             if let Some(doubt) = self.doubt_left_out(e.inum, failed)? {
                 lost += 1;
-                worst = worst.max(Some(doubt));
+                worst = Doubt::worst(worst, Some(doubt));
             }
         }
         if worst.is_some()
@@ -569,10 +568,7 @@ impl Open {
         let vol = self.vol()?;
         Ok(failed.map(|e| match e.kind {
             // Known, whatever else could not be read.
-            Kind::Damaged => Doubt {
-                kind: DoubtKind::Damaged,
-                why: e.unnamed().into(),
-            },
+            Kind::Damaged => Doubt::new(DoubtKind::Damaged, e.unnamed()),
             _ => vol.doubt_of_failure(e.unnamed()),
         }))
     }
@@ -653,13 +649,13 @@ impl Open {
                 }
                 doubt => doubt?,
             };
-            worst = worst.max(doubt);
+            worst = Doubt::worst(worst, doubt);
         }
         for Entry { dir, name } in way.entries {
             let doubt = vol
                 .doubt_of_entry(*dir, OsStr::from_bytes(name))
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
-            worst = worst.max(doubt);
+            worst = Doubt::worst(worst, doubt);
         }
         if worst.is_none() {
             shown?;
@@ -678,13 +674,9 @@ impl Open {
     ) -> Result<Given> {
         let file = shown.and_then(|shown| self.regular(inum, shown));
         let doubt = self.doubt(inum)?;
-        let admitted = unverified_too && doubt.as_ref().is_some_and(|d| self.admits(d));
+        let admitted = unverified_too && doubt.as_ref().is_some_and(admits);
         let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
         given(file, doubted, admitted)
-    }
-
-    fn admits(&self, doubt: &Doubt) -> bool {
-        admits(doubt.kind, self.failed_reads().0)
     }
 
     /// The regular file @inum names (itself or a symlink's target) and its size.
@@ -1125,7 +1117,7 @@ impl Registry {
                 && let Some(doubt) = vol.doubt(file).map_err(|e| AppError::fs(&e, Kind::Io))?
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
-                if !(h.unverified_too && open.admits(&doubt)) {
+                if !(h.unverified_too && admits(&doubt)) {
                     return Err(e);
                 }
                 doubted = Some(e);
@@ -1260,10 +1252,7 @@ mod tests {
     #[test]
     fn an_entry_left_out_marks_its_folder_until_a_listing_has_it() {
         let mut open = one_volume(false).0.volumes.remove(0);
-        let mark = Doubt {
-            kind: DoubtKind::Damaged,
-            why: "1 of its entries left out".into(),
-        };
+        let mark = Doubt::new(DoubtKind::Damaged, "1 of its entries left out");
         open.note_incomplete(ino(2), Some(mark.clone()));
         assert_eq!(open.incomplete.get(&ino(2)), Some(&mark));
         assert_eq!(open.incomplete.len(), 1);
@@ -1544,14 +1533,17 @@ mod tests {
     }
 
     #[test]
-    fn the_option_admits_only_unverified_files_of_a_disk_without_failed_reads() {
+    fn the_option_admits_only_unverified_files_with_nothing_unread_on_their_way() {
         for (kind, admitted) in [
             (DoubtKind::Damaged, false),
             (DoubtKind::Unverified, true),
             (DoubtKind::Unread, false),
         ] {
-            assert_eq!(admits(kind, 0), admitted, "{kind:?}");
-            assert!(!admits(kind, 1), "{kind:?}, a read failed");
+            let doubt = Doubt::new(kind, "doubted");
+            assert_eq!(admits(&doubt), admitted, "{kind:?}");
+            let unread = Some(Doubt::new(DoubtKind::Unread, "unread"));
+            let both = Doubt::worst(unread, Some(doubt)).unwrap();
+            assert!(!admits(&both), "{kind:?}, and something unread");
         }
     }
 
@@ -1591,10 +1583,7 @@ mod tests {
             let loss = open.lost_folder(ino(2), Some(&failed(kind)));
             assert_eq!(loss.map(|l| l.kind), is.then_some(kind));
         }
-        let mark = Doubt {
-            kind: DoubtKind::Unread,
-            why: "1 of its entries left out".into(),
-        };
+        let mark = Doubt::new(DoubtKind::Unread, "1 of its entries left out");
         open.note_incomplete(ino(2), Some(mark));
         let loss = open.lost_folder(ino(2), None).unwrap();
         assert_eq!((loss.what, loss.kind), (What::Folder, Kind::Unread));

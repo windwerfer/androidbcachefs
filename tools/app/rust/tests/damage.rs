@@ -37,8 +37,9 @@
 //! says of itself is its state too. The option `errors` that a disk has stored changes no answer.
 //!
 //! With the option "Open unverified files too" (plan-damage D12) a file that only cannot be verified is
-//! given out as it was written, and is in the list as without it; a damaged one, and any of a disk of which
-//! a read failed, is refused as before. A handle keeps the option it was opened with.
+//! given out as it was written, and is in the list as without it; a damaged one, and one with a node on its
+//! way that cannot be read, is refused as before, while a bad sector elsewhere holds back nothing. A handle
+//! keeps the option it was opened with.
 //!
 //! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
@@ -2241,20 +2242,19 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         api::release(opened.handle).unwrap();
         shown.close();
 
-        // Once a read of the disk failed, nothing unverified is given out any more.
+        // A bad sector in the one file: its read fails, and the other opens and reads as before.
         let shown = open_own(image, marked.clone(), vec![data]);
         let opened = api::open(hello.clone(), "r").unwrap();
         assert!(api::read(opened.handle, 0, READ_SIZE).unwrap() == hello_want);
         let e = shown.read(&file).unwrap_err();
         assert_eq!(e.kind, Kind::Io, "{e}");
-        let e = api::open(hello, "r").unwrap_err();
-        assert_eq!(e.kind, Kind::Unverified, "{e}");
-        let e = api::read(opened.handle, 0, READ_SIZE).unwrap_err();
-        assert_eq!(e.kind, Kind::Unverified, "{e}");
+        assert!(damage(&shown.root).has(Origin::Unread));
+        assert!(api::read(opened.handle, 0, READ_SIZE).unwrap() == hello_want);
+        assert!(shown.read(&hello).unwrap() == hello_want);
         api::release(opened.handle).unwrap();
         shown.close();
 
-        // The same if what cannot be read is on the way to the file, and the mark is told in its place.
+        // The root of the extents cannot be read, if the disk opens at all: no file without its data.
         for node in leaves(&nodes, Btree::extents) {
             let faults = Faults {
                 patches: marked.clone(),
@@ -2277,6 +2277,55 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         "damage: unverified files too: ok: {} images, {nr_damaged} with a damaged file",
         small.len()
     );
+}
+
+/// In the many image @image, whose files are in @tree: a leaf of the extents that cannot be read, and a mark on
+/// what is on the way to every file. With the option "Open unverified files too" a file of that leaf is
+/// refused, though the mark is what is told of it; one of another leaf opens.
+fn check_marked_and_unread(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
+    const FOLDER: &str = "many";
+    let shown = Shown::open(image, Faults::default());
+    let rows = shown.list(&shown.id(FOLDER)).unwrap();
+    shown.close();
+    let by_inum: BTreeMap<u64, (String, String)> = rows
+        .into_iter()
+        .filter(|(name, ..)| name.starts_with("file-"))
+        .map(|(name, id, _)| (id.rsplit(':').next().unwrap().parse().unwrap(), (name, id)))
+        .collect();
+    // A file from the middle of each leaf, so all its keys are there.
+    let of_leaves: Vec<_> = leaves(nodes, Btree::extents)
+        .filter_map(|node| {
+            let of = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+            let inums: BTreeSet<u64> = of.map(|(_, key)| key.p.inode).collect();
+            let files: Vec<_> = inums.iter().filter_map(|inum| by_inum.get(inum)).collect();
+            Some((node, *files.get(files.len() / 2)?))
+        })
+        .collect();
+    let [(unread, (_, refused)), .., (_, (name, opens))] = &of_leaves[..] else {
+        panic!("the small files have less than two leaves of extents");
+    };
+    let want = std::fs::read(tree.join(FOLDER).join(name)).unwrap();
+    let on_every_way = nodes.iter().filter(|n| n.btree == Btree::subvolumes);
+    let marked: Vec<Patch> = on_every_way
+        .flat_map(|node| csum_only(bytes, node).faults.patches)
+        .collect();
+    let _option = UnverifiedToo::on();
+    let shown = open_own(image, marked, vec![unread.at as u64]);
+    let doubt = api::doubt(refused.clone()).unwrap().expect("a doubt");
+    assert!(
+        doubt.kind == DoubtKind::Unverified && doubt.unread,
+        "{doubt:?}"
+    );
+    let e = shown.read(refused).unwrap_err();
+    assert_eq!(e.kind, Kind::Unverified, "{e}");
+    let doubt = api::doubt(opens.clone()).unwrap().expect("a doubt");
+    assert!(
+        doubt.kind == DoubtKind::Unverified && !doubt.unread,
+        "{doubt:?}"
+    );
+    assert!(shown.read(opens).unwrap() == want);
+    shown.close();
+    println!("damage: marked and unread: ok: only the file with both on its way is refused: {e}");
 }
 
 /// @image with @marked, nodes whose checksum alone is wrong: each of @files, an id and what it holds, is
@@ -2786,6 +2835,7 @@ fn main() -> ExitCode {
         &small,
     );
     check_folder_link(&many, &many_bytes, &many_nodes);
+    check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
     drop(smoke_bytes);
     for btree in BTREES {

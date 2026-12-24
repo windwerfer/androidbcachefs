@@ -254,11 +254,12 @@ pub fn check_mode(mode: &str) -> Result<()> {
 }
 
 /// The option "Open unverified files too" (plan-damage D12), off when the process starts. While it is @on,
-/// a file that would be refused as `Unverified` opens under its own name, unless a read of its disk failed
-/// since the disk was opened; one that is `Damaged` or `Unread` never does. [`doubt`], the counts and
-/// [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on the engine
-/// thread, and its handle stays with that until its release. Waits for no engine call; any thread may call
-/// it. For Rust only, as [`damage`]; [`ABOUT_UNVERIFIED_TOO`](crate::state::ABOUT_UNVERIFIED_TOO) is its text.
+/// a file that would be refused as `Unverified` opens under its own name, unless something on the way to it
+/// could not be read either ([`Doubt::unread`]); one that is `Damaged` or `Unread` never does. [`doubt`],
+/// the counts and [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on
+/// the engine thread, and its handle stays with that until its release. Waits for no engine call; any
+/// thread may call it. For Rust only, as [`damage`]; its text is
+/// [`ABOUT_UNVERIFIED_TOO`](crate::state::ABOUT_UNVERIFIED_TOO).
 pub fn set_unverified_too(on: bool) {
     if UNVERIFIED_TOO.swap(on, Ordering::SeqCst) != on {
         let is = if on { "on" } else { "off" };
