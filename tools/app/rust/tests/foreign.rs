@@ -159,7 +159,8 @@ fn a_disk_without_bcachefs_is_named() {
     check_named("ext2/ext3/ext4", ext);
     check_named("btrfs", &[(BTRFS_AT + 64, b"_BHRfS_M")]);
     check_named("not known to this app", &[]);
-    check_named("not known to this app", &[(0, &[0xa5; 100_000])]);
+    let noise = vec![0xa5; 100_000];
+    check_named("not known to this app", &[(0, &noise)]);
 
     for bytes in [512, 1024, 3584, 4096, 4608, 8192, BTRFS_AT, BTRFS_AT + 512] {
         let says = refused(memory(vec![0; bytes]), Kind::Unsupported, "a short disk");

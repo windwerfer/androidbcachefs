@@ -6,11 +6,7 @@ use super::*;
 const DISK_BYTES: u64 = 1 << 30;
 
 fn blank() -> Start {
-    Start {
-        size: DISK_BYTES,
-        bytes: [0; START_BYTES],
-        btrfs: [0; BTRFS_BYTES],
-    }
+    Start::blank(DISK_BYTES)
 }
 
 /// A disk with each of @parts at its place.
@@ -223,8 +219,8 @@ fn half_a_mark_is_none() {
 /// @later writes, which is all of the first sector up to @boot_code if that is kept, or whole.
 fn over(earlier: &Start, later: &Start, boot_code_kept: bool) -> Start {
     let mut start = blank();
-    start.bytes = earlier.bytes;
-    start.btrfs = earlier.btrfs;
+    start.bytes.clone_from(&earlier.bytes);
+    start.btrfs.clone_from(&earlier.btrfs);
     let from = if boot_code_kept { 440 } else { 0 };
     start.bytes[from..512].copy_from_slice(&later.bytes[from..512]);
     for (at, byte) in later.bytes.iter().enumerate().skip(512) {
@@ -329,8 +325,8 @@ fn no_bytes_make_it_panic() {
     }
     let ones = Start {
         size: u64::MAX,
-        bytes: [0xff; START_BYTES],
-        btrfs: [0xff; BTRFS_BYTES],
+        bytes: vec![0xff; START_BYTES],
+        btrfs: vec![0xff; BTRFS_BYTES],
     };
     assert_eq!(ones.marks(), []);
 }

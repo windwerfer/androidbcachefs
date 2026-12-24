@@ -73,20 +73,26 @@ impl Foreign {
 }
 
 /// The first bytes of a disk of @size bytes; what a shorter disk does not have is zero, which is part
-/// of no mark.
+/// of no mark. The bytes are on the heap: the threads that open disks have small stacks.
 struct Start {
     size: u64,
-    bytes: [u8; START_BYTES],
-    btrfs: [u8; BTRFS_BYTES],
+    /// [`START_BYTES`] and [`BTRFS_BYTES`] long, whatever the disk's size.
+    bytes: Vec<u8>,
+    btrfs: Vec<u8>,
 }
 
 impl Start {
+    /// A disk of @size bytes, all of them zero.
+    fn blank(size: u64) -> Start {
+        Start {
+            size,
+            bytes: vec![0; START_BYTES],
+            btrfs: vec![0; BTRFS_BYTES],
+        }
+    }
+
     fn read(source: &dyn BlockSource) -> Result<Start, SourceError> {
-        let mut start = Start {
-            size: source.size(),
-            bytes: [0; START_BYTES],
-            btrfs: [0; BTRFS_BYTES],
-        };
+        let mut start = Start::blank(source.size());
         let there = usize::try_from(start.size).map_or(START_BYTES, |n| n.min(START_BYTES));
         source.read_at(0, &mut start.bytes[..there])?;
         if start.size >= BTRFS_AT + BTRFS_BYTES as u64 {
