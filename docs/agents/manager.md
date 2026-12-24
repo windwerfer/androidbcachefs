@@ -117,6 +117,7 @@ A report is a claim. Before you accept it:
    review worker** that did not write it. Give it the commits and the contracts, not the author's reasoning.
 4. New facts are in the documents, not only in the report. If they are missing, the work is not finished.
 5. Then push (AGENTS.md section 4): only what passed, and read what goes out, as it is public at once. Look afterwards at the hosted CI and SonarCloud. Document-only pushes start no CI run.
+6. After each push, and at the start of a session, look what the [cloud computer](cloud-jobs.md) is doing: read its report, give it the next job. It does not sit idle.
 
 ## Keeping your context small
 
