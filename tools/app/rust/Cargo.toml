@@ -28,3 +28,8 @@ abfs-usb-sim = { path = "../../usb-sim" }
 [[test]]
 name = "damage"
 harness = false
+
+# On the main thread, and a child of its own writes to copies of an image (tests/rescue.rs).
+[[test]]
+name = "rescue"
+harness = false

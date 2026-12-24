@@ -11,8 +11,8 @@
 # 4096-byte blocks (plan-goal5 S3: tools/usb-sim's simulated device, SCSI over Bulk-Only Transport,
 # the commands on the read-only allow-list); the stick gone mid-walk, a clean error; a walk through
 # faults it recovers from, the same tree. Copies with one bit flipped in a btree node, or a node
-# that cannot be read, which must not be read wrong without that known. Disks without bcachefs, which the
-# app must name. Exits non-zero on any failure.
+# that cannot be read, which must not be read wrong without that known; damaged files rescued, zeroes
+# only for what is lost. Disks without bcachefs, which the app must name. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
 # usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
 #        image's own; for showing that a mismatch fails)
@@ -336,6 +336,18 @@ if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUS
 else
   tail -n 20 "$REPORT_LOG" | sed 's/^/  report: /'
   problem "report: the report of a damaged disk is wrong (log $REPORT_LOG)"
+fi
+
+# The rescue read of damaged files (plan-damage D6, tools/app/rust/tests/rescue.rs): the bytes that can be
+# had, zeroes for no more than what is lost, and an error for a device that is gone.
+RESCUE_LOG=$ABFS/images/rescue.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test rescue -- --ignored) \
+    > "$RESCUE_LOG" 2>&1 && grep -qa '^rescue: passed$' "$RESCUE_LOG"; then
+  grep -aE '^rescue: [^:]*: ok: ' "$RESCUE_LOG" | sed 's/^rescue: /host-smoke: rescue: /'
+else
+  tail -n 20 "$RESCUE_LOG" | sed 's/^/  rescue: /'
+  problem "rescue: a damaged file rescued wrong, or a failure taken for damage (log $RESCUE_LOG)"
 fi
 
 # The close of a volume looks once more for signs of damage (plan-damage D4, tools/fs-read/src/tests.rs).
