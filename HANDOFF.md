@@ -12,7 +12,7 @@ other apps, read-only. The project now runs with a manager and workers
 - **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens, any size
   (patch 0021). `read_entire_journal` stays for journals up to 64 MiB (choices).
   Managers take turns with `scripts/manager-turn.sh` (manager.md, *Taking turns*); builds and
-  tests go through `heavy.sh` (AGENTS.md section 2).
+  tests go through the queue script (AGENTS.md section 2).
 - **D2 is done** (7b8d012 to b7fe9ae): a file that cannot be trusted is refused at its open, as damaged, unverified or unread. Reviewed; the
   review's findings are fixed, those fixes were checked by the manager, not reviewed again. `scripts/ci.sh` passed twice at b7fe9ae. What the
   app cannot notice is listed in G38. The option "Open unverified files too" is decided and is step D12.
@@ -22,13 +22,13 @@ other apps, read-only. The project now runs with a manager and workers
   `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
-- **D3 and S1 are built** (0971db4, 30d0465, 2026-12-24): a failed read says why, the text screen says the state of the disk. The worker's
-  `scripts/ci.sh` passed at 5026e97. **A review is running;** its findings are not in yet.
-- **To push (manager, decision 2026-12-24):** everything after 827fcf2, once the review's findings are fixed.
+- **D3 and S1 are built** (2754fb8, 2026-12-24): a failed read says why, the text screen says the state of the disk. The worker's
+  `scripts/ci.sh` passed. **A review is running;** its findings are not in yet.
+- **Pushing:** the manager does it, after `scripts/ci.sh` (decision 2026-12-24).
 - **Uncommitted:** nothing.
 
 ## Exact next step
-1. The review of 0971db4 and 30d0465: brief a worker with its findings, and with G39 (which `errors` option
+1. The review of 2754fb8: brief a worker with its findings, and with G39 (which `errors` option
    the open sets).
 2. Then D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first; then D12.
 3. The shared `questions.md`: answers of the others to our question of 2026-12-23.
