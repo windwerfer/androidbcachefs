@@ -194,6 +194,10 @@ fn half_a_mark_is_none() {
         ),
         ("ext, huge blocks", with(disk(&EXT), |s| s.bytes[1048] = 7)),
         ("a GPT's header alone", disk(&[(512, b"EFI PART"), BOOT])),
+        (
+            "the same, sectors of 4096",
+            disk(&[(4096, b"EFI PART"), BOOT]),
+        ),
         ("MBR without 55 aa", with(mbr(), |s| s.bytes[510] = 0)),
         (
             "text where the table is",
@@ -264,8 +268,15 @@ fn what_is_older_than_the_table_is_not_named() {
         xfs(),
         apfs(),
     ] {
-        let start = over(&earlier, &gpt(512), true);
-        assert_eq!(start.marks(), [Foreign::Gpt], "{:?}", earlier.marks());
+        for sector in [512, 4096] {
+            let start = over(&earlier, &gpt(sector), true);
+            let was = earlier.marks();
+            assert_eq!(
+                start.marks(),
+                [Foreign::Gpt],
+                "{was:?}, sectors of {sector}"
+            );
+        }
     }
     for earlier in [luks(2), xfs(), apfs()] {
         let start = over(&earlier, &mbr(), true);

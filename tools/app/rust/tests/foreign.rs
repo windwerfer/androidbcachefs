@@ -238,7 +238,7 @@ fn a_disk_with_bcachefs_is_read_as_before() {
 
     // Every superblock's mark wiped, the layout's left.
     let mut wiped = image.clone();
-    for sector in wiped.chunks_exact_mut(512) {
+    for sector in wiped.as_chunks_mut::<512>().0 {
         if sector[MAGIC..].starts_with(&BCHFS_MAGIC) {
             sector[MAGIC..MAGIC + 16].fill(0);
         }

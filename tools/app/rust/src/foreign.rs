@@ -318,10 +318,7 @@ fn text(found: &[Foreign], earlier: bool) -> String {
 /// what else is there, unless a read failed or there is a superblock of bcachefs after all.
 pub fn refusal(source: &dyn BlockSource, device: &str, e: &Error) -> AppError {
     let superblock = AppError::fs(e, Kind::Io);
-    if !matches!(
-        e.device_error(),
-        None | Some(SourceError::OutOfRange { .. })
-    ) {
+    if e.device_error().is_some() {
         return superblock;
     }
     let failed = |e: SourceError| {
