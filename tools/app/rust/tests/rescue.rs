@@ -37,6 +37,7 @@ use bcachefs_kernel::btree_trans;
 use bcachefs_kernel::data::extents_format::{InlineDataCsum, InlineDataV2};
 use bcachefs_kernel::data::inline_data::InlineDataMut;
 use bcachefs_kernel::data::{io_misc, reflink};
+use bcachefs_kernel::errcode::Errcode;
 use bcachefs_kernel::format::{Bkey, BkeyType, Btree, MetadataVersion, SbFeature};
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
@@ -290,6 +291,14 @@ impl Open {
 
     fn close(self) {
         self.vol.close().result.unwrap();
+    }
+
+    /// As [`Self::close`], of a disk whose index lost a root: the engine may tell that when it stops.
+    fn close_without_root(self) {
+        if let Err(e) = self.vol.close().result {
+            let told = Errcode::shutdown_with_errors_fixed;
+            assert!(e.engine_error().is_some_and(|e| e.matches(told)), "{e}");
+        }
     }
 }
 
@@ -549,7 +558,7 @@ fn check_root(image: &Image) {
         let gaps = open.check(how, LARGE, &want);
         assert_eq!(gaps.unknown.bytes(), want.len() as u64, "{how}: {gaps:?}");
         assert!(gaps.lost.as_slice().is_empty(), "{how}: {gaps:?}");
-        open.close();
+        open.close_without_root();
         println!("rescue: the root of the extents {how}: ok: all unknown");
     }
 }
@@ -966,7 +975,7 @@ fn check_written(smoke: &Image, dir: &Path) {
     let gaps = open.check("the index of shared data", EMPTY, &odd);
     assert_eq!(gaps.lost.bytes(), ODD_SIZE, "{gaps:?}");
     assert!(open.check("beside it", LARGE, &sparse).is_empty());
-    open.close();
+    open.close_without_root();
     println!("rescue: the index of shared data on a bad sector: ok: {ODD_SIZE} bytes lost");
 
     // A byte of the data in the key, the node's checksum made again: the data's own one is wrong.
