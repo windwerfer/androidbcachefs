@@ -313,8 +313,9 @@ fi
 # Damaged and unreadable btree nodes (gap G38): the undamaged images show nothing; one flipped bit
 # in a dirents, inodes or extents node never gives a wrong name or byte without the damage known
 # when it is given, nor does such a node that cannot be read without that known, and a sound disk is
-# not called damaged (tools/app/rust/tests/damage.rs). Timeouts (G37, E9) are counted, and cases
-# with the checksum made again not judged; every case is a line in the log.
+# not called damaged (tools/app/rust/tests/damage.rs). Timeouts (G37, E9) are counted. With the
+# checksum made again an answer may be wrong and silent only within a named limit, each printed;
+# every case is a line in the log.
 "$ROOT/scripts/make-test-image.sh" --kind unclean "$ABFS/images/unclean" | tail -n 1
 DAMAGE_LOG=$ABFS/images/damage.log
 if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \

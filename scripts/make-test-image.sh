@@ -10,7 +10,8 @@
 #               OUTDIR/passphrase, a fixed test passphrase that protects nothing; and
 #               OUTDIR/clear-key.img, the same filesystem before the passphrase was set: encrypted,
 #               its key stored in the clear (opens without a passphrase)
-#   many        the smoke tree and 10 000 small files in one directory
+#   many        the smoke tree and 10 000 small files in one directory, among them 16 symlinks to
+#               folders; and one of the files under a second name in another directory
 #   unclean     the many tree, the format killed partway through copying it: a filesystem in use,
 #               not shut down, its journal to be replayed. It holds a part of the tree, another one
 #               on each run, so it has no manifest
@@ -93,6 +94,12 @@ if kind in ("many", "unclean"):
     # One directory over many btree nodes of dirents; each file holds its own name.
     for i in range(10000):
         put("many/file-%05d" % i, b"file %d\n" % i)
+if kind == "many":
+    # Symlinks to two folders, their names spread over those nodes.
+    for i in range(16):
+        os.symlink("../nested/level1" if i % 2 else "../nested", os.path.join(tree, "many", "to-folder-%02d" % i))
+    # A file with two names, in two folders.
+    os.link(os.path.join(tree, "many", "file-00000"), os.path.join(tree, "nested", "file-00000"))
 if kind == "links":
     # What the provider shows of each (documents-provider.md, *Documents*): the first four as the
     # directory they resolve to, under their own names; the rest left out.
