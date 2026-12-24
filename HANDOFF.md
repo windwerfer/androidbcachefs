@@ -6,7 +6,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project now runs with a manager and workers
-([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 827fcf2.
+([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at a1cfda2.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0021, D1, D2, D3 and S1.
 - **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens, any size
@@ -22,15 +22,16 @@ other apps, read-only. The project now runs with a manager and workers
   `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
 - **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
   `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
-- **D3 and S1 are built** (2754fb8, 2026-12-24): a failed read says why, the text screen says the state of the disk. The worker's
-  `scripts/ci.sh` passed. **A review is running;** its findings are not in yet.
+- **D3 and S1 are done** (2754fb8, 50c1c1e to c3c1c36, 2026-12-24): a failed read says why, the text screen says the state of the disk.
+  Reviewed; the findings are fixed and G39 is closed; the manager read those fixes, they were not reviewed again. The worker's
+  `scripts/ci.sh` passed at c3c1c36.
+- **SonarCloud's gate** failed at a1cfda2 on one point: 51.7% coverage of new code (it wants 80%). The cause is not looked into.
 - **Pushing:** the manager does it, after `scripts/ci.sh` (decision 2026-12-24).
 - **Uncommitted:** nothing.
 
 ## Exact next step
-1. The review of 2754fb8: brief a worker with its findings, and with G39 (which `errors` option
-   the open sets).
-2. Then D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first; then D12.
+1. D4 of [plan-damage](docs/agents/plan-damage.md), section 0 first; then D12.
+2. Small, still open: SonarCloud's coverage (above), and whether a btree node that arrives wrong once is read again (end of G38).
 3. The shared `questions.md`: answers of the others to our question of 2026-12-23.
 
 Goal 6 ([plan-goal6](docs/agents/plan-goal6.md), answers in [decisions](docs/agents/decisions.md),
