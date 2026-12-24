@@ -49,7 +49,7 @@ mutable state. Adding a kind of call is a change to this contract.
 | `Provider.read(handle, offset, size, data)` | up to `size` bytes of the open document into `data`; the count | `ErrnoException(EIO)` |
 | `Provider.release(handle)` | free the handle (`ProxyRead.onRelease`) | nothing: a handle not open is logged |
 | `Provider.isChild(parentId, id)` | for `isChildDocument`: whether `id` is `parentId` or below it ([documents-provider](documents-provider.md), *Trees*) | nothing: false on any failure, logged (Android then refuses the tree request itself) |
-| `DebugImageActivity.openImage(filesDir, name)`, **debug builds only** | open the image file, register its filesystem; text: its root id or the error | nothing: errors are text |
+| `DebugImageActivity.openImage(filesDir, name)`, **debug builds only** | open the image file, register its filesystem; text: its root id or the error. Then writes the full report to `report.txt` in `filesDir`, the app's own folder, also if the name is refused | nothing: errors are text |
 | `SmokeActivity.runSmoke`, `runUsbSmoke`, `usbNotOpened` (the smoke app) | the smoke test, its USB mode, why no stick opened; text | nothing: errors are text |
 
 **Debug-only** (owner decision 2026-12-20, for E11's image root): `openImage` exists only in the
@@ -126,6 +126,7 @@ layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it on th
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-24 | "tests must be able to fetch the log without the owner, from logcat or from a file in the app's own folder" (owner, 2026-12-22, Q4) | *The calls*: `DebugImageActivity.openImage`, debug builds only, also writes `report.txt`; no new call, nothing on the disk |
 | 2026-12-24 | factual correction | *Errors*: a read can fail as `Damaged`, `Unverified` or `Unread` too |
 | 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Errors*: the kinds `Damaged`, `Unverified`, `Unread` |
 | 2026-12-22 | factual correction | *Checks*: the JNI layer has run on the tablet |
