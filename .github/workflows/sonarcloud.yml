@@ -1,5 +1,6 @@
 # CI-based SonarCloud analysis of windwerfer_androidbcachefs (clippy JSON + lcov of tools/, by
-# scripts/sonar-reports.sh). Called from CI on every push and pull request, and runnable by hand.
+# scripts/sonar-reports.sh, which also makes the test images: hence ubuntu-26.04, as in ci.yml).
+# Called from CI on every push and pull request, and runnable by hand.
 # SonarCloud's Automatic Analysis is off for this project (owner, 2026-12-20), so the scan runs
 # whenever the SONAR_TOKEN secret is there; fork pull requests never get it and skip with a notice.
 name: SonarCloud
@@ -18,6 +19,8 @@ jobs:
   sonarcloud:
     name: SonarCloud
     runs-on: ubuntu-26.04
+    # The reports include the tests on images, about as long as the host smoke test's.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,9 +55,19 @@ jobs:
         if: steps.token.outputs.available == 'true'
         run: scripts/sonar-reports.sh "$GITHUB_WORKSPACE"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: sonar-reports-logs
+          path: /var/tmp/abfs/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Check reports
         if: steps.token.outputs.available == 'true'
-        run: ls -la clippy-report.json lcov.info
+        run: |
+          ls -la clippy-report.json lcov.info
+          df -h /var/tmp
 
       # The Java glue is analysed from source: sonar.java.binaries names an empty directory, as
       # its classes are built only by Gradle in build.yml (docs/gaps.md G9).
