@@ -9,13 +9,18 @@
 //!   extent; and plain without checksums, where it is a block, and where wrong bytes are not noticed;
 //! - an extent gone, extents marked as lost, a node of the extents that cannot be read or only failed
 //!   its checksum;
-//! - a device that goes away, does not answer or gives an unknown error at any read: an error;
+//! - the root of the extents lost; a node in the middle, beside which every file is whole; the second of
+//!   the nodes of one file, read in small steps;
+//! - a device that goes away, does not answer or gives an unknown error at any read: an error, also if it
+//!   gives wrong bytes in between; a sector that fails once: no gap;
 //! - files that the format does not make, written by the engine to a copy of the image: with holes,
-//!   of 1 PiB, with shared data, with its data in the btree.
+//!   of 1 PiB, with shared data (gone, or marked as not found), with its data in the btree, and of
+//!   very many extents.
 //!
 //! Ignored unless run with `--ignored`, as it needs the images: scripts/host-smoke.sh makes them
 //! and runs this with `ABFS_APP_IMAGES` set to their directory.
 
+use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -23,7 +28,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 use abfs_block_source::FileSource;
-use abfs_fs_read::{Cause, DoubtKind, Gaps, NamedSource, SubvolInum, Volume, init, open_engine};
+use abfs_fs_read::{Cause, DoubtKind, Gaps, SubvolInum, Volume, init, open_engine};
 use abfs_usb_sim::MEDIUM_ERROR;
 use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::spos;
@@ -38,8 +43,10 @@ use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
 use bcachefs_kernel::posix::{dirent, inode, inode_opts, str_hash};
 
+mod disks;
 mod nodes;
 
+use disks::{images, named};
 use nodes::{
     Node, Patch, SECTOR, block_of, extent_gone, extents_lost, keys, keys_gone, leaves, name, nodes,
     summed,
@@ -65,6 +72,18 @@ const EMPTY: &str = "empty";
 const ODD: &str = "nested/level1/level2/odd-4097.bin";
 const ODD_SIZE: u64 = 4097;
 const RANDOM: &str = "random-1m.bin";
+/// Made of [`PIECES`] times the first [`PIECE_BYTES`] of [`ODD`], each an extent of its own.
+const CUT: &str = "nested/top.txt";
+const PIECES: u64 = 12_000;
+const PIECE_BYTES: u64 = 4096;
+
+/// What a read gives.
+#[derive(Clone, Debug)]
+enum Turn {
+    Right,
+    Wrong,
+    Fails(SourceError),
+}
 
 /// What is wrong with a device.
 #[derive(Default)]
@@ -72,6 +91,8 @@ struct Faults {
     patches: Vec<Patch>,
     /// A read of a byte of the range fails.
     bad: Vec<(Range<u64>, SourceError)>,
+    /// The reads of a byte of the range give these by turns.
+    turns: Option<(Range<u64>, [Turn; 2])>,
     /// Every read fails after so many.
     after: Option<(usize, SourceError)>,
 }
@@ -115,7 +136,24 @@ impl BlockSource for Disk {
         if let Some((_, e)) = bad.find(|(bad, _)| bad.start < end && offset < bad.end) {
             return Err(e.clone());
         }
+        let mut wrong = None;
+        if let Some((range, turns)) = &faults.turns {
+            let of = |read: &&Range<u64>| read.start < range.end && range.start < read.end;
+            let nth = reads.iter().filter(of).count();
+            if nth > 0 && of(&&(offset..end)) {
+                match &turns[(nth - 1) % turns.len()] {
+                    Turn::Right => {}
+                    Turn::Wrong => wrong = Some(range.start.max(offset)..range.end.min(end)),
+                    Turn::Fails(e) => return Err(e.clone()),
+                }
+            }
+        }
         self.image.read_at(offset, buf)?;
+        if let Some(at) = wrong {
+            for b in &mut buf[(at.start - offset) as usize..(at.end - offset) as usize] {
+                *b = !*b;
+            }
+        }
         for (at, bytes) in &faults.patches {
             let from = (*at).max(offset);
             let to = (at + bytes.len() as u64).min(end);
@@ -140,10 +178,7 @@ impl Open {
             image: FileSource::open(image).unwrap(),
             state: Mutex::new((faults, Vec::new())),
         });
-        let dev = NamedSource {
-            name: CString::new("rescue.img").unwrap(),
-            source: Arc::clone(&disk) as Arc<_>,
-        };
+        let dev = named(Arc::clone(&disk) as Arc<_>);
         let vol = open_engine(&[dev], None).and_then(Volume::new);
         Open {
             vol: vol.unwrap_or_else(|e| panic!("{}: {e}", image.display())),
@@ -496,6 +531,108 @@ fn check_index(image: &Image) {
     println!("rescue: a file that cannot be verified: ok: as it is, no gap");
 }
 
+/// The only node of the extents of the smoke image, its root, is none any more or lies on a bad sector: all is
+/// unknown.
+fn check_root(image: &Image) {
+    let want = image.file(LARGE);
+    let nodes = image.nodes(&[LARGE]);
+    let root = leaves(&nodes, Btree::extents).next().unwrap();
+    let at = root.at as u64;
+    for (how, faults) in [
+        ("is none", no_node(image, root)),
+        (
+            "on a bad sector",
+            unreadable(std::slice::from_ref(&(at..at + 1))),
+        ),
+    ] {
+        let mut open = Open::new(&image.path, faults);
+        let gaps = open.check(how, LARGE, &want);
+        assert_eq!(gaps.unknown.bytes(), want.len() as u64, "{how}: {gaps:?}");
+        assert!(gaps.lost.as_slice().is_empty(), "{how}: {gaps:?}");
+        open.close();
+        println!("rescue: the root of the extents {how}: ok: all unknown");
+    }
+}
+
+/// @node without its magic: no node.
+fn no_node(image: &Image, node: &Node) -> Faults {
+    let at = node.at as u64 + MAGIC_AT;
+    let magic = &image.bytes[at as usize..][..8];
+    Faults {
+        patches: vec![(at, magic.iter().map(|b| !b).collect())],
+        ..Faults::default()
+    }
+}
+
+/// A node in the middle of the extents is none any more: the files that have no key in it are whole, the last
+/// one before it too.
+fn check_middle(image: &Image) {
+    const MIDDLE: &str = "many/file-05000";
+    let nodes = image.nodes(&[MIDDLE]);
+    let open = Open::new(&image.path, Faults::default());
+    let middle = open.find(MIDDLE).inum;
+    open.close();
+    let inodes = |node: &Node| -> HashSet<u64> {
+        let of = node.bsets.iter().flat_map(|b| keys(&image.bytes, node, *b));
+        of.map(|(_, key)| key.p.inode).collect()
+    };
+    let mut extents = leaves(&nodes, Btree::extents);
+    let node = extents.find(|n| inodes(n).contains(&middle)).unwrap();
+    let within = inodes(node);
+    let mut open = Open::new(&image.path, no_node(image, node));
+    let (mut whole, mut unknown) = (0, 0);
+    for n in 0..10_000 {
+        let path = format!("many/file-{n:05}");
+        let want = image.file(&path);
+        let gaps = open.check("a node in the middle", &path, &want);
+        if within.contains(&open.find(&path).inum) {
+            assert_eq!(gaps.unknown.bytes(), want.len() as u64, "{path}: {gaps:?}");
+            unknown += 1;
+        } else {
+            assert!(gaps.is_empty(), "{path}: {gaps:?}");
+            whole += 1;
+        }
+    }
+    open.close();
+    assert!(whole > 0 && unknown > 0, "{whole}, {unknown}");
+    println!("rescue: a node in the middle: ok: {unknown} files unknown, {whole} whole");
+}
+
+/// The start of an extent is wrong at one read and fails at the next, or fails once and is then right.
+fn check_turns(image: &Image) {
+    let mut open = Open::new(&image.path, Faults::default());
+    let inum = open.find(LARGE);
+    let place = open.place(LARGE, 0);
+    open.close();
+    let want = image.file(LARGE);
+    for (turns, fine) in [
+        ([Turn::Wrong, Turn::Fails(SourceError::Timeout)], false),
+        ([Turn::Fails(SourceError::Timeout), Turn::Wrong], false),
+        ([Turn::Wrong, Turn::Fails(SourceError::Gone)], false),
+        ([Turn::Fails(medium()), Turn::Right], true),
+        ([Turn::Wrong, Turn::Right], true),
+    ] {
+        let mut open = Open::new(&image.path, Faults::default());
+        open.disk.set(Faults {
+            turns: Some((place.start..place.start + FLIPPED, turns.clone())),
+            ..Faults::default()
+        });
+        let mut gaps = Gaps::default();
+        let mut buf = vec![0; MIB as usize];
+        let read = open.vol.rescue_at(inum, 0, &mut buf, &mut gaps);
+        let _ = open.vol.close();
+        assert!(gaps.is_empty(), "{turns:?}: {gaps:?}");
+        match read {
+            Ok(n) => assert!(fine && buf[..n] == want[..n], "{turns:?}: no error"),
+            Err(e) => assert!(!fine && e.device_error().is_some(), "{turns:?}: {e}"),
+        }
+        println!(
+            "rescue: by turns {turns:?}: ok: no gap, an error: {}",
+            !fine
+        );
+    }
+}
+
 /// A node of the extents, one of several, that is none any more or lies on a bad sector: what it had is
 /// unknown, other files are whole. If the device does not answer there it is an error.
 fn check_node(image: &Image) {
@@ -517,14 +654,9 @@ fn check_node(image: &Image) {
     let other = other.as_str();
     open.close();
     let at = node.at as u64;
-    let magic = &image.bytes[node.at + MAGIC_AT as usize..][..8];
-    let wrong = Faults {
-        patches: vec![(at + MAGIC_AT, magic.iter().map(|b| !b).collect())],
-        ..Faults::default()
-    };
     let what = format!("{} node at {at}", name(node));
     for (how, faults) in [
-        ("is none", wrong),
+        ("is none", no_node(image, node)),
         (
             "on a bad sector",
             unreadable(std::slice::from_ref(&(at..at + 1))),
@@ -563,28 +695,37 @@ fn check_errors(image: &Image) {
     let inum = open.find(LARGE);
     let place = open.place(LARGE, 0);
     open.close();
-    for (e, cause) in [
+    let errors = [
         (SourceError::Gone, Cause::Gone),
         (SourceError::Timeout, Cause::Other),
         (SourceError::Refused, Cause::Other),
         (SourceError::Io(IoCause::Os(5)), Cause::Other),
-    ] {
+    ];
+    // Of one byte each read counts.
+    let lengths = [(2 * MIB as usize, 3), (1, 1)];
+    let all = lengths
+        .iter()
+        .flat_map(|l| errors.iter().map(move |e| (*l, e)));
+    for ((len, step), (e, cause)) in all {
         let mut failed = 0;
-        for after in (0..).step_by(3) {
+        for after in (0..).step_by(step) {
             let mut open = Open::new(&image.path, Faults::default());
             open.disk.set(Faults {
                 after: Some((after, e.clone())),
                 ..image.flipped(std::slice::from_ref(&place))
             });
             let mut gaps = Gaps::default();
-            let mut buf = vec![0; 2 * MIB as usize];
+            let mut buf = vec![0; len];
             let read = open.vol.rescue_at(inum, 0, &mut buf, &mut gaps);
             let reads = open.disk.reads().len();
             // The close reads nothing that is needed; a device that is gone may make it an error.
             let _ = open.vol.close();
             match read {
                 Err(met) => {
-                    assert_eq!(met.cause(), cause, "{e:?} after {after}: {met}");
+                    // Wrong data seen before it in the same try is the cause then.
+                    let known = met.cause() == *cause || met.cause() == Cause::Damaged;
+                    let said = met.device_error().is_some();
+                    assert!(known && said, "{e:?} after {after}: {met}");
                     assert!(gaps.is_empty(), "{e:?} after {after}: {gaps:?}");
                     failed += 1;
                 }
@@ -596,7 +737,7 @@ fn check_errors(image: &Image) {
             }
         }
         assert!(failed > 0, "{e:?}");
-        println!("rescue: {e:?} in the middle: ok: {failed} times an error");
+        println!("rescue: {e:?} while {len} bytes are read: ok: {failed} times an error");
     }
 }
 
@@ -610,7 +751,7 @@ fn find(fs: &Fs, path: &str) -> SubvolInum {
 }
 
 /// The child that writes to @image, a copy: a hole of 1 MiB put into [`LARGE`], [`RANDOM`] made 1 PiB
-/// long, the data of [`ODD`] shared with [`EMPTY`], and that of [`SMALL`] put into its key.
+/// long, the data of [`ODD`] shared with [`EMPTY`] and [`CUT`], and that of [`SMALL`] put into its key.
 fn writer(image: &Path) {
     init();
     let dev = CString::new(image.to_str().unwrap()).unwrap();
@@ -623,6 +764,12 @@ fn writer(image: &Path) {
     let (from, to) = (find(&fs, ODD), find(&fs, EMPTY));
     let shared = ODD_SIZE.div_ceil(SECTOR as u64);
     reflink::remap_range(&fs, to, 0, from, 0, shared, ODD_SIZE, &mut delta, false).unwrap();
+    // The same data at each place: extents that are never made one.
+    let (cut, piece) = (find(&fs, CUT), PIECE_BYTES / SECTOR as u64);
+    for n in 0..PIECES {
+        let size = (n + 1) * PIECE_BYTES;
+        reflink::remap_range(&fs, cut, n * piece, from, 0, piece, size, &mut delta, false).unwrap();
+    }
 
     let trans = btree_trans!(&fs);
     let huge = find(&fs, RANDOM);
@@ -662,6 +809,74 @@ fn writer(image: &Path) {
     fs.exit().unwrap();
 }
 
+/// The second of the nodes that have the extents of [`CUT`], whose inode is @inum, is lost: what it had is
+/// unknown and no more, also when read in steps of 4 KiB, one of which ends where the node begins.
+fn check_second(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u8]) {
+    let mut parts: Vec<(Range<u64>, u64)> = Vec::new();
+    for node in leaves(nodes, Btree::extents) {
+        let of = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+        let of: Vec<Range<u64>> = of
+            .filter(|(_, key)| key.p.inode == inum && key.size > 0)
+            .map(|(_, key)| key.p.offset - u64::from(key.size)..key.p.offset)
+            .collect();
+        let start = of.iter().map(|at| at.start).min();
+        let end = of.iter().map(|at| at.end).max();
+        if let (Some(start), Some(end)) = (start, end) {
+            let sector = SECTOR as u64;
+            parts.push((start * sector..end * sector, node.at as u64));
+        }
+    }
+    parts.sort_by_key(|(at, _)| at.start);
+    assert!(parts.len() > 1, "{CUT} is in one node: more pieces needed");
+    let (lost, at) = parts[1].clone();
+    let mut open = Open::new(path, unreadable(std::slice::from_ref(&(at..at + 1))));
+    let gaps = open.check("the second node", CUT, want);
+    assert_eq!(gaps.unknown.as_slice(), std::slice::from_ref(&lost));
+    assert!(gaps.lost.as_slice().is_empty(), "{gaps:?}");
+    let id = open.find(CUT);
+    for edge in [lost.start, lost.end] {
+        let near = edge.saturating_sub(MIB / 4)..(edge + MIB / 4).min(want.len() as u64);
+        let mut gaps = Gaps::default();
+        let whole = open.rescue(id, near.clone(), &mut gaps);
+        let (steps, step_gaps) = open.backwards(id, near.clone(), PIECE_BYTES);
+        assert!(steps == whole && step_gaps == gaps, "{near:?}");
+    }
+    open.close();
+    let of = parts.len();
+    println!("rescue: the second of {of} nodes of a file: ok: {lost:?} unknown");
+}
+
+/// The keys of [`EMPTY`], whose inode is @inum, marked: their shared data was once not found. It is unknown,
+/// [`ODD`] has the same data and is whole.
+fn check_doubted(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u8]) {
+    let mut marked: Vec<Patch> = Vec::new();
+    for node in leaves(nodes, Btree::extents) {
+        for &(from, to) in &node.bsets {
+            let mut bset = bytes[from..to].to_vec();
+            let mut any = false;
+            for (at, key) in keys(bytes, node, (from, to)) {
+                if key.p.inode == inum && u32::from(key.type_) == BkeyType::reflink_p.0 {
+                    // The value is the last 16 bytes; the mark is the lowest bit of its eighth.
+                    bset[at.end - 16 + 7 - from] |= 1;
+                    any = true;
+                }
+            }
+            if any {
+                let made = summed(&bset, from == node.at, from - node.at).unwrap();
+                marked.push((from as u64, made));
+            }
+        }
+    }
+    assert!(!marked.is_empty(), "no pointer to shared data");
+    let mut open = Open::patched(path, marked);
+    let gaps = open.check("shared data marked", EMPTY, want);
+    assert_eq!(gaps.unknown.bytes(), ODD_SIZE, "{gaps:?}");
+    assert!(gaps.lost.as_slice().is_empty(), "{gaps:?}");
+    assert!(open.check("beside it", ODD, want).is_empty());
+    open.close();
+    println!("rescue: shared data marked as not found: ok: {ODD_SIZE} bytes unknown");
+}
+
 /// What is in [`SMALL`] (scripts/make-test-image.sh).
 const SMALL_DATA: &[u8] = b"Hello from androidbcachefs.\n";
 
@@ -677,18 +892,20 @@ fn check_written(smoke: &Image, dir: &Path) {
         .unwrap();
     assert!(status.success(), "the writer: {status}");
     let bytes = std::fs::read(&path).unwrap();
-    let nodes = nodes_read(&path, &bytes, &[LARGE, EMPTY, ODD, SMALL]);
+    let nodes = nodes_read(&path, &bytes, &[LARGE, EMPTY, ODD, SMALL, CUT]);
 
     let mut open = Open::new(&path, Faults::default());
     let large = smoke.file(LARGE);
     let (before, after) = large.split_at(MIB as usize);
     let sparse = [before, &vec![0; MIB as usize], after].concat();
     let odd = smoke.file(ODD);
+    let cut = odd[..PIECE_BYTES as usize].repeat(PIECES as usize);
     for (file, want) in [
         (LARGE, &sparse[..]),
         (ODD, &odd[..]),
         (EMPTY, &odd[..]),
         (SMALL, SMALL_DATA),
+        (CUT, &cut[..]),
     ] {
         let gaps = open.check("written", file, want);
         assert!(gaps.is_empty(), "{file}: {gaps:?}");
@@ -696,6 +913,8 @@ fn check_written(smoke: &Image, dir: &Path) {
     }
     println!("rescue: written: ok: a hole, shared data and data in the btree are no gaps");
 
+    let cut_inum = open.find(CUT).inum;
+    let empty_inum = open.find(EMPTY).inum;
     let huge = open.find(RANDOM);
     let mut gaps = Gaps::default();
     assert!(open.rescue(huge, 0..MIB, &mut gaps) == smoke.file(RANDOM));
@@ -719,6 +938,9 @@ fn check_written(smoke: &Image, dir: &Path) {
     open.close();
     println!("rescue: written: ok: a file of 1 PiB, and a bad extent beside a hole: {lost:?}");
 
+    check_second(&path, &bytes, &nodes, cut_inum, &cut);
+    check_doubted(&path, &bytes, &nodes, empty_inum, &odd);
+
     // The shared data is gone from the reflink btree, the files still point to it.
     let gone: Vec<Patch> = leaves(&nodes, Btree::reflink)
         .filter_map(|node| {
@@ -736,6 +958,16 @@ fn check_written(smoke: &Image, dir: &Path) {
     assert!(open.check("beside it", LARGE, &sparse).is_empty());
     open.close();
     println!("rescue: shared data gone: ok: {ODD_SIZE} bytes lost in each file");
+
+    // Nothing of the shared data can be looked up: that there was data the files' own keys say.
+    let root = leaves(&nodes, Btree::reflink).next().unwrap().at as u64;
+    let bad = unreadable(std::slice::from_ref(&(root..root + 1)));
+    let mut open = Open::new(&path, bad);
+    let gaps = open.check("the index of shared data", EMPTY, &odd);
+    assert_eq!(gaps.lost.bytes(), ODD_SIZE, "{gaps:?}");
+    assert!(open.check("beside it", LARGE, &sparse).is_empty());
+    open.close();
+    println!("rescue: the index of shared data on a bad sector: ok: {ODD_SIZE} bytes lost");
 
     // A byte of the data in the key, the node's checksum made again: the data's own one is wrong.
     let flipped = leaves(&nodes, Btree::extents)
@@ -756,14 +988,6 @@ fn check_written(smoke: &Image, dir: &Path) {
     open.close();
     println!("rescue: data in the btree: ok: all of it lost, its own checksum being wrong");
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-fn images() -> PathBuf {
-    if let Some(dir) = std::env::var_os("ABFS_APP_IMAGES") {
-        return dir.into();
-    }
-    let abfs = std::env::var_os("ABFS").unwrap_or_else(|| "/var/tmp/abfs".into());
-    Path::new(&abfs).join("images")
 }
 
 fn main() -> ExitCode {
@@ -804,8 +1028,11 @@ fn main() -> ExitCode {
     check_data(&nochecksum, LARGE, "a bad sector", Some(block), unreadable);
     check_unnoticed(&nochecksum);
     check_index(&smoke);
+    check_root(&smoke);
     check_node(&many);
+    check_middle(&many);
     check_errors(&smoke);
+    check_turns(&smoke);
     check_written(&smoke, &images().join("rescue"));
     println!("rescue: passed");
     ExitCode::SUCCESS
