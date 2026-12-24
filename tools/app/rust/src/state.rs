@@ -48,14 +48,8 @@ impl DiskState {
             DiskState::Unread => {
                 "Something could not be read: the cable, the connection or a bad place on the disk."
             }
-            DiskState::DamageRecorded => {
-                "Damage recorded on the disk. Copy your files before it is used or repaired on a \
-                 Linux computer."
-            }
-            DiskState::DamageFound => {
-                "Damage found while reading. Copy your files before the disk is used or repaired on \
-                 a Linux computer."
-            }
+            DiskState::DamageRecorded => "Damage recorded on the disk. Copy your files first.",
+            DiskState::DamageFound => "Damage found while reading. Copy your files first.",
         }
     }
 }

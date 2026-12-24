@@ -34,8 +34,8 @@ moved unchanged.
 - **The snapshot is a copy made after each engine call,** so taking it waits for no open. Today's screen still does: `UsbVolumes`
   asks for the text on the worker thread that opens the disks, so "Opening ..." does not show there. The egui screen can.
 - **The option `errors` is left as the disk has it,** for now ([gaps](../gaps.md) G39; replaced the same day by d3-fix, above).
-- **Words:** for damage the screen says to copy the files before the disk is used or repaired on a Linux computer (the owner's
-  "rescue first").
+- **Words:** for damage the screen says "Copy your files first." and no more (the owner's "rescue first"; shortened by him the same
+  day).
 
 ## 2026-12-24: taken by session d3-s1 (plan-damage D3)
 
