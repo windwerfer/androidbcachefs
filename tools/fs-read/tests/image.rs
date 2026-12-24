@@ -15,9 +15,7 @@ use std::sync::Arc;
 
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
-use abfs_fs_read::{
-    Damage, DoubtKind, Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume,
-};
+use abfs_fs_read::{DoubtKind, Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume};
 use abfs_usb_sim::{Event, SimHandle, UsbSim};
 use bcachefs_kernel::os::block_source::Aligned;
 
