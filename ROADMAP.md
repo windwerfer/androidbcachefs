@@ -41,8 +41,8 @@ long shots. No time estimates.
 
 ### Before goal 5: CI and an upstream canary
 Moved here from "before goal 2" by the owner on 2026-12-16 ([decision](docs/agents/decisions.md),
-"roadmap order"): goals 2 and 3 were met without it, by waiver. The owner collects data before
-contacting upstream; the canary script is built now and runs locally.
+"roadmap order"): goals 2 and 3 were met without it, by waiver. The owner wants to know the
+project better before contacting upstream; the canary script is built now and runs locally.
 - [x] CI runs the gates of [AGENTS.md](AGENTS.md#3-gates). For now the CI is local:
   `scripts/ci.sh` runs the 7 gates that need no device, "passed: 7 gates" at d76d41d on
   2026-12-19 ([works](docs/works.md#ci)). Hosted CI runs on GitHub since the owner pushed

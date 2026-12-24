@@ -16,7 +16,7 @@ Do this at once when you get the role, without being asked (reading needs no tur
    work touches it. Read nothing else yet: no source code, no plans or reviews of finished goals, no
    sibling repository.
 2. Compare the record with reality: `git status --short`, `git log --oneline -10`, `git status -sb | head -1`
-   (what the owner has not pushed), `git config core.hooksPath` (must be `.githooks`),
+   (what is not pushed), `git config core.hooksPath` (must be `.githooks`),
    `scripts/docs-check.sh`, `df -h /var/tmp /tmp .` (below 15 GB free on any, start no build and tell the
    owner). If `bcachefs-tools/` exists, also its `git status --short`, and whether its commits are exported:
    as many in `git -C bcachefs-tools log --oneline "$(sed -n s/^sha=//p UPSTREAM)..HEAD"` as files in `patches/`.
@@ -91,7 +91,7 @@ Report:    at most 30 lines: result, commits, what ran, surprises, open question
   continues an existing worker.
 - **A worker that dies halfway:** look at `git status` and `git log` here and in `bcachefs-tools/`. Keep
   what is committed and passes, and brief a fresh worker for the rest.
-- Every build, test and fuzz run, yours too, goes through `heavy.sh` (AGENTS.md section 2): say so in the brief.
+- Every build, test and fuzz run, yours too, goes through the queue script, if this computer has one (AGENTS.md section 2): name its path in the brief. Also name where notes on the engine go: never into this repository (section 7).
 - Long jobs that need no device can go to the cloud computer: [cloud-jobs](cloud-jobs.md).
 
 ## The tablet and the stick
@@ -116,7 +116,7 @@ A report is a claim. Before you accept it:
 3. Code that touches the engine, the read path, USB, JNI, `unsafe` or hostile input gets a **separate
    review worker** that did not write it. Give it the commits and the contracts, not the author's reasoning.
 4. New facts are in the documents, not only in the report. If they are missing, the work is not finished.
-5. After the owner pushes code, look at the hosted CI and SonarCloud. Document-only pushes start no CI run.
+5. Then push (AGENTS.md section 4): only what passed, and read what goes out, as it is public at once. Look afterwards at the hosted CI and SonarCloud. Document-only pushes start no CI run.
 
 ## Keeping your context small
 

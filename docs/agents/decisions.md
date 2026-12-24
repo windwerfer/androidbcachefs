@@ -6,11 +6,48 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: the notes on the engine are kept outside the repository
+
+Owner decision (Thomas, 2026-12-24): what we note about the engine is kept outside the repository, new notes too. The engine changes
+in `patches/` stay. The wording of some older entries was adapted; what they decide is the same.
+
+## 2026-12-24: how we write about bcachefs
+
+Owner decision (Thomas, 2026-12-24): whoever works on bcachefs and reads this repository shall not get a bad impression. We
+build on their work and may be wrong. So documents, comments, commit messages and the app's texts say what we did and what we
+saw, not a verdict; no criticism of the design. What a user must know stays, in neutral words. At the
+owner's request the wording of the entries of 2026-12-22 and 23 was changed for this; what they decide is the same.
+
+## 2026-12-24: an information icon beside the damage message
+
+Owner decision (Thomas, 2026-12-24): beside the message that damage was found stands an information icon with a short explanation,
+no wall of text. Its text is written later; until the owner releases one, none goes into the code or the documents.
+
+## 2026-12-24: the queue for heavy jobs, worded for everybody
+
+Owner decision (Thomas, 2026-12-24), changes the wording of "heavy jobs run one at a time" (2026-12-22): AGENTS.md no longer names a
+script of another project, which others do not have. Where a computer has a queue script, heavy jobs go through it; otherwise the
+command runs directly. On the owner's computer nothing changes.
+
+## 2026-12-24: the manager pushes to GitHub
+
+Owner decision (Thomas, 2026-12-24), replaces "the owner pushes": the managers of the three projects push to GitHub themselves, `main`
+included, with an account of their own that is a collaborator. Only what passed the project's checks, only the project's own
+repository, never by force and never rewriting what is pushed; look at GitHub's checks afterwards. A push is public at once: no
+secrets, no private data. Workers and cloud computers do not push. Tags, releases and settings stay the owner's.
+
+## 2026-12-24: build output goes to `/var/tmp`, `/tmp` keeps small files that must survive
+
+Owner decision (Thomas, 2026-12-24): build output does not go into `/tmp` any more, only below `/var/tmp`, which is an external
+USB SSD. `/tmp` stays a named volume on the internal SSD, so that what is there survives when the external one drops out, as
+on 2026-12-23 after another drive was plugged in. For this project: whatever can be made again (builds, test images, logs) goes to
+`/var/tmp/abfs`; notes and small scripts of a session may be in `/tmp`; what must last is committed.
+
 ## 2026-12-23: an option "Open unverified files too"
 
 Owner decision (Thomas, 2026-12-23): yes, the Android app gets this option; where it stands in the GUI is decided later. It comes
-from the owner's idea of a mode "Like Linux" (shared notes of the three projects). With it, files that *cannot be verified* open in the
-normal entry under their own names, as on Linux; *damaged* files still fail there. The strict rule stays the default.
+from an idea of the owner's (shared notes of the three projects). With it, files that *cannot be verified* open in the
+normal entry under their own names; *damaged* files still fail there. The strict rule stays the default.
 
 Proposed by the manager with it: off by default, and a warning beside the switch that most of these files are probably fine but a few may be
 wrong. Reason: one bad place in the index can hold back thousands of good files; in winbcachefs' test 10 of 7,248 such files were
@@ -18,11 +55,9 @@ wrong (small images, its own reader).
 
 ## 2026-12-23: the guide says: rescue first, repair only a copy
 
-Agreed for all three systems (Thomas, 2026-12-23), after winbcachefs' test in a Linux VM; fills in what "two kinds of doubtful
-files" below left open. With one copy of the index, `bcachefs fsck` mended nothing in 18 of 18 damaged images, and a normal mount
-on Linux or `fsck -y` writes the damaged block again with a valid checksum: afterwards no reader can notice the damage. So the
-app's message and the guide say: rescue your files first, before the disk is used or repaired on a Linux computer; repair only
-a copy. Only for a disk that keeps two copies of its index the tip is a Linux computer, and then `bcachefs scrub`.
+Agreed for all three systems (Thomas, 2026-12-23); fills in what "two kinds of doubtful files" below left open. The app's
+message and the guide say: copy your files first, and repair only a copy of the disk. For a disk that keeps two copies of its index the
+tip is `bcachefs scrub`.
 
 ## 2026-12-23: the details of the rescue design are approved
 
@@ -46,7 +81,7 @@ Owner decisions (Thomas, 2026-12-23), the first four made for all three systems;
 - **"Check this disk" and the list** give both numbers, the two kinds apart.
 - **On our rescue screen** (proposed by the manager, the owner said yes): the choice of three is for damaged files only; files
   that cannot be verified are in the rescue entry anyway. Windows has no such choice, it can save several versions.
-- **The guide** says: copy first, and repair only a copy. More after winbcachefs' test of `bcachefs fsck`.
+- **The guide** says: copy first, and repair only a copy.
 - **All rescued files as one zip** (for this app): a button beside the list of damaged files saves the whole set into one zip,
   at a place the user chooses, with the folder structure of the disk, since names can occur twice.
 
@@ -199,13 +234,12 @@ Owner decision (Thomas, 2026-12-22): do what users expect from the main file too
   It needs a file manager of our own, which is not planned: other apps do the copying. Open, for the owner.
 
 The manager reads this as a yes to opening a damaged folder with a warning, since the other files must stay
-reachable, and has told the owner so. Whether the engine gives out data with a wrong checksum without a patch is not
-checked.
+reachable, and has told the owner so.
 
-## 2026-12-22: found engine bugs go into the shared list without asking
+## 2026-12-22: notes on the engine are shared among the three projects
 
-Owner decision (Thomas, 2026-12-22): whoever finds an engine bug adds it to `docs/engine-findings.md` in
-`bcachefs-test-images` without asking first; what is uncertain is said there. It is tested once it is in.
+Owner decision (Thomas, 2026-12-22): whoever notes something about the engine shares it with the other two projects without
+asking first; what is uncertain is said there.
 
 ## 2026-12-22: a cloud environment for each project, set up by a script
 
@@ -264,7 +298,7 @@ background) and 8 (settings) are not answered yet.
 - **Q9 = a for now.** In the final version a folder with a damaged entry opens, and the user gets as much of
   the data as possible, as in winbcachefs: a rescue mode that fills damaged parts with zeroes, and one that
   also ignores wrong checksums. How the app offers this is open.
-- **The stick run:** the manager picks a sensible time, after the engine fixes are in; the owner is present. An
+- **The stick run:** the manager picks a sensible time; the owner is present. An
   exFAT stick may be read in it as well (read only, as in E12).
 
 ## 2026-12-22: long jobs may run on a cloud computer
@@ -368,8 +402,7 @@ contracts*). Reason: the repository alone must carry every rule a human or any C
 - **Upstream.** Nothing goes upstream, and nobody contacts upstream (Kent Overstreet, or a crate's
   maintainers), without the owner's go.
 - **Deferred until the owner's go:** moving the upstream pin and running the canary against a new
-  pin; review-goal4 finding 45; offering patches upstream; G2 (the linux-keyutils fix); the
-  pitfall *`bcachefs format` with a passphrase ignores `--source`*; the licence questions of G15
+  pin; review-goal4 finding 45; offering patches upstream; G2 (the linux-keyutils fix); the licence questions of G15
   and G17, decided before any publication (as 2026-12-16 *licences*).
 - **Small steps (2026-12-18).** Changes to upstream code stay small, traceable integration points
   (the series in `patches/`). Work is done in small steps, each with its own commit and its own

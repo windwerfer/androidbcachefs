@@ -15,7 +15,7 @@ The repository and the brief are all there is.
    your tool suggests. You may be cut off at any moment; what is committed is safe. Engine changes are safe
    only once exported to `patches/` (`scripts/export-patches.sh`).
 5. **Prove it.** Run the brief's "done when" command. If it fails, report the failure and its output; never
-   weaken a check to make it pass. Every build, test and fuzz run goes through `heavy.sh`, in the background
+   weaken a check to make it pass. Every build, test and fuzz run goes through the queue script your brief names, if any, in the background
    with a log (AGENTS.md section 2).
 6. **Leave what you learned** where it belongs, in the same commit: a trap in pitfalls, a proved fact in
    works, a shortfall in gaps, a choice of yours in choices. One entry in the devlog at the end.

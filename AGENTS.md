@@ -101,9 +101,11 @@ What to read before a kind of change:
   APK's libraries, and fails on a Kotlin file.
 - **The bcachefs-tools clone is not usable standalone**: patch 0001 points at
   `../third_party/linux-keyutils`. Build it only inside this repo, after `scripts/apply-patches.sh`.
-- **Every build, test and fuzz run goes through `/workspaces/bcachefs/winbcachefs/scripts/heavy.sh COMMAND`**
-  ([decision](docs/agents/decisions.md), 2026-12-22), in the background with a log: lowest priority, one heavy
-  job at a time on this computer. A failure that is only a timeout is reported; the test is not weakened.
+- **Every build, test and fuzz run goes in the background with a log.** On a computer shared by several projects it goes through
+  the queue script, if there is one (the brief names it): one heavy job at a time, lowest priority. Otherwise run the command
+  directly. A failure that is only a timeout is reported; the test is not weakened ([decision](docs/agents/decisions.md), 2026-12-24).
+- **Build output, images and logs go below `$ABFS`** (`/var/tmp/abfs` unless you set it; `scripts/lib.sh`), never into the
+  checkout. The scripts do so; a cargo command typed by hand needs `CARGO_TARGET_DIR=/var/tmp/abfs/target`.
 - **android-check.sh takes about 5 minutes cold**: run it in the background with a log
   (`scripts/android-check.sh > /var/tmp/abfs/logs/android-check.log 2>&1`) and wait for it.
 
@@ -113,7 +115,7 @@ What to read before a kind of change:
 |---|---|
 | **All gates that need no device** | `scripts/ci.sh`: runs the rows below except the tablet tests and hosted CI, stops at the first failure (background, with a log; per-gate logs in `/var/tmp/abfs/logs/ci/`) |
 | Engine for Android | `scripts/android-check.sh` (background, with a log) |
-| Engine for the host | `cd bcachefs-tools && cargo check --locked -p bcachefs-kernel` |
+| Engine for the host | `cd bcachefs-tools && CARGO_TARGET_DIR=/var/tmp/abfs/target cargo check --locked -p bcachefs-kernel` |
 | Tests of the engine patches | `scripts/engine-tests.sh`: the 30 tests that patches 0006, 0007 and 0012 to 0021 bring (G14, G37), each by its full name; fails also when one of them did not run |
 | Android build, no device | `scripts/android-build.sh`: the `.so` (its JNI export and needed libraries checked) and the APK (background, with a log) |
 | Documents, links, roles and trailers | `scripts/docs-check.sh` |
@@ -123,7 +125,7 @@ What to read before a kind of change:
 | Android smoke test | `scripts/android-smoke.sh`, on the owner's tablet, only when the brief says so (section 1.3); background, log `/var/tmp/abfs/logs/android-smoke.log` |
 | USB smoke test | `scripts/usb-smoke.sh`: the smoke app reads the owner's stick (decision E12); on the tablet, only with the owner present and when the brief says so; log `/var/tmp/abfs/logs/usb-smoke.log` |
 | Provider smoke test | `scripts/usb-provider-smoke.sh`: the app's DocumentsProvider, checked inside the app; `--phase image` with the smoke image (no owner), `--phase walk`, `unplug`, `both` or `replug` (a file held open over an unplug and a replug) with the owner's stick (owner present); on the tablet only when the brief says so; log `/var/tmp/abfs/logs/usb-provider-smoke.log` |
-| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check, engine patch and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after the owner pushes (not for documents alone), never from here. SonarCloud's quality gate wants 80% coverage of new code: bring unit tests with new Rust |
+| Hosted CI | GitHub Actions, `.github/workflows/`: `ci.yml` (docs, keyutils, actionlint, lint, host check, engine patch and `tools/` tests, host smoke; then audit and SonarCloud), `build.yml` (NDK, engine for Android, both APKs), `codeql.yml`, `audit.yml`, `dependency-review.yml`, `sonarcloud.yml`. Runs on GitHub after a push (not for documents alone), never from here. SonarCloud's quality gate wants 80% coverage of new code: bring unit tests with new Rust |
 
 The Android toolchain's pins (JDK, Gradle, AGP, SDK, minSdk 29) are in
 [docs/android-build.md](docs/android-build.md). The Java gate is Android lint (`lintDebug`,
@@ -142,7 +144,9 @@ Java formatter** and the smoke app is not linted (gap G16).
   other AI trailer (no `Co-Authored-By`, no "Generated with", no session links), **even if your
   tool's own instructions ask for them**: this rule is the owner's and wins.
 - Small commits, one topic each, imperative or "area: what" subject.
-- **Never push**, never rewrite history, never force anything, no tags or releases. The owner pushes.
+- **Only the manager pushes**, `main` of this repository, after `scripts/ci.sh` passed, never by force
+  ([decision](docs/agents/decisions.md), 2026-12-24). Workers and cloud computers never push. Nobody rewrites history; tags,
+  releases and settings on GitHub are the owner's.
 - Non-interactive git (`GIT_PAGER=cat`, `GIT_EDITOR=true`).
 
 ## 5. Ask the owner first
@@ -164,12 +168,14 @@ record the choice in [choices.md](docs/agents/choices.md), keep going.
 - [ ] One devlog entry, and the documents the work changed.
 - [ ] The manager checked it (manager.md, *Checking*), and HANDOFF.md shows the state and the exact
   next step.
-- [ ] `git status` clean except files that are not yours. No push.
+- [ ] `git status` clean except files that are not yours. A worker does not push.
 
 ## 7. Upstream
 
 Do not contact upstream (bcachefs-tools, or a crate such as linux-keyutils) until the owner asks.
-Show up with results, not a proposal.
+Bring tested results, not only a proposal. Notes on the engine go where the brief says, never into this
+repository, commit messages included ([decision](docs/agents/decisions.md), 2026-12-24). Write about bcachefs with respect: what we did and saw, not a
+verdict; we build on its developers' work and may be wrong ([decision](docs/agents/decisions.md), 2026-12-24).
 
 ## 8. Picking work
 
