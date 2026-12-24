@@ -23,7 +23,7 @@ use bcachefs_kernel::os::bio::{IoBuf, io_buf};
 use bcachefs_kernel::os::kernel::WRITE;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
-use bcachefs_kernel::posix::{dirent, inode, str_hash};
+use bcachefs_kernel::posix::{dirent, str_hash};
 use bcachefs_kernel::sb::io::{DevSpec, read_super_dev};
 use bcachefs_kernel::sb::members::sb_member;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
@@ -464,6 +464,14 @@ impl Volume {
         self.watch.borrow().damage().clone()
     }
 
+    /// A number that rises with each error met that may touch an answer judged before
+    /// ([`Volume::doubt`]): a btree node that left the memory may be read again, and badly. An error
+    /// in a file's data does not count, as the read that meets it fails.
+    pub fn errors(&self) -> u64 {
+        self.look();
+        self.watch.borrow().errors()
+    }
+
     fn look(&self) {
         self.watch.borrow_mut().look(self.engine());
     }
@@ -498,7 +506,7 @@ impl Volume {
     }
 
     fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked> {
-        inode::find_by_inum(self.engine(), inum)
+        trust::find_inode(self.engine(), inum)
             .map_err(|e| Error::engine(format!("inode {}:{}", inum.subvol, inum.inum), e))
     }
 
@@ -630,8 +638,8 @@ impl Volume {
         self.noted(read)
     }
 
-    /// The symlink @inum's target, as the CLI's readlink reads it: its data, up to a NUL or its
-    /// size, at most [`MAX_SYMLINK_BYTES`].
+    /// The symlink @inum's target: its data, as long as its size, at most [`MAX_SYMLINK_BYTES`]. No
+    /// target has a NUL, and lost data reads as zeroes: one that does is an error.
     pub fn read_link(&mut self, inum: SubvolInum) -> Result<OsString> {
         let target = self.target(inum);
         self.noted(target)
@@ -640,6 +648,12 @@ impl Volume {
     fn target(&mut self, inum: SubvolInum) -> Result<OsString> {
         let bi = self.inode_of(inum, Kind::Symlink)?;
         let len = bi.bi_size;
+        if len == 0 {
+            return Err(Error::new(format!(
+                "symlink {}:{}: it has no target",
+                inum.subvol, inum.inum
+            )));
+        }
         if len > MAX_SYMLINK_BYTES {
             return Err(Error::new(format!(
                 "symlink {}:{}: a target of {len} bytes is over the {MAX_SYMLINK_BYTES} read",
@@ -648,8 +662,12 @@ impl Volume {
         }
         let mut target = vec![0; len as usize];
         self.read_range(inum, &bi, 0, len, &mut target)?;
-        let end = target.iter().position(|&b| b == 0).unwrap_or(target.len());
-        target.truncate(end);
+        if let Some(end) = target.iter().position(|&b| b == 0) {
+            return Err(Error::new(format!(
+                "symlink {}:{}: the target ends after {end} of its {len} bytes",
+                inum.subvol, inum.inum
+            )));
+        }
         Ok(OsString::from_vec(target))
     }
 

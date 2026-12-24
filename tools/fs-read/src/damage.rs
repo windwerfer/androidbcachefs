@@ -249,6 +249,12 @@ impl FailedReads {
         !reads.is_empty()
     }
 
+    /// The places where one failed.
+    fn places(&self) -> u64 {
+        let reads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        reads.len() as u64
+    }
+
     /// Whether one of @source failed that had a byte of @range.
     pub(crate) fn over(&self, source: usize, range: &Range<u64>) -> bool {
         let reads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -351,14 +357,24 @@ impl Before {
     }
 }
 
-/// The kinds in the engine's error counts, from its own text: `Fs::errors` is not public.
-/// A line is the error's name, its count and two times.
-fn counted(text: &str) -> impl Iterator<Item = SbErrorId> {
+/// The kinds in the engine's error counts and how often each was met, from its own text:
+/// `Fs::errors` is not public. A line is the error's name, its count and two times.
+fn counted(text: &str) -> impl Iterator<Item = (SbErrorId, u64)> {
     text.lines().filter_map(|line| {
-        let name = line.split_whitespace().next()?;
+        let mut words = line.split_whitespace();
+        let name = words.next()?;
         let mut ids = SbErrorId::ALL.iter();
-        ids.find(|id| id.name() == Some(name)).copied()
+        let id = ids.find(|id| id.name() == Some(name)).copied()?;
+        // A line is a sign also if its count is none.
+        let nr = words.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+        Some((id, nr))
     })
+}
+
+/// Whether the error @name is about a file's data, not about what leads to it: the read that meets
+/// one fails, or another copy was good.
+fn is_data_error(name: &str) -> bool {
+    name.starts_with("data_") || is_device_error(name)
 }
 
 /// The btrees that hold something on every filesystem ever written: the root directory's inode, its
@@ -408,6 +424,8 @@ pub(crate) struct Watch {
     rootless: Vec<Btree>,
     /// How many errors the engine had thrown when its counts were last read.
     thrown: Option<u64>,
+    /// How many of them were not about a file's data.
+    met: u64,
     damage: Damage,
 }
 
@@ -426,6 +444,7 @@ impl Watch {
             failed,
             rootless,
             thrown: None,
+            met: 0,
             damage,
         }
     }
@@ -452,7 +471,10 @@ impl Watch {
         // was thrown since; the number is taken first, for what comes meanwhile.
         let thrown = fs.counter_read(PersistentCounter::error_throw);
         if self.thrown.replace(thrown) != Some(thrown) {
-            now.extend(new_errors(fs));
+            let errors = new_errors(fs);
+            let met = errors.iter().filter(|(name, _)| !is_data_error(name));
+            self.met = met.map(|(_, nr)| nr).sum();
+            now.extend(errors.into_iter().map(|(name, _)| Sign::Error(name)));
         }
         // Last: a failed read comes before its signs.
         let read_failed = self.read_failed(fs);
@@ -460,6 +482,11 @@ impl Watch {
             now.insert(Sign::ReadFailed);
         }
         self.damage.merge(&self.before.recorded, now, read_failed);
+    }
+
+    /// A number that rises with each error that may touch answers already judged.
+    pub(crate) fn errors(&self) -> u64 {
+        self.met + self.failed.as_ref().map_or(0, |f| f.places())
     }
 
     pub(crate) fn failed(&self) -> Option<&FailedReads> {
@@ -481,16 +508,16 @@ impl Watch {
     }
 }
 
-/// The kinds of error the engine met since the open. Its counts start at none: at this pin nothing
-/// loads those of the superblock, the disk's history (sb/io.rs, `sb_to_fs`), so there is none to
-/// take off. The damage test opens a disk with a history: were it loaded, that would show it as
-/// damage.
-fn new_errors(fs: &Fs) -> Vec<Sign> {
+/// The kinds of error the engine met since the open, and how often. Its counts start at none: at this
+/// pin nothing loads those of the superblock, the disk's history (sb/io.rs, `sb_to_fs`), so there is
+/// none to take off. The damage test opens a disk with a history: were it loaded, that would show it
+/// as damage.
+fn new_errors(fs: &Fs) -> Vec<(&'static str, u64)> {
     let mut text = Printbuf::new();
     fs.errors_to_text(&mut text);
     counted(text.as_str())
-        .filter(|id| !NOT_DAMAGE.contains(id))
-        .filter_map(|id| id.name().map(Sign::Error))
+        .filter(|(id, _)| !NOT_DAMAGE.contains(id))
+        .filter_map(|(id, nr)| Some((id.name()?, nr)))
         .collect()
 }
 
@@ -625,12 +652,26 @@ mod tests {
     }
 
     #[test]
+    fn only_errors_beside_the_data_touch_what_was_judged() {
+        for name in [
+            "data_read_csum_err",
+            "data_decompress_err_lz4",
+            "blk_sts_ioerr",
+        ] {
+            assert!(is_data_error(name), "{name}");
+        }
+        for name in ["bset_bad_csum", "btree_node_read_err", "inode_unpack_error"] {
+            assert!(!is_data_error(name), "{name}");
+        }
+    }
+
+    #[test]
     fn the_engines_text_is_read_by_name() {
         let text = "bset_bad_csum            12   2026-12-22 10:00:00  2026-12-22 10:00:01\n\
                     (unknown error 999)      3    2026-12-22 10:00:00  2026-12-22 10:00:01\n";
         assert_eq!(
             counted(text).collect::<Vec<_>>(),
-            [SbErrorId::bset_bad_csum]
+            [(SbErrorId::bset_bad_csum, 12)]
         );
         assert_eq!(counted("").count(), 0);
         assert_eq!(btree_name(BTREE_ID_NR_MAX), "(unknown)");

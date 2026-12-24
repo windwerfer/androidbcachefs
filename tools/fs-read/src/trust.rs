@@ -21,10 +21,12 @@ use bcachefs_kernel::data::reflink_format::ReflinkP;
 use bcachefs_kernel::errcode::BchError;
 use bcachefs_kernel::format::{BTREE_MAX_DEPTH, Bpos, Btree, Error as LostData};
 use bcachefs_kernel::fs::{Fs, FsFlag};
-use bcachefs_kernel::posix::dirent;
+use bcachefs_kernel::posix::dirent::{self, Dirent, DirentTarget};
 use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
 use bcachefs_kernel::posix::inode_format::InodeFlags;
-use bcachefs_kernel::posix::logged_ops_format::{LoggedOpFinsert, LoggedOpTruncate, LoggedOpsInum};
+use bcachefs_kernel::posix::logged_ops_format::{
+    LoggedOpFinsert, LoggedOpFinsertState, LoggedOpTruncate, LoggedOpsInum,
+};
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
 
@@ -80,6 +82,42 @@ struct Extents {
     lost: bool,
     /// The ranges of the reflink btree it points to.
     shared: Vec<Range<u64>>,
+}
+
+/// What size changes that the writer did not finish say of a file (posix/logged_ops.rs): the open
+/// does not finish them (`norecovery`).
+#[derive(Default)]
+struct CutOff {
+    /// A range was being inserted or collapsed: some extents are moved, others not.
+    shifting: bool,
+    /// The sizes it was being cut to. Set first: what lies past it is only not removed yet.
+    truncated: Vec<u64>,
+}
+
+/// Whether an insert (@src before @dst, where the extents go) or a collapse at @state leaves the
+/// file neither as it was nor as it was to be (data/io_misc.rs, `__resume_finsert`). A collapse
+/// removes its range before the state changes; the size and the last state are set together.
+fn half_shifted(state: LoggedOpFinsertState, src: u64, dst: u64) -> bool {
+    match state {
+        LoggedOpFinsertState::LOGGED_OP_FINSERT_start => dst < src,
+        LoggedOpFinsertState::LOGGED_OP_FINSERT_finish => false,
+        _ => true,
+    }
+}
+
+/// The inode @inum as its subvolume sees it. Not by the engine's `inode::find_by_inum`: that goes
+/// through the key cache, whose fill (btree/key_cache/fill.rs, `btree_key_cache_fill`) looks in the
+/// journal only for a key of the very snapshot asked for. On a disk not shut down it gives an inode
+/// as it was before, if the newer one is of a snapshot above (docs/gaps.md G38).
+pub(crate) fn find_inode(
+    fs: &Fs,
+    inum: SubvolInum,
+) -> std::result::Result<InodeUnpacked, BchError> {
+    let trans = btree_trans!(fs);
+    trans.lockrestart_do(|t| {
+        let snapshot = subvolume::lookup(t, inum.subvol)?.snapshot();
+        inode::find_by_inum_snapshot(t, inum.inum, snapshot, BtreeIterFlags::empty())
+    })
 }
 
 /// One question, on its way through the btrees.
@@ -211,7 +249,7 @@ impl Judge<'_> {
     fn inode(&mut self, inum: SubvolInum) -> Judged<InodeUnpacked> {
         let at = |snapshot| spos(0, inum.inum, snapshot);
         self.nodes(Btree::inodes, at(0), at(u32::MAX))?;
-        Ok(inode::find_by_inum(self.fs, inum)?)
+        Ok(find_inode(self.fs, inum)?)
     }
 
     /// The nodes with every key of @inum in @btree, whose positions begin with the inode.
@@ -219,8 +257,15 @@ impl Judge<'_> {
         self.nodes(btree, spos(inum, 0, 0), spos(inum, u64::MAX, u32::MAX))
     }
 
-    /// The data of @bi, seen in @snapshot.
-    fn data(&mut self, bi: &InodeUnpacked, snapshot: u32) -> Judged<()> {
+    /// The data of @bi, the inode @inum, seen in @snapshot.
+    fn data(&mut self, inum: SubvolInum, bi: &InodeUnpacked, snapshot: u32) -> Judged<()> {
+        let cut_off = self.cut_off(inum)?;
+        if cut_off.shifting {
+            self.add(
+                DoubtKind::Damaged,
+                "its writer was stopped while it moved the file's data",
+            );
+        }
         self.all_of(Btree::extents, bi.bi_inum)?;
         let last = last_sector(bi.bi_size, self.fs.block_bytes());
         let extents = self.extents(bi.bi_inum, snapshot, last)?;
@@ -238,7 +283,7 @@ impl Judge<'_> {
         }
         if let Some(end) = extents.past_end
             && !bi.flag(InodeFlags::i_size_dirty)
-            && !self.resized(bi.bi_inum)?
+            && !cut_off.truncated.contains(&bi.bi_size)
         {
             self.add(
                 DoubtKind::Damaged,
@@ -276,25 +321,37 @@ impl Judge<'_> {
         Ok(found)
     }
 
-    /// Whether the writer was stopped while it changed the size of @inum: extents past its end are
-    /// then what the next writer would remove or move, not damage.
-    fn resized(&self, inum: u64) -> Judged<bool> {
-        let trans = btree_trans!(self.fs);
+    /// What the logged operations say of @inum. In doubt of them the file cannot be verified, never
+    /// more: they are no part of it.
+    fn cut_off(&mut self, inum: SubvolInum) -> Judged<CutOff> {
         let ops = u64::from(LoggedOpsInum::LOGGED_OPS_INUM_logged_ops.0);
-        let mut iter = BtreeIter::new(
-            &trans,
-            Btree::logged_ops,
-            pos(ops, 0),
-            BtreeIterFlags::empty(),
-        );
-        let found = iter.for_each_max(&trans, pos(ops, u64::MAX), |_, _, k| {
-            let truncate = k.arm::<LoggedOpTruncate>().map(|op| op.v().inum.get());
-            let shift = k.arm::<LoggedOpFinsert>().map(|op| op.v().inum.get());
-            Ok(if truncate.or(shift) == Some(inum) {
-                ControlFlow::Break(true)
-            } else {
-                ControlFlow::Continue(())
-            })
+        let (start, end) = (pos(ops, 0), pos(ops, u64::MAX));
+        let before = self.found.take();
+        let asked = self.nodes(Btree::logged_ops, start, end);
+        if let Some(doubt) = std::mem::replace(&mut self.found, before) {
+            self.add(doubt.kind.min(DoubtKind::Unverified), doubt.why);
+        }
+        let mut found = CutOff::default();
+        match asked {
+            Err(Stop::Noted) => return Ok(found),
+            asked => asked?,
+        }
+        let trans = btree_trans!(self.fs);
+        let mut iter = BtreeIter::new(&trans, Btree::logged_ops, start, BtreeIterFlags::empty());
+        iter.for_each_max(&trans, end, |_, _, k| {
+            let is = |subvol: u32, of: u64| subvol == inum.subvol && of == inum.inum;
+            if let Some(op) = k.arm::<LoggedOpTruncate>().map(|op| op.v())
+                && is(op.subvol.get(), op.inum.get())
+            {
+                found.truncated.push(op.new_i_size.get());
+            }
+            if let Some(op) = k.arm::<LoggedOpFinsert>().map(|op| op.v())
+                && is(op.subvol.get(), op.inum.get())
+            {
+                found.shifting |=
+                    half_shifted(op.state.get(), op.src_offset.get(), op.dst_offset.get());
+            }
+            Ok(ControlFlow::<()>::Continue(()))
         })?;
         Ok(found)
     }
@@ -343,7 +400,7 @@ impl Judge<'_> {
         if bi.bi_mode.is_dir() {
             self.all_of(Btree::dirents, inum.inum)
         } else if bi.bi_mode.is_reg() || bi.bi_mode.is_lnk() {
-            self.data(&bi, snapshot)
+            self.data(inum, &bi, snapshot)
         } else {
             Ok(())
         }
@@ -356,18 +413,65 @@ impl Judge<'_> {
         self.root(Btree::dirents)?;
         let hash = bcachefs_kernel::posix::str_hash::hash_info_init(self.fs, &bi)?;
         let trans = btree_trans!(self.fs);
-        let offset = trans.lockrestart_do(|t| {
+        let (offset, target) = trans.lockrestart_do(|t| {
             let mut iter = BtreeIter::uninit(t.trans());
             let none = BtreeIterFlags::empty();
             let k = dirent::lookup_key(t, &mut iter, dir, &hash, name, none)?;
-            Ok(k.k.p.offset)
+            let target = match Dirent::from(k).target() {
+                DirentTarget::Inode { inum, .. } => Some(inum),
+                DirentTarget::Subvol { .. } => None,
+            };
+            Ok((k.k.p.offset, target))
         })?;
         drop(trans);
         self.nodes(
             Btree::dirents,
             spos(dir.inum, offset, 0),
             spos(dir.inum, offset, u32::MAX),
-        )
+        )?;
+        match target {
+            Some(inum) => self.names_back(SubvolInum { inum, ..dir }, (dir.inum, offset)),
+            None => Ok(()),
+        }
+    }
+
+    /// The inode @inum, which the entry @at names, a directory and an offset in it, remembers an entry
+    /// that names it: @at, or if it has several names one of the others. As the engine's own lookup
+    /// checks it on Linux (posix/namei.rs, `check_dirent_inode_dirent`), so that an entry that
+    /// leads to another file is noticed. One that remembers none is as it may be. A subvolume's
+    /// root is left out: its entry names the subvolume.
+    fn names_back(&mut self, inum: SubvolInum, at: (u64, u64)) -> Judged<()> {
+        let bi = find_inode(self.fs, inum)?;
+        let back = (bi.bi_dir, bi.bi_dir_offset);
+        if bi.bi_subvol != 0 || !bi.has_backpointer() || back == at {
+            return Ok(());
+        }
+        if bi.bi_mode.is_dir() || bi.bi_nlink == 0 {
+            self.add(
+                DoubtKind::Damaged,
+                "the entry leads to what has one name, another",
+            );
+            return Ok(());
+        }
+        let place = |snapshot| spos(back.0, back.1, snapshot);
+        self.nodes(Btree::dirents, place(0), place(u32::MAX))?;
+        let trans = btree_trans!(self.fs);
+        let names = trans.lockrestart_do(|t| {
+            let snapshot = subvolume::lookup(t, inum.subvol)?.snapshot();
+            let mut iter =
+                BtreeIter::new(t, Btree::dirents, place(snapshot), BtreeIterFlags::empty());
+            let entry = iter.peek_slot(t)?.and_then(Dirent::new);
+            Ok(entry.is_some_and(|d| {
+                matches!(d.target(), DirentTarget::Inode { inum: named, .. } if named == inum.inum)
+            }))
+        })?;
+        if !names {
+            self.add(
+                DoubtKind::Damaged,
+                "the entry leads to what remembers another name, which is not there",
+            );
+        }
+        Ok(())
     }
 }
 
@@ -390,6 +494,22 @@ impl Volume {
         self.judge(what, |judge| judge.entry(dir, name))
     }
 
+    /// What the failure @why of a call says of what it asked for: that it is damaged, or once a read
+    /// of the volume failed perhaps only that.
+    pub fn doubt_of_failure(&self, why: impl Into<String>) -> Doubt {
+        let mut judge = self.judge_of();
+        judge.add_failure(why);
+        judge.found.expect("the failure just added")
+    }
+
+    fn judge_of(&self) -> Judge<'_> {
+        Judge {
+            vol: self,
+            fs: self.engine(),
+            found: None,
+        }
+    }
+
     fn judge(
         &self,
         what: impl Fn() -> String,
@@ -403,11 +523,7 @@ impl Volume {
         {
             return Ok(self.whole.clone());
         }
-        let mut judge = Judge {
-            vol: self,
-            fs: self.engine(),
-            found: None,
-        };
+        let mut judge = self.judge_of();
         match ask(&mut judge) {
             Ok(()) | Err(Stop::Noted) => {}
             Err(Stop::Engine(e)) if e.matches(Errno::ENOMEM) => {
@@ -485,6 +601,29 @@ mod tests {
         for kind in kinds {
             assert_eq!(below.clone().max(doubt(kind)), doubt(kind));
             below = doubt(kind);
+        }
+    }
+
+    #[test]
+    fn a_shift_is_whole_only_before_it_begins_and_after_its_end() {
+        use LoggedOpFinsertState as S;
+        let (insert, collapse) = ((8, 16), (16, 8));
+        for (state, (src, dst), half) in [
+            (S::LOGGED_OP_FINSERT_start, insert, false),
+            (S::LOGGED_OP_FINSERT_start, collapse, true),
+            (S::LOGGED_OP_FINSERT_shift_extents, insert, true),
+            (S::LOGGED_OP_FINSERT_shift_extents, collapse, true),
+            (S::LOGGED_OP_FINSERT_finish, insert, false),
+            (S::LOGGED_OP_FINSERT_finish, collapse, false),
+            // One this engine does not know.
+            (LoggedOpFinsertState(9), insert, true),
+        ] {
+            assert_eq!(
+                half_shifted(state, src, dst),
+                half,
+                "{} {src} {dst}",
+                state.0
+            );
         }
     }
 
