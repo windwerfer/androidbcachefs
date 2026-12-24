@@ -167,8 +167,8 @@ fn lost(read: Result<()>) -> Result<Lost> {
     let of_data = |e: BchError| e.matches(Errcode::data_read) || says_damaged(e);
     let known = e.engine_error().is_some_and(of_data);
     match (e.cause(), e.device.as_ref().map(|(cause, _)| *cause)) {
-        (Cause::Damaged, None) if known => Ok(Lost::Damaged),
-        (Cause::Damaged | Cause::Medium, Some(Cause::Medium)) if known => Ok(Lost::Medium),
+        (Cause::Damaged, None | Some(Cause::Medium)) if known => Ok(Lost::Damaged),
+        (Cause::Medium, _) if known => Ok(Lost::Medium),
         _ => Err(e),
     }
 }
@@ -262,6 +262,18 @@ fn says(fs: &Fs, btree: Btree, k: BkeySC<'_>) -> Says {
 /// none failed and what arrived is wrong.
 fn is_lost_for(cause: Option<Cause>) -> bool {
     matches!(cause, None | Some(Cause::Medium))
+}
+
+/// Up to where the offsets of @inode cannot be looked up in @snapshot, or @last, for a node that ends at
+/// @end and cannot be read: a key is looked up by the first position after its offset.
+fn unknown_to(end: Bpos, inode: u64, snapshot: u32, last: u64) -> u64 {
+    if end.inode != inode {
+        last
+    } else if snapshot > end.snapshot {
+        end.offset - 1
+    } else {
+        end.offset
+    }
 }
 
 impl Volume {
@@ -454,11 +466,11 @@ impl Volume {
                 Some((end, cause)) if is_lost_for(cause) => end,
                 _ => return Err(failed(e)),
             };
-            let end = if end.inode == inode {
-                end.offset
-            } else {
-                range.end
-            };
+            let end = unknown_to(end, inode, snapshot, range.end);
+            // Never on an intact iterator; else the walk would not end.
+            if end <= at {
+                return Err(failed(e));
+            }
             found.push((at..end, Says::Is(How::Unknown)));
             at = end;
         }

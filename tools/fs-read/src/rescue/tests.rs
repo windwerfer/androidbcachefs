@@ -335,7 +335,7 @@ fn a_loss_is_what_the_engine_and_the_device_both_know() {
 #[test]
 fn wrong_data_does_not_hide_what_the_device_said() {
     for (cause, is) in [
-        (Cause::Medium, Some(Lost::Medium)),
+        (Cause::Medium, Some(Lost::Damaged)),
         (Cause::Gone, None),
         (Cause::Other, None),
     ] {
@@ -384,4 +384,14 @@ fn units_are_a_whole_part_or_its_blocks() {
 fn an_index_is_lost_only_on_a_bad_medium_or_as_wrong_bytes() {
     assert!(is_lost_for(None) && is_lost_for(Some(Cause::Medium)));
     assert!(!is_lost_for(Some(Cause::Gone)) && !is_lost_for(Some(Cause::Other)));
+}
+
+#[test]
+fn after_a_bad_node_the_walk_goes_on_where_the_next_begins() {
+    let end = spos(7, 100, 5);
+    // The search for offset 99 is for (100, snapshot): in this node, or already past it.
+    assert_eq!(unknown_to(end, 7, 5, 1000), 100);
+    assert_eq!(unknown_to(end, 7, 4, 1000), 100);
+    assert_eq!(unknown_to(end, 7, 6, 1000), 99);
+    assert_eq!(unknown_to(end, 6, 6, 1000), 1000);
 }
