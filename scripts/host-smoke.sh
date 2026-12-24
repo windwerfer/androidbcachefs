@@ -325,6 +325,19 @@ else
   problem "errors: a failed read said the wrong cause, or gave out wrong bytes (log $ERRORS_LOG)"
 fi
 
+# The report (tools/app/rust/tests/report.rs, plan-goal6 S3) of the smoke image while data of a file
+# arrives damaged, once the stick is gone and once it is closed: the state, the count and the log, and no
+# name of a file.
+REPORT_LOG=$ABFS/images/report.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test report -- --ignored --nocapture) \
+    > "$REPORT_LOG" 2>&1 && grep -qa '^report: passed$' "$REPORT_LOG"; then
+  grep -aE '^report: [^:]*: ok' "$REPORT_LOG" | sed 's/^report: /host-smoke: report: /'
+else
+  tail -n 20 "$REPORT_LOG" | sed 's/^/  report: /'
+  problem "report: the report of a damaged disk is wrong (log $REPORT_LOG)"
+fi
+
 # The close of a volume looks once more for signs of damage (plan-damage D4, tools/fs-read/src/tests.rs).
 CLOSE_LOG=$ABFS/images/close.log
 if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \

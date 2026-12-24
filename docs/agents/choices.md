@@ -5,6 +5,30 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session s3-log (plan-goal6 S3)
+
+- **The log is kept where all lines pass** (`tools/android-glue/src/kept.rs`): the newest 4000 lines, at most 256 KiB of text, a line at most
+  1000 bytes. What is over is dropped, the oldest first, and counted; a cut line says how long it was. 256 KiB
+  is for the share sheet later, as Android limits what an intent carries. The numbers are chosen, not measured.
+- **A line is one line:** control characters, line separators and bidirectional controls are U+FFFD, the rule for labels
+  since d3-fix, now in one place. Lines from stderr begin with `stderr:`, so none of them looks like one of the app's. Logcat gets
+  the text as before.
+- **The lock is held only to add a line or to copy them,** and nothing under it writes to stderr: the thread that empties
+  that pipe takes the lock too. Its order with the engine's locks does not matter, as no engine call is made with it.
+- **File names stay out of the report, in debug builds too:** there logcat has them, the kept log has "an entry" (`log_apart`). The
+  reason why a disk is gone is shown without a name for the same reason, on the screen as well.
+- **The engine's lines are kept as they are** and can hold names, as the plan says (4.3): names cannot be removed reliably from free text, and
+  without these lines the report says little. The report says so at its top.
+- **The disk's label and UUID stay in,** as the plan has them among what the text can hold: with two sticks nothing else tells whose line it
+  is. The report says that too.
+- **Not in the report: the list of damaged files,** only its counts, and that they are only counts.
+- **The build is named by the commit,** which `scripts/android-build.sh` hands to the compiler (`ABFS_BUILD`; "-dirty" with changes), and the
+  engine by `UPSTREAM`. The version is the library's, as Rust does not know the APK's `versionName`.
+- **Android's version and the model come from system properties** (`__system_property_get` of Android's libc), so no Java is needed.
+- **How a test fetches it (Q4):** the log from logcat, as before; the whole report, in debug builds, from `files/report.txt`,
+  which every start of `DebugImageActivity` with an image writes anew. The image name `.` is refused before anything is opened, so
+  it asks for the report alone. Release builds write no file.
+
 ## 2026-12-24: taken by session goal6-s2 (plan-goal6 S2)
 
 - **Also named: BitLocker and LUKS.** A BitLocker stick has a boot sector much like FAT's, and an encrypted disk should not

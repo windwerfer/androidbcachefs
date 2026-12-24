@@ -143,6 +143,16 @@ every native call of its own on one worker thread; `Provider` is the DocumentsPr
 one native call, documents opened as proxy descriptors (decision E5) read by `ProxyRead` on one
 handler thread. No foreground service (decision E10).
 
+**The report** (plan-goal6 S3), for tests over adb: the debug APK writes it to `files/report.txt` each time `DebugImageActivity`
+is started with an image. The name `.` is refused, so nothing is opened and the disks stay as they are. Remove an old file first and
+wait for the new one, as the activity does not wait. Not yet run on the tablet:
+
+```sh
+adb shell run-as org.androidbcachefs rm -f files/report.txt
+adb shell am start -W --activity-multiple-task -n org.androidbcachefs/.DebugImageActivity --es image .
+adb exec-out run-as org.androidbcachefs cat files/report.txt
+```
+
 **The debug image root** (decision E11; jni-boundary.md *Debug-only*): in the debug APK only,
 `DebugImageActivity` opens an image file in the app's files directory as a root. Exported, but only
 holders of `android.permission.DUMP` may start it: adb's shell has it (measured on the tablet,

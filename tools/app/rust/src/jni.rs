@@ -113,7 +113,7 @@ impl Env {
 
     /// @e logged and thrown as @t, unless an exception is pending already.
     fn throw(&self, t: Throw, e: &AppError) {
-        log(Priority::Error, &e.logged());
+        e.log();
         if self.check().is_err() {
             return;
         }
@@ -327,7 +327,8 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
 /// `DebugImageActivity.openImage(String filesDir, String name): String`, debug builds only
 /// (decision E11, owner decision 2026-12-20; built with the feature `debug-image`, which the
 /// release library lacks): the image file @name in @filesDir opened read-only and registered; the
-/// text for the screen, its root id or the error. Throws nothing: errors are text.
+/// text for the screen, its root id or the error. Throws nothing: errors are text. Then the report is
+/// written into @filesDir ([`api::write_report`]), also if @name is refused.
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @files_dir and @name are null or strings.
@@ -341,17 +342,21 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_DebugImageActivity_openIm
 ) -> jstring {
     abfs_android_glue::start(TAG);
     let env = Env(env);
-    let opened = env
-        .rust_string(files_dir, "files directory", Kind::Internal)
-        .and_then(|dir| {
-            let name = env.rust_string(name, "image name", Kind::Internal)?;
-            caught(|| api::open_image(std::path::Path::new(&dir), &name))
-                .map(|root| format!("Opened image:{name}: root {root}"))
-        });
+    let dir = env.rust_string(files_dir, "files directory", Kind::Internal);
+    let opened = dir.clone().and_then(|dir| {
+        let name = env.rust_string(name, "image name", Kind::Internal)?;
+        caught(|| api::open_image(std::path::Path::new(&dir), &name))
+            .map(|root| format!("Opened image:{name}: root {root}"))
+    });
     let text = opened.unwrap_or_else(|e| {
-        log(Priority::Error, &e.to_string());
+        e.log();
         e.to_string()
     });
+    if let Ok(dir) = dir
+        && let Err(e) = caught(|| api::write_report(std::path::Path::new(&dir)))
+    {
+        e.log();
+    }
     env.string(&text).unwrap_or(ptr::null_mut())
 }
 

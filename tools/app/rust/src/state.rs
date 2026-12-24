@@ -164,6 +164,10 @@ pub struct Snapshot {
 impl Snapshot {
     /// The text for the app's screen.
     pub fn text(&self) -> String {
+        self.lines().join("\n")
+    }
+
+    pub(crate) fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.stopped.iter().cloned().collect();
         lines.extend(
             self.opening
@@ -197,7 +201,7 @@ impl Snapshot {
             Some(Failure::Other(e)) => lines.push(format!("Last failure: {e}")),
             None => {}
         }
-        lines.join("\n")
+        lines
     }
 }
 

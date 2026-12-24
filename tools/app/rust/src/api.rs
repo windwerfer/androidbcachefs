@@ -9,7 +9,7 @@ use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use abfs_android_glue::{Failure as Stopped, Priority, log, poisoned};
+use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
 
@@ -17,6 +17,7 @@ use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, locked};
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
+use crate::report;
 use crate::rows::{Table, doc_table, root_table};
 use crate::state::{Failure, Snapshot};
 
@@ -288,6 +289,24 @@ pub fn status() -> String {
     snapshot().text()
 }
 
+/// The report: what the app and the system are, every disk and its state, and the log. Waits for no
+/// engine call, as [`snapshot`].
+pub fn report() -> String {
+    report::text(&snapshot(), &kept())
+}
+
+/// The name of the file [`write_report`] makes.
+pub const REPORT: &str = "report.txt";
+
+/// The [`report`] as the file [`REPORT`] in @dir, the app's files directory, whole or not at all. For
+/// tests over adb (decision of 2026-12-22, Q4), so of the debug build only, as [`open_image`].
+pub fn write_report(dir: &Path) -> Result<()> {
+    let at = |e: std::io::Error| AppError::new(Kind::Io, format!("{REPORT}: {e}"));
+    let new = dir.join(format!("{REPORT}.new"));
+    std::fs::write(&new, report()).map_err(at)?;
+    std::fs::rename(&new, dir.join(REPORT)).map_err(at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,6 +483,22 @@ mod tests {
         for (e, kind) in inits {
             assert_eq!(init_kind(&e), kind, "{e}");
         }
+    }
+
+    #[test]
+    fn the_report_is_written_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("abfs-app-{}-report", std::process::id()));
+        std::fs::create_dir(&dir).expect("a scratch directory");
+        log(Priority::Info, "the line of this test");
+        write_report(&dir).expect("written");
+        let written = std::fs::read_to_string(dir.join(REPORT)).expect("the report");
+        assert!(written.contains("Z I the line of this test\n"), "{written}");
+        let files = std::fs::read_dir(&dir).expect("the directory").count();
+        assert_eq!(files, 1, "nothing beside it");
+        std::fs::remove_dir_all(&dir).expect("removing the scratch directory");
+        let e = write_report(&dir).expect_err("no directory");
+        assert_eq!(e.kind, Kind::Io, "{e}");
+        assert!(e.msg.starts_with("report.txt: "), "{e}");
     }
 
     #[test]

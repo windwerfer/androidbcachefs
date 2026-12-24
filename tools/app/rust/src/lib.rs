@@ -13,6 +13,7 @@ mod jni;
 pub mod losses;
 pub mod mime;
 mod registry;
+pub mod report;
 pub mod resolve;
 pub mod rows;
 pub mod state;

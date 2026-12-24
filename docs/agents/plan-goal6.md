@@ -1,6 +1,6 @@
 # Plan goal 6: a minimal GUI
 
-> **Status:** plan; S1 and S2 are built (2026-12-24); the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
+> **Status:** plan; S1 and S2 are built (2026-12-24), S1 without the open option `errors`, and S3 is written (2026-12-24); the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
 > **Pin:** `66f0d49` · **Gaps:** G15, G16, G17, G21, G22, G27, G29, G30, G35 ([gaps](../gaps.md)) ·
 > **Contracts:** [jni-boundary](../contracts/jni-boundary.md),
 > [documents-provider](../contracts/documents-provider.md),
@@ -272,7 +272,7 @@ and need no egui.
 |---|---|---|---|
 | S1, **done 2026-12-24** but for the open option `errors` (G39) | the states of 4.1 in `fs-read` and the registry; the snapshot; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
 | S2, **done 2026-12-24** | naming other file systems, encryption, MBR and GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
-| S3 | the log kept in memory, the report text (4.3) | host: size limit, cut lines, the report of a damaged image | `scripts/host-smoke.sh`, extended |
+| S3, **written 2026-12-24** | the log kept in memory, the report text (4.3): `tools/android-glue/src/kept.rs`, `tools/app/rust/src/report.rs`, `api::report` | host: size limit, cut lines, dropped lines counted, hostile text, threads, a stopped engine, the report of a damaged image | `scripts/host-smoke.sh`, extended |
 | S4 | egui 0.34.3 in the lock, the stricter licence checks (section 2), both screens in Rust | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
 | S5 | the contract text (Q2), `UiView`, the boundary calls, the renderer, the fallback; Back, insets, dark mode, rotation | build only: exports, `libEGL.so`, Android lint | `scripts/android-build.sh`, extended |
 | S6 | the actions: open in Files, share, settings file | host: which action a press gives; build | `scripts/android-build.sh` |

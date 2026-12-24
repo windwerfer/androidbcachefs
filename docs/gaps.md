@@ -281,6 +281,10 @@ Withdrawn: it concerned tooling outside this repository.
   says what failed is lost.
 - Fix: the JNI library sends its process's stderr to logcat with a pipe pump, `rustix` as a
   direct dependency.
+- Since 2026-12-24 (plan-goal6 S3) the newest lines are also kept in memory and are part of the report (`api::report`). Left: they are lost with the
+  process (Q4, decided); a disk that causes very many lines pushes the older ones out, which the report counts; lines from
+  stderr can name files, which the report says; off Android stderr is not collected, so the host tests feed that path by
+  hand; nothing of it has run on the tablet, the system properties among it.
 
 ## G23: no USB mass-storage source
 - **Status:** closed 2026-12-20: `UsbDisk` over usbfs in `tools/block-source` read the owner's stick
