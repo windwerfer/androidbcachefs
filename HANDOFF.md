@@ -6,7 +6,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project now runs with a manager and workers
-([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at a1cfda2.
+([manager.md](docs/agents/manager.md)). Hosted CI, Build and CodeQL succeeded at 1f2af8b.
 
 - **Not run on the tablet since:** the fixes of review-goal5 A and B (ROADMAP goal 5), patches 0011 to 0021, D1, D2, D3 and S1.
 - **Done 2026-12-23:** D1 of plan-damage: the app opens with `norecovery`; a stick pulled out in the middle of a write opens, any size
@@ -20,12 +20,12 @@ other apps, read-only. The project now runs with a manager and workers
 - **Notes on the engine** are kept outside the repository (decision 2026-12-24).
 - **Damage while reading:** the detector (G38) is in `fs-read`, reviewed and used by D2. The plan is
   `docs/agents/plan-damage.md`, its section 0 first; the owner's decisions of 2026-12-23 are all in it.
-- **Cloud computer:** all 7 gates of baa7f8e passed there with Google's copy of Maven Central (cloud-jobs.md). Our
-  `scripts/cloud-setup.sh` with its guard has not run there: it needs the next push.
+- **Cloud computer:** all 7 gates of baa7f8e passed there (cloud-jobs.md). `scripts/cloud-setup.sh` with its guard has not run there yet.
 - **D3 and S1 are done** (2754fb8, 50c1c1e to c3c1c36, 2026-12-24): a failed read says why, the text screen says the state of the disk.
   Reviewed; the findings are fixed and G39 is closed; the manager read those fixes, they were not reviewed again. The worker's
-  `scripts/ci.sh` passed at c3c1c36.
-- **SonarCloud's gate** failed at a1cfda2 on one point: 51.7% coverage of new code (it wants 80%). The cause is not looked into.
+  `scripts/ci.sh` passed at c3c1c36, the manager's at 1f2af8b (pushed).
+- **SonarCloud's gate** fails at 1f2af8b on coverage of new code alone: 53.0% (it wants 80%). `scripts/sonar-reports.sh` does not run the
+  `#[ignore]` tests that need images (most missing: `trust.rs`), and `scripts/test_manager_turn.py`, a test, counts as 355 uncovered lines.
 - **Pushing:** the manager does it, after `scripts/ci.sh` (decision 2026-12-24).
 - **Uncommitted:** nothing.
 
