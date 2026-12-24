@@ -2,14 +2,11 @@
 //! An image as a source that changes or fails reads once it is told to, and the documents on it: for
 //! the tests that need the images of scripts/make-test-image.sh.
 
-use std::ffi::CString;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use abfs_app::api;
 use abfs_app::rows::Value;
 use abfs_block_source::FileSource;
-use abfs_fs_read::NamedSource;
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 
 /// What becomes of a read.
@@ -89,21 +86,6 @@ impl BlockSource for Acting {
             buf.iter_mut().take(FLIPPED).for_each(|b| *b = !*b);
         }
         Ok(())
-    }
-}
-
-pub fn images() -> PathBuf {
-    if let Some(dir) = std::env::var_os("ABFS_APP_IMAGES") {
-        return dir.into();
-    }
-    let abfs = std::env::var_os("ABFS").unwrap_or_else(|| "/var/tmp/abfs".into());
-    Path::new(&abfs).join("images")
-}
-
-pub fn named(source: Arc<dyn BlockSource>) -> NamedSource {
-    NamedSource {
-        name: CString::new("errors.img").unwrap(),
-        source,
     }
 }
 

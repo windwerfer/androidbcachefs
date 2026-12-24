@@ -23,8 +23,10 @@ use abfs_usb_sim::{Fault, MEDIUM_ERROR, UsbSim, When};
 use bcachefs_kernel::os::block_source::{Aligned, IoCause, SourceError};
 
 mod acting;
+mod disks;
 
-use acting::{Act, Acting, Rule, at, every, find, images, named};
+use acting::{Act, Acting, Rule, at, every, find};
+use disks::{images, named};
 
 /// A read the size a provider's proxy asks for, and one of many extents.
 const PIECE: usize = 128 * 1024;

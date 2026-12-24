@@ -17,8 +17,10 @@ use abfs_fs_read::NamedSource;
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError, check_range};
 
 mod acting;
+mod disks;
 
-use acting::{Act, Acting, Rule, every, find, images, named};
+use acting::{Act, Acting, Rule, every, find};
+use disks::{images, named};
 
 const UNSAFELY: &str = "This stick was not removed safely.";
 
