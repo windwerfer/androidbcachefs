@@ -64,7 +64,8 @@ Withdrawn: it concerned tooling outside this repository.
   winbcachefs: `.github/workflows/ci.yml` (docs-check, keyutils-check, actionlint, lint.sh, the
   host `cargo check`, `engine-tests.sh` and `tools/` unit tests, host-smoke.sh; audit and SonarCloud called),
   `build.yml` (android-ndk.sh, android-check.sh, android-build.sh; the two APKs uploaded),
-  `sonarcloud.yml` (`scripts/sonar-reports.sh`: clippy JSON and lcov of `tools/`), `codeql.yml`
+  `sonarcloud.yml` (`scripts/sonar-reports.sh`: clippy JSON and lcov of `tools/`,
+  since 2026-12-24 with the tests that need images), `codeql.yml`
   (Rust, Java, Python, Actions; `bcachefs-tools/` ignored), `audit.yml` (cargo audit on both
   lockfiles, cargo deny on `tools/` by `tools/deny.toml`; no advisory ignored since G34),
   `dependency-review.yml`; `sonar-project.properties`; badges in README.md. Checked locally only:

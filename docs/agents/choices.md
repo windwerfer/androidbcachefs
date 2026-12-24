@@ -5,6 +5,19 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session sonar (the tests on images in the coverage)
+
+- **`scripts/sonar-reports.sh` runs the tests that need images too,** on images of its own below `$ABFS/images/sonar`, made anew each time,
+  so that it does not change host-smoke's. The three images of the state test are made by the same commands as in host-smoke.sh.
+- **All coverage runs are release builds,** the unit tests too: one report reads one profile, and host-smoke has only ever run the tests
+  on images in release. Unit tests in a debug build stay in the host job of `ci.yml`. Only the crates of `tools/` are instrumented,
+  not the engine.
+- **The damage test runs whole, its case counts as they are.** The checks in its own process (a size change cut off, a relabelled root and
+  others) seem to reach code that no other test does; that is from reading them, not measured. It has no smaller selection. Its
+  cases run in child processes that the test kills when it is done with them, and a killed process writes no profile: what only
+  they reach is not counted, though they take most of the test's time.
+- **A test on images that did not run fails the script,** by the line each prints at its end, as in host-smoke.sh.
+
 ## 2026-12-24: taken by session damage-d12 (plan-damage D12)
 
 - **The option "Open unverified files too" is in memory only** (the manager's word), of the app and not of a disk, so it is off again after
