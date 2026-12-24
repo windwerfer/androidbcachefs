@@ -498,7 +498,15 @@ impl Volume {
     pub fn doubt_of_failure(&self, why: impl Into<String>) -> Doubt {
         let mut judge = self.judge_of();
         judge.add_failure(why);
-        judge.found.expect("the failure just added")
+        self.told(judge.found).expect("the failure just added")
+    }
+
+    /// @doubt, about to be told. Damage is known of the whole volume from then on.
+    fn told(&self, doubt: Option<Doubt>) -> Option<Doubt> {
+        if doubt.as_ref().is_some_and(|d| d.kind == DoubtKind::Damaged) {
+            self.watch.borrow_mut().refused();
+        }
+        doubt
     }
 
     fn judge_of(&self) -> Judge<'_> {
@@ -534,8 +542,8 @@ impl Volume {
             }
             Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
         }
-        let found = judge.found;
-        self.noted(begin, Ok(found.max(self.whole.clone())))
+        let found = self.told(judge.found.max(self.whole.clone()));
+        self.noted(begin, Ok(found))
     }
 
     /// Whether a read of the journal failed: the state read may then be an older one.

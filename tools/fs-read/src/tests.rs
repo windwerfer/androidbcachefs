@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 
-use bcachefs_kernel::format::EncryptedKey;
+use bcachefs_kernel::format::{Btree, EncryptedKey};
 use bcachefs_kernel::init::dev::SbHandle;
 use bcachefs_kernel::sb::io::SbResize;
 
@@ -310,12 +310,65 @@ fn the_superblock_says_what_state_the_disk_is_in() {
     assert_eq!(said(&due), (false, true, none));
     let not_due = of(&|sb| ext(sb, Default::default()));
     assert_eq!(said(&not_due), (false, false, none));
-    for flag in [
-        |sb: &mut SbHandle| sb.sb_mut().set_has_errors(true),
-        |sb: &mut SbHandle| sb.sb_mut().set_has_topology_errors(true),
+    let lost = |sb: &mut SbHandle| {
+        let u64s = size_of::<SbFieldExt>() / size_of::<u64>();
+        let ext = sb.field_resize::<SbFieldExt>(u64s as u32).unwrap();
+        ext.whole_mut().unwrap().btrees_lost_data = Btree::inodes.into();
+    };
+    for damaged in [
+        of(&|sb| sb.sb_mut().set_has_errors(true)),
+        of(&|sb| sb.sb_mut().set_has_topology_errors(true)),
+        of(&lost),
     ] {
-        let damaged = of(&flag);
         assert_eq!(said(&damaged), (false, false, State::Damaged));
         assert!(damaged.damage.has(Origin::Recorded) && !damaged.damage.has(Origin::Found));
     }
+}
+
+#[test]
+fn each_error_of_wrong_data_is_damage_and_no_other() {
+    let cause = |e: Errcode| Error::engine("read", e.into()).cause();
+    for e in [
+        Errcode::data_read_csum_err,
+        Errcode::data_read_retry_csum_err,
+        Errcode::decompress_lz4,
+        Errcode::decompress_zstd_src_len_bad,
+        Errcode::ZSTD_error_corruption_detected,
+        Errcode::data_read_decompress_err,
+        Errcode::extent_poisoned,
+        Errcode::key_type_error,
+    ] {
+        assert_eq!(cause(e), Cause::Damaged, "{e:?}");
+    }
+    // A btree node's error does not say whether the device failed.
+    for e in [
+        Errcode::btree_node_read_err_cached,
+        Errcode::btree_node_read_error,
+        Errcode::btree_node_validate_err_csum,
+    ] {
+        assert_eq!(cause(e), Cause::Other, "{e:?}");
+        assert!(damage::says_node_unreadable(e.into()), "{e:?}");
+    }
+    for e in [Errcode::data_read_io_err, Errcode::BLK_STS_IOERR] {
+        assert_eq!(cause(e), Cause::Other, "{e:?}");
+        assert!(!damage::says_node_unreadable(e.into()), "{e:?}");
+    }
+}
+
+#[test]
+fn what_was_wrong_once_is_what_it_is_the_second_time() {
+    let wrong = || Error::engine("read", Errcode::data_read_csum_err.into());
+    let other = || Error::new("other");
+    let gone = || other().met(false, Some((Cause::Gone, SourceError::Gone)));
+    let run = |answers: Vec<Result<u8>>| {
+        let mut answers = answers.into_iter();
+        let read = twice(|| answers.next().unwrap());
+        (read.map_err(|e| e.cause()), answers.count())
+    };
+    assert_eq!(run(vec![Ok(1), Ok(2)]), (Ok(1), 1));
+    assert_eq!(run(vec![Err(other()), Ok(2)]), (Err(Cause::Other), 1));
+    assert_eq!(run(vec![Err(wrong()), Ok(2)]), (Ok(2), 0));
+    let twice_wrong = vec![Err(wrong()), Err(wrong()), Ok(3)];
+    assert_eq!(run(twice_wrong), (Err(Cause::Damaged), 1));
+    assert_eq!(run(vec![Err(wrong()), Err(gone())]), (Err(Cause::Gone), 0));
 }

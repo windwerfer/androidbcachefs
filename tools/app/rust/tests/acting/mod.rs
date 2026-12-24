@@ -16,30 +16,41 @@ use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     Pass,
-    /// Its first bytes are inverted, a compressed extent's header among them.
+    /// Its first bytes are inverted, a compressed extent's header among them, a btree node's checksum
+    /// and magic.
     Flip,
     Fail(SourceError),
 }
 
-pub const FLIPPED: usize = 16;
+pub const FLIPPED: usize = 24;
 
 /// What becomes of the reads from now on: @after of them pass, the next one gets @first, as does
-/// every later one at its place (the engine reads again what was wrong), the others @rest.
+/// every later one at its place (the engine reads again what was wrong) until it got it @turns times,
+/// the others @rest. @reads is where they read.
 #[derive(Debug, Clone)]
 pub struct Rule {
     pub after: usize,
     pub place: Option<u64>,
     pub first: Act,
+    pub turns: usize,
     pub rest: Act,
+    pub reads: Vec<u64>,
+}
+
+/// @first at the first place read, or at @place, @turns times, and @rest otherwise.
+pub fn at(place: Option<u64>, first: Act, turns: usize, rest: Act) -> Rule {
+    Rule {
+        after: 0,
+        place,
+        first,
+        turns,
+        rest,
+        reads: Vec::new(),
+    }
 }
 
 pub fn every(act: Act) -> Rule {
-    Rule {
-        after: 0,
-        place: None,
-        first: act.clone(),
-        rest: act,
-    }
+    at(None, act.clone(), usize::MAX, act)
 }
 
 pub struct Acting {
@@ -59,10 +70,12 @@ impl BlockSource for Acting {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), SourceError> {
         let act = {
             let mut rule = self.rule.lock().unwrap();
+            rule.reads.push(offset);
             if rule.after > 0 {
                 rule.after -= 1;
                 Act::Pass
-            } else if *rule.place.get_or_insert(offset) == offset {
+            } else if *rule.place.get_or_insert(offset) == offset && rule.turns > 0 {
+                rule.turns -= 1;
                 rule.first.clone()
             } else {
                 rule.rest.clone()

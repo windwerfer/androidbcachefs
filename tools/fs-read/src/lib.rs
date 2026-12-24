@@ -107,7 +107,7 @@ impl Error {
         }
     }
 
-    /// With what happened in the call that failed: @damaged if data arrived in it that is wrong, and
+    /// With what happened in the call that failed: @damaged if what arrived in it is wrong, and
     /// @device, the cause and the error of the reads that failed in it. Damage wins: it was seen,
     /// whatever became of the device then.
     fn met(mut self, damaged: bool, device: Option<(Cause, SourceError)>) -> Error {
@@ -125,6 +125,11 @@ impl Error {
 
     pub fn cause(&self) -> Cause {
         self.cause
+    }
+
+    /// What the device said, if a read of it failed in the call: the last one's error.
+    pub fn device_error(&self) -> Option<&SourceError> {
+        self.device.as_ref()
     }
 
     /// The engine's error, if the engine failed (its errno, or a match on its class).
@@ -307,7 +312,9 @@ pub struct Engine {
 }
 
 /// The engine opened read-only on the block sources @devs, the members of one filesystem, named
-/// in errors by the first one's name; see [`open_devs`]. Call [`init`] first.
+/// in errors by the first one's name; see [`open_devs`]. An open that fails because a btree node arrived
+/// wrong is tried once more, and is [`Cause::Damaged`] if it fails so again: one bad transfer is not
+/// damage. Call [`init`] first.
 pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<Engine> {
     let label = devs
         .first()
@@ -317,13 +324,28 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<En
         .into_owned();
     let (devs, failed) = damage::noted(devs);
     let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
-    open_devs(
-        Path::new(&label),
-        &specs,
-        Some(Arc::clone(&failed)),
-        passphrase,
-    )
-    .map_err(|e| e.met(false, failed.since(Mark::default())))
+    twice(|| {
+        let begin = failed.mark();
+        let opened = open_devs(
+            Path::new(&label),
+            &specs,
+            Some(Arc::clone(&failed)),
+            passphrase,
+        );
+        opened.map_err(|e| {
+            let device = failed.since(begin);
+            let node = e.engine.is_some_and(damage::says_node_unreadable);
+            e.met(node && device.is_none(), device)
+        })
+    })
+}
+
+/// @read, and if it says [`Cause::Damaged`] once more, whose answer counts.
+fn twice<T>(mut read: impl FnMut() -> Result<T>) -> Result<T> {
+    match read() {
+        Err(e) if e.cause == Cause::Damaged => read(),
+        read => read,
+    }
 }
 
 /// The engine opened read-only on the image file @image, which it opens by its path itself; see
@@ -564,6 +586,13 @@ impl Volume {
         self.watch.borrow().errors()
     }
 
+    /// How many reads of the devices failed since the open, and the last one's error. None if the engine
+    /// opened a path itself.
+    pub fn failed_reads(&self) -> (u64, Option<SourceError>) {
+        let watch = self.watch.borrow();
+        watch.failed().map_or((0, None), FailedReads::seen)
+    }
+
     fn look(&self) {
         self.watch.borrow_mut().look(self.engine());
     }
@@ -575,13 +604,17 @@ impl Volume {
 
     /// @result of a call that began at @begin and may have read the disk, any damage it met noted: at
     /// once, so that a device that fails later does not explain it away. An error is told what the
-    /// call met.
+    /// call met. A file's data is judged where it is read ([`Self::read_piece`]).
     fn noted<T>(&self, begin: Mark, result: Result<T>) -> Result<T> {
         self.look();
         result.map_err(|e| {
-            let watch = self.watch.borrow();
+            let mut watch = self.watch.borrow_mut();
             let device = watch.failed().and_then(|f| f.since(begin));
-            e.met(watch.data_damaged_since(begin), device)
+            let wrong = |e| watch.nodes_damaged(self.engine(), begin, e);
+            let node = device.is_none() && e.engine.is_some_and(wrong);
+            let e = e.met(node, device);
+            watch.call_failed(&e);
+            e
         })
     }
 
@@ -710,6 +743,23 @@ impl Volume {
         )
     }
 
+    /// The piece @p of @inum, whose inode is @bi, in the volume's buffer. Data that arrived wrong is read
+    /// once more: it is damaged if it is wrong again, else the second answer counts, that the device is
+    /// gone among them. How often the engine read it before does not matter.
+    fn read_piece(&mut self, inum: SubvolInum, bi: &InodeUnpacked, p: Piece) -> Result<()> {
+        twice(|| {
+            self.look();
+            let begin = self.begin();
+            let read = read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len]);
+            self.look();
+            read.map_err(|e| {
+                let watch = self.watch.borrow();
+                let device = watch.failed().and_then(|f| f.since(begin));
+                e.met(watch.data_damaged_since(begin), device)
+            })
+        })
+    }
+
     /// @buf filled from the bytes @offset.. of @inum, whose inode is @bi, up to @end; the number
     /// of bytes. The engine reads whole blocks into the volume's buffer.
     fn read_range(
@@ -722,7 +772,7 @@ impl Volume {
     ) -> Result<usize> {
         let mut done = 0;
         for p in pieces(offset, end, self.fs.block_bytes()) {
-            read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len])?;
+            self.read_piece(inum, bi, p)?;
             buf[done..done + p.take].copy_from_slice(&self.buf[p.skip..p.skip + p.take]);
             done += p.take;
         }

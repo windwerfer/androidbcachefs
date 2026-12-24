@@ -5,6 +5,22 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session d3-fix (the review of D3 and S1, G38, G39)
+
+- **Data is damaged only if it is wrong again when read again** (the manager's word). Our reader reads a piece whose data arrived
+  wrong once more, whatever was read again below it, and the second answer counts: one rule for data with and without a
+  checksum, and for a stick that goes in between. The price: damaged data is read twice as often.
+- **Damage wins over a failing device only if both reads met wrong data.** So a stick that goes after one garbled read is *gone*.
+- **The state follows each refusal** (`Sign::Refused`): whatever is refused as damaged, a file, a folder or an entry left out, makes
+  the disk "damage found". The engine's counts of errors in file data alone no longer do; they are at most one line in the log.
+- **A refused open is tried once more** if a btree node arrived wrong and no read failed, and is damage if it is refused again.
+- **A folder whose btree node is wrong is *damaged*** if no read failed in that call and either the engine counted wrong bytes in it
+  (another node than the one looked for: only if no read failed in the open), or no read had failed before (for a btree's root: none in the open). In doubt it stays *other*.
+- **A failed read in a refused open** gives the disk the state *unread*, which such a disk does not show.
+- **A timeout is told as one and the device not asked again,** also when it only left a file *unread*; in a listing it fails the listing.
+- **In a label, control characters, line separators and bidirectional controls are shown as U+FFFD,** as bytes that are no text already are.
+  File names are not changed: they are what an app asks for, each on a row of its own.
+
 ## 2026-12-24: taken by session d3-s1 (plan-goal6 S1)
 
 - **One state for each disk, the worst that is true:** damage found, damage recorded, something unread, a check due, no damage
@@ -25,7 +41,7 @@ moved unchanged.
 - **Four causes of a failed call, not the engine's errors by name** (`Cause`: damaged, medium, gone, other): what is done about
   them differs, the rest is in the message. An error that the code does not name is *other*: an error, never damage.
 - **Damage wins, also over a stick that goes in the same call:** the bytes had arrived. The other way round, a gone
-  stick is damage only if wrong bytes came from it before, twice for a plain read, as the engine reads again.
+  stick is damage only if wrong bytes came from it twice (corrected 2026-12-24 by d3-fix, above).
 - **A bad sector only if every failed read of the call says so:** a rescue may fill a bad sector with zeroes, and must
   not do that for a device that did not answer.
 - **A bad sector keeps the kind `Io` across the boundary,** as the contract has no kind for it; Rust sees the cause beside it.

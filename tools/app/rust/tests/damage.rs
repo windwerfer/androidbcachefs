@@ -27,6 +27,9 @@
 //! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
 //! no damage, and every answer as if it had never been written.
 //!
+//! The state of the disk, which the screen shows, follows each such refusal, and what a locked disk
+//! says of itself is its state too.
+//!
 //! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
 //! back the files below. A size change that its writer did not finish is made by the engine on copies
@@ -62,19 +65,23 @@ use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
 use abfs_app::mime;
 use abfs_app::rows::Value;
+use abfs_app::state::{Access, DiskState};
 use abfs_block_source::FileSource;
 use abfs_fs_read::{
     Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
 };
-use bcachefs_kernel::btree::bkey::BkeyI;
-use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, CommitFlags};
+use bcachefs_kernel::btree::bkey::prelude::*;
+use bcachefs_kernel::btree::bkey::{BkeyI, spos};
+use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, CommitFlags, UpdateTriggerFlags};
 use bcachefs_kernel::btree_trans;
 use bcachefs_kernel::data::checksum::csum_vstruct;
+use bcachefs_kernel::data::extents_format::ExtentFlag;
 use bcachefs_kernel::data::io_misc;
+use bcachefs_kernel::data::ptrs::PtrsMut;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
     Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, Jset, JsetEntryType,
-    Sb, SbFeatures, SbFieldClean, SbFieldType, SbHead,
+    MetadataVersion, Sb, SbFeatures, SbFieldClean, SbFieldType, SbHead,
 };
 use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
@@ -301,6 +308,11 @@ impl Walk<'_> {
         let opened = match api::open(id, "r") {
             Ok(opened) => opened,
             Err(e) if self.base.is_some() && HELD.contains(&e.kind) => {
+                if e.kind == Kind::Damaged {
+                    // A panic is a crash of the case, for the parent.
+                    let known = damage(&self.root);
+                    assert_eq!(known.state(), State::Damaged, "{path}: {e}: {known:?}");
+                }
                 return self.held.push((path.to_string(), e.kind));
             }
             Err(e) => return self.errors.push(format!("{path}: {e}")),
@@ -901,26 +913,46 @@ fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
     })
 }
 
+/// The extents of the inode @inum marked as lost by a writer, the checksums right; none if the image's
+/// nodes hold none that can be told.
+fn extents_lost(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
+    let of = |key: &Bkey| key.p.inode == inum && key.size > 0;
+    retyped(image, nodes, Btree::extents, of, BkeyType::error)
+}
+
 /// The inode @inum gone, its key made a deleted one in its place, the checksum right.
 fn inode_gone(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
+    let of = |key: &Bkey| key.p.offset == inum;
+    let patches = retyped(image, nodes, Btree::inodes, of, BkeyType::deleted);
+    assert!(!patches.is_empty(), "no key of inode {inum}");
+    patches
+}
+
+/// The keys of @btree that are @which, made ones of the type @to_type, the checksums right.
+fn retyped(
+    image: &[u8],
+    nodes: &[Node],
+    btree: Btree,
+    which: impl Fn(&Bkey) -> bool,
+    to_type: BkeyType,
+) -> Vec<Patch> {
     const TYPE: usize = 2;
     let mut patches = Vec::new();
-    for node in leaves(nodes, Btree::inodes) {
+    for node in leaves(nodes, btree) {
         for &(from, to) in &node.bsets {
             let keys = keys(image, node, (from, to));
-            let of: Vec<_> = keys.iter().filter(|(_, k)| k.p.offset == inum).collect();
+            let of: Vec<_> = keys.iter().filter(|(_, k)| which(k)).collect();
             if of.is_empty() {
                 continue;
             }
             let mut bytes = image[from..to].to_vec();
             for (at, _) in of {
-                bytes[at.start - from + TYPE] = BkeyType::deleted.0 as u8;
+                bytes[at.start - from + TYPE] = to_type.0 as u8;
             }
             let made = summed(&bytes, from == node.at, from - node.at).unwrap();
             patches.push((from as u64, made));
         }
     }
-    assert!(!patches.is_empty(), "no key of inode {inum}");
     patches
 }
 
@@ -1642,6 +1674,13 @@ impl Shown {
         api::close(self.root).unwrap();
     }
 
+    /// The state the screen shows of the one disk open.
+    fn state(&self) -> DiskState {
+        let disks = api::snapshot().disks;
+        assert_eq!(disks.len(), 1, "{disks:?}");
+        disks[0].state
+    }
+
     fn top(&self) -> String {
         format!("{}:1:4096", self.root)
     }
@@ -1781,6 +1820,31 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
         println!("damage: left out, {what}: ok: {lost} not listed, the folder {kind:?}");
     }
 
+    // Wrong data is damage also when another file's could not be read before.
+    let shown = Shown::open(image, Faults::default());
+    let id = shown.id(NO_INODE);
+    let before = shown.reads.lock().unwrap().len();
+    shown.read(&id).unwrap();
+    let data = shown.reads.lock().unwrap()[before];
+    shown.close();
+    let flipped = texts.iter().map(|&at| (at, vec![bytes[at as usize] ^ 1]));
+    let faults = Faults {
+        bad: vec![data],
+        ..patched(flipped.collect())
+    };
+    let shown = Shown::open(image, faults);
+    let top = shown.top();
+    shown.read(&shown.id(NO_INODE)).expect_err("a failed read");
+    shown.list(&top).unwrap();
+    assert_eq!(
+        shown.doubt(&top),
+        Some(DoubtKind::Damaged),
+        "after a failure"
+    );
+    assert_eq!(shown.state(), DiskState::DamageFound);
+    shown.close();
+    println!("damage: left out, after a read of another file failed: ok: the folder Damaged");
+
     // Read again, it is there, and the folder misses nothing.
     let once = Faults {
         bad_once: texts,
@@ -1888,6 +1952,71 @@ fn check_folder_link(image: &Path, bytes: &[u8], nodes: &[Node]) {
     }
 }
 
+/// A file refused for what its keys say, every checksum right: from then on the disk is one with damage
+/// found, and stays so. One refused because a node failed its checksum: so it is before.
+fn check_state_follows(small: &[(PathBuf, Vec<u64>)]) {
+    const FILES: [&str; 2] = ["random-1m.bin", "hello.txt"];
+    let (mut nr_gone, mut nr_lost) = (0, 0);
+    for (image, reads) in small {
+        let bytes = std::fs::read(image).unwrap();
+        let nodes = nodes(&bytes, reads);
+        let shown = Shown::open(image, Faults::default());
+        let inum = shown.inum(FILES[0]);
+        shown.close();
+        let gone = extent_gone(&bytes, &nodes, inum);
+        nr_gone += usize::from(gone.is_some());
+        let lost = extents_lost(&bytes, &nodes, inum);
+        let lost = (!lost.is_empty()).then_some(lost);
+        nr_lost += usize::from(lost.is_some());
+        for patches in gone.into_iter().chain(lost) {
+            let faults = Faults {
+                patches,
+                ..Faults::default()
+            };
+            let shown = Shown::open(image, faults);
+            let [id, other] = FILES.map(|file| shown.id(file));
+            shown.read(&other).unwrap();
+            assert_eq!(shown.state(), DiskState::NoDamageRecorded, "not met yet");
+            let e = shown.read(&id).unwrap_err();
+            assert_eq!(e.kind, Kind::Damaged, "{e}");
+            assert_eq!(shown.state(), DiskState::DamageFound, "{e}");
+            let text = api::status();
+            assert!(text.contains("Damage found"), "{text}");
+            assert!(!text.contains("No damage recorded"), "{text}");
+            shown.read(&other).unwrap();
+            assert_eq!(shown.state(), DiskState::DamageFound, "it stays");
+            shown.close();
+        }
+        for node in nodes.iter().filter(|n| BTREES.contains(&n.btree)) {
+            let case = csum_only(&bytes, node);
+            let shown = Shown::open(image, case.faults);
+            let e = shown.read(&shown.id(FILES[0])).unwrap_err();
+            assert_eq!(e.kind, Kind::Unverified, "{}: {e}", case.what);
+            assert_eq!(shown.state(), DiskState::DamageFound, "{}", case.what);
+            shown.close();
+        }
+    }
+    assert!(nr_gone > 0 && nr_lost > 0, "{nr_gone} {nr_lost}");
+    println!(
+        "damage: the state follows: ok: {} images, {nr_gone} with an extent gone, {nr_lost} with one lost",
+        small.len()
+    );
+}
+
+/// The encrypted image, locked, with the superblock saying that it has errors.
+fn check_locked(image: &Path) {
+    let bytes = std::fs::read(image).unwrap();
+    let faults = Faults {
+        patches: superblocks(&bytes, |sb| sb.set_has_errors(true)),
+        ..Faults::default()
+    };
+    let shown = Shown::open(image, faults);
+    assert_eq!(api::snapshot().disks[0].access, Access::Locked);
+    assert_eq!(shown.state(), DiskState::DamageRecorded);
+    shown.close();
+    println!("damage: locked: ok: damage recorded is its state");
+}
+
 /// What the writer does to the file [`CUT_FILE`] of an image, and is stopped in the middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cut {
@@ -1902,14 +2031,17 @@ enum Cut {
     /// As `Truncate`, then a snapshot, and the writer gone without a shutdown: the size is in the
     /// journal only, of the snapshot above the one the file is read in.
     Unplug,
+    /// Not cut: the file's first extent is marked as bad, as a writer does that read wrong data there.
+    Mark,
 }
 
-const CUTS: [Cut; 5] = [
+const CUTS: [Cut; 6] = [
     Cut::Insert,
     Cut::Collapse,
     Cut::Truncate,
     Cut::Shorten,
     Cut::Unplug,
+    Cut::Mark,
 ];
 const CUT_FILE: &str = "large-5m.bin";
 /// Where a range of [`CUT_FILE`] is inserted or collapsed, and its length.
@@ -1956,6 +2088,25 @@ fn writer(image: &Path, cut: Cut) -> ExitCode {
                 done.store(true, Ordering::SeqCst);
                 stopped
             })
+        }
+        Cut::Mark => {
+            fs.request_incompat_feature(MetadataVersion::extent_flags)
+                .unwrap();
+            let trans = btree_trans!(&fs);
+            trans
+                .commit_do(None, CommitFlags::NO_ENOSPC, |t| {
+                    let start = spos(inum.inum, 0, u32::MAX);
+                    let mut iter = BtreeIter::new(t, Btree::extents, start, BtreeIterFlags::INTENT);
+                    let k = iter.peek_slot(t)?.expect("the file's first extent");
+                    let room = (usize::from(k.k.u64s) + 1) * size_of::<u64>();
+                    let mut new = t.bkey_reassemble_room(k, room)?;
+                    let mut ptrs = new.reborrow().arm::<PtrsMut>().expect("pointers");
+                    ptrs.extent_flags_set(&fs, ExtentFlag::poisoned.into())
+                        .expect("room for the flags");
+                    t.update(&iter, new, UpdateTriggerFlags::empty())
+                })
+                .unwrap();
+            true
         }
         Cut::Truncate | Cut::Shorten | Cut::Unplug => {
             let trans = btree_trans!(&fs);
@@ -2044,8 +2195,9 @@ fn check_cut_off(image: &Path, tree: &Path, dir: &Path) {
                 let want = &old[..CUT_SIZE as usize];
                 assert!(read.unwrap() == want, "{cut:?}: not the new file");
             }
-            Cut::Collapse | Cut::Shorten => {
+            Cut::Collapse | Cut::Shorten | Cut::Mark => {
                 assert_eq!(read.unwrap_err().kind, Kind::Damaged, "{cut:?}");
+                assert_eq!(shown.state(), DiskState::DamageFound, "{cut:?}");
             }
         }
         let other = shown.id("random-1m.bin");
@@ -2198,6 +2350,10 @@ fn main() -> ExitCode {
     let (mut flips, mut sums) = (Total::default(), Total::default());
     let mut fail = false;
     let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
+    check_state_follows(&small);
+    check_locked(&dir.join("encrypted/encrypted.img"));
+    check_relabelled(&smoke, &smoke_bytes);
+    check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());
@@ -2228,8 +2384,6 @@ fn main() -> ExitCode {
         &many_nodes,
         &small,
     );
-    check_relabelled(&smoke, &smoke_bytes);
-    check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
     check_folder_link(&many, &many_bytes, &many_nodes);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
     drop(smoke_bytes);

@@ -58,7 +58,7 @@ impl AppError {
     pub fn fs(e: &abfs_fs_read::Error, otherwise: Kind) -> AppError {
         let errno = e.engine_error().map(|b| i32::from(b.errno().get()));
         let cause = e.cause();
-        let kind = read_kind(cause, errno, otherwise);
+        let kind = read_kind(cause, e.device_error(), errno, otherwise);
         AppError {
             cause,
             ..AppError::new(kind, e.to_string())
@@ -103,13 +103,20 @@ pub fn source_kind(e: &SourceError) -> Kind {
     }
 }
 
-/// The kind of a failure with this @cause and the engine's @errno, @otherwise without one. What is
-/// known to be damaged or gone is that, whatever the errno, which the engine gives as `EIO`.
-fn read_kind(cause: Cause, errno: Option<i32>, otherwise: Kind) -> Kind {
-    match cause {
-        Cause::Damaged => Kind::Damaged,
-        Cause::Gone => Kind::Gone,
-        Cause::Medium | Cause::Other => errno.map_or(otherwise, errno_kind),
+/// The kind of a failure with this @cause, what the @device said if a read of it failed, and the engine's
+/// @errno, @otherwise without one. What is known to be damaged or gone is that, and a device that did
+/// not answer or refused is that, whatever the errno, which the engine gives as `EIO`.
+fn read_kind(
+    cause: Cause,
+    device: Option<&SourceError>,
+    errno: Option<i32>,
+    otherwise: Kind,
+) -> Kind {
+    match (cause, device) {
+        (Cause::Damaged, _) => Kind::Damaged,
+        (Cause::Gone, _) => Kind::Gone,
+        (_, Some(e @ (SourceError::Timeout | SourceError::Refused))) => source_kind(e),
+        _ => errno.map_or(otherwise, errno_kind),
     }
 }
 
@@ -139,18 +146,27 @@ mod tests {
     fn the_cause_of_a_failure_wins_over_its_errno() {
         let eio = Some(i32::from(Errno::EIO.get()));
         let enoent = Some(i32::from(Errno::ENOENT.get()));
-        for (cause, errno, kind) in [
-            (Cause::Damaged, eio, Kind::Damaged),
-            (Cause::Gone, eio, Kind::Gone),
-            (Cause::Gone, enoent, Kind::Gone),
-            (Cause::Medium, eio, Kind::Io),
-            (Cause::Other, eio, Kind::Io),
-            (Cause::Other, enoent, Kind::NotFound),
-            (Cause::Damaged, None, Kind::Damaged),
-            (Cause::Other, None, Kind::Internal),
+        let (os, timeout) = (SourceError::Io(IoCause::Os(5)), SourceError::Timeout);
+        for (cause, device, errno, kind) in [
+            (Cause::Damaged, None, eio, Kind::Damaged),
+            (Cause::Damaged, Some(&timeout), eio, Kind::Damaged),
+            (Cause::Gone, Some(&SourceError::Gone), eio, Kind::Gone),
+            (Cause::Gone, None, enoent, Kind::Gone),
+            (Cause::Medium, Some(&os), eio, Kind::Io),
+            (Cause::Other, Some(&os), eio, Kind::Io),
+            (Cause::Other, Some(&timeout), eio, Kind::Timeout),
+            (
+                Cause::Other,
+                Some(&SourceError::Refused),
+                eio,
+                Kind::Refused,
+            ),
+            (Cause::Other, None, enoent, Kind::NotFound),
+            (Cause::Damaged, None, None, Kind::Damaged),
+            (Cause::Other, None, None, Kind::Internal),
         ] {
-            let is = read_kind(cause, errno, Kind::Internal);
-            assert_eq!(is, kind, "{cause:?}, errno {errno:?}");
+            let is = read_kind(cause, device, errno, Kind::Internal);
+            assert_eq!(is, kind, "{cause:?}, {device:?}, errno {errno:?}");
         }
         // A kind made without a cause has the one it says.
         for (kind, cause) in [

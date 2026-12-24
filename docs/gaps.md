@@ -250,6 +250,9 @@ Withdrawn: it concerned tooling outside this repository.
   SCSI sense key 3 from the stick), *gone*, *other*. The cause is
   put together from the engine's error, the source's own error and the engine's error counts. The app has it as the kinds `Damaged` and `Gone`, and `AppError::cause` for a bad
   sector, whose kind stays `Io` (review-goal5 finding 17).
+- After the review of D3 (2026-12-24): data is *damaged* only if it is wrong again when read again; a btree node that arrived
+  wrong is *damaged* too, for a folder and for an open that is refused; the source's own timeout and refusal are the kinds
+  `Timeout` and `Refused`.
 - Still open there: an image file's bad sector is *other*, as the system says only `EIO`; so is any sense key but 3.
 
 ## G21: the smoke app's activity is no model for the real app's
@@ -405,7 +408,8 @@ Withdrawn: it concerned tooling outside this repository.
   - *nothing met*: not a promise that the disk is healthy;
   - *unread*: a read of the device failed, and nothing says damage. The disk may be sound (a cable, an unplugged
     stick) or have a bad sector. Also when only one file's data could not be read;
-  - *damaged*: recorded on the disk before the open, or found while reading. After a failed read only the kinds that
+  - *damaged*: recorded on the disk before the open, or found while reading; also once a file, a folder or the open was refused
+    as damaged. Wrong file data that was right when read again is no sign, at most a line in the log. After a failed read only the kinds that
     bytes which did arrive can cause count as damage (a list, decided for each kind of this pin).
 - **One file or folder** (`tools/fs-read/src/trust.rs`: `Volume::doubt`, `Volume::doubt_of_entry`; `api::doubt`, for a file or
   folder without opening it): *damaged*, *unverified*, *unread*, or none. `api::open` refuses the three as `Damaged`,
@@ -423,6 +427,8 @@ Withdrawn: it concerned tooling outside this repository.
   - **Cost**, on the PC, at each open and not kept: a 1 GiB file in
     64k extents 10 to 11 ms, with 262,144 extents 147 ms (the review measured 12 to 21 and 159 to 252 ms); a small file about
     15 microseconds, each of its entries about as much. Not measured on the tablet.
+- **One bad transfer can still look like damage:** file data and a refused open are read once more, a btree node of an open
+  volume is not. One that arrives wrong once counts as damage until the volume closes. Reading it again is not built.
 - **What the app cannot notice:**
   - **damage under a checksum that fits:** it is what the disk says, so only what makes no sense is noticed. A name, a date,
     a size or a file's content can then be another one. The damage test holds each such case to four named limits;

@@ -207,11 +207,26 @@ fn locked(title: &str) -> AppError {
     AppError::new(Kind::KeyNeeded, format!("{title}: {LOCKED}"))
 }
 
-/// A filesystem's name for the user: its label, or its UUID if it has none.
+/// Whether @c, in a line of text, may begin another line or change the order the line is read in: a
+/// control character, a line or paragraph separator, or one of Unicode's bidirectional controls.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{61c}' | '\u{200e}' | '\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// A filesystem's name for the user: its label, or its UUID if it has none. The disk's writer chose the
+/// label, and the screen has it on a line of its own text: what [`breaks_a_line`] is shown as U+FFFD.
 fn title(said: &Super) -> String {
     match said.label.as_slice() {
         [] => uuid_text(&said.uuid),
-        label => String::from_utf8_lossy(label).into_owned(),
+        label => String::from_utf8_lossy(label).replace(
+            breaks_a_line,
+            char::REPLACEMENT_CHARACTER.encode_utf8(&mut [0; 4]),
+        ),
     }
 }
 
@@ -250,7 +265,12 @@ impl Open {
     /// Damage logged when it first shows, once for each origin.
     fn log_damage(&mut self) {
         let damage = self.damage();
-        for origin in [Origin::Recorded, Origin::Found, Origin::Unread] {
+        for origin in [
+            Origin::Recorded,
+            Origin::Found,
+            Origin::Unread,
+            Origin::Passing,
+        ] {
             if damage.has(origin) && self.logged.insert(origin) {
                 log(
                     Priority::Warn,
@@ -380,6 +400,7 @@ impl Open {
         if self.vol.is_none() && dir == ROOT {
             return Ok(Vec::new());
         }
+        let begin = self.failed_reads().0;
         let vol = self.vol()?;
         if stat(vol, dir)?.kind != Ino::Dir {
             return Err(AppError::new(
@@ -408,7 +429,7 @@ impl Open {
             }
         }
         if worst.is_some()
-            && let Err(e) = self.probe()
+            && let Err(e) = self.still_reads(begin)
         {
             return Err(AppError::new(
                 source_kind(&e),
@@ -475,6 +496,22 @@ impl Open {
     /// Whether the device still reads: [`PROBE_BYTES`] at 0.
     fn probe(&self) -> std::result::Result<(), SourceError> {
         self.source.read_at(0, &mut [0; PROBE_BYTES])
+    }
+
+    /// [`Volume::failed_reads`]; none of a locked volume.
+    fn failed_reads(&self) -> (u64, Option<SourceError>) {
+        let vol = self.vol.as_ref();
+        vol.map_or((0, None), Volume::failed_reads)
+    }
+
+    /// As [`Self::probe`], but not after a timeout, if the last read that failed since there were
+    /// @begin such is one: a device that did not answer would answer the probe only after more
+    /// timeouts and a reset.
+    fn still_reads(&self, begin: u64) -> std::result::Result<(), SourceError> {
+        match self.failed_reads() {
+            (failed, Some(SourceError::Timeout)) if failed != begin => Err(SourceError::Timeout),
+            _ => self.probe(),
+        }
     }
 
     /// What the document @at depends on besides its entries: as a symlink, all it was resolved
@@ -597,7 +634,8 @@ impl Registry {
             )
             .into());
         }
-        let refused = |error: AppError| {
+        let refused = |e: &abfs_fs_read::Error, otherwise| {
+            let error = AppError::fs(e, otherwise);
             let mut disk = disk(
                 &sb,
                 device,
@@ -606,6 +644,8 @@ impl Registry {
             );
             if error.cause == Cause::Damaged {
                 disk.state = DiskState::DamageFound;
+            } else if e.device_error().is_some() {
+                disk.state = disk.state.max(DiskState::Unread);
             }
             Refused {
                 error,
@@ -616,8 +656,8 @@ impl Registry {
             None
         } else {
             let fs = abfs_fs_read::open_engine(std::slice::from_ref(&dev), None)
-                .map_err(|e| refused(AppError::fs(&e, Kind::Io)))?;
-            Some(Volume::new(fs).map_err(|e| refused(AppError::fs(&e, Kind::Internal)))?)
+                .map_err(|e| refused(&e, Kind::Io))?;
+            Some(Volume::new(fs).map_err(|e| refused(&e, Kind::Internal))?)
         };
         self.opens += 1;
         let mut open = Open {
@@ -693,8 +733,7 @@ impl Registry {
     /// @f on the volume of the document @id. An error that says `Gone` marks the volume gone. After
     /// an IO error that does not, the source is read once more ([`PROBE_BYTES`] at 0): one that is
     /// gone now (sticky, block-source.md) makes the error `Gone`. Data known to be damaged stays
-    /// that. A timeout is not probed: a device that timed out and is not gone would answer the probe
-    /// only after more timeouts and a reset.
+    /// that. A timeout is not probed ([`Open::still_reads`]).
     fn on<T>(&mut self, id: &str, f: impl FnOnce(&mut Open, SubvolInum) -> Result<T>) -> Result<T> {
         let doc = DocId::parse(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
@@ -713,11 +752,12 @@ impl Registry {
         if let Some(why) = &open.gone {
             return Err(AppError::new(Kind::Gone, why.clone()));
         }
+        let begin = open.failed_reads().0;
         let mut result = f(open, inum);
         open.log_damage();
         result = result.map_err(|e| {
             let unsaid = matches!(e.kind, Kind::Io | Kind::Unread);
-            if unsaid && open.probe() == Err(SourceError::Gone) {
+            if unsaid && open.still_reads(begin) == Err(SourceError::Gone) {
                 e.gone()
             } else {
                 e
@@ -1063,6 +1103,25 @@ mod tests {
         let (kind, probes, r, _) = after(false, Kind::Gone);
         assert_eq!((kind, probes), (Kind::Gone, 0));
         assert!(r.roots().is_empty());
+    }
+
+    #[test]
+    fn a_label_stays_on_its_line_and_in_its_order() {
+        let named = |label: &str| {
+            let mut open = one_volume(false).0.volumes.remove(0);
+            open.said.label = label.into();
+            title(&open.said)
+        };
+        assert_eq!(named("a\nDamage found"), "a\u{fffd}Damage found");
+        for c in "\0\t\r\u{1b}\u{7f}\u{85}\u{2028}\u{2029}\u{61c}\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}"
+            .chars()
+        {
+            assert_eq!(named(&format!("a{c}b")), "a\u{fffd}b", "{c:?}");
+        }
+        for label in ["Fotos 2026", "\u{e4}\u{5d0}\u{5d1} \u{1f4be}", "a-b_c"] {
+            assert_eq!(named(label), label);
+        }
+        assert_eq!(named(""), uuid_text(&[7; 16]));
     }
 
     #[test]
