@@ -499,7 +499,7 @@ Withdrawn: it concerned tooling outside this repository.
   btree: the engine records nothing. For the four btrees that are never empty (dirents, inodes, subvolumes, snapshots) the
   reader notices it since 2026-12-23 and says damaged; a lost extents root shows in each file's sector count. E10, a
   root relabelled as an unused btree, opens since `norecovery` and says damaged.
-- **An engine bug found on the way, avoided in the reader, not fixed in the engine and not in the shared list yet:** on a disk
+- **An engine bug found on the way, avoided in the reader, not fixed in the engine (E17 of the shared list):** on a disk
   not shut down whose files have a snapshot, `inode::find_by_inum` can give an inode as it was before: wrong size, dates and
   link count, with success. It goes through the key cache; the fill (`btree/key_cache/fill.rs`, `btree_key_cache_fill`)
   drops `WITH_JOURNAL` and looks in the journal only for a key of the very snapshot asked for, so a newer key of the snapshot
