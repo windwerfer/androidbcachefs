@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: SonarCloud, code that needs no test may be left out of the coverage
+
+Owner decision (Thomas, 2026-12-24): where testing is not important or not necessary, and it really makes sense not to test, the
+manager may exclude the code from SonarCloud's coverage, so that its gate can pass. The manager decides which.
+
 ## 2026-12-24: the notes on the engine are kept outside the repository
 
 Owner decision (Thomas, 2026-12-24): what we note about the engine is kept outside the repository, new notes too. The engine changes
