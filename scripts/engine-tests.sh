@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Run the tests that our engine patches bring, for the host: of the block source (0006, 0007) and of
-# the fixes in 0011 to 0021 (docs/gaps.md G37), so that a later change cannot break one or undo a
-# fix unnoticed; the fix of 0011 has no test that would notice. A cargo filter that matches
+# the changes in 0011 to 0021 (docs/gaps.md G37), so that a later change cannot break or undo one
+# unnoticed; 0011 has no test. A cargo filter that matches
 # nothing passes, so every test is named in full and as many must pass as are named: one that was
 # removed, renamed or set to be ignored fails the gate.
 # Needs bcachefs-tools/ applied (scripts/apply-patches.sh). The tests keep their images in $TMPDIR.
@@ -13,7 +13,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "$ROOT/scripts/lib.sh"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ABFS/target}
-# For the tests of one crate, without the build: some of the bugs hang.
+# For the tests of one crate, without the build.
 TIMEOUT_S=600
 
 KERNEL_TESTS=(

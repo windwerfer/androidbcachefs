@@ -16,7 +16,9 @@ use std::path::Path;
 use std::sync::{Arc, Once};
 
 use bcachefs_kernel::errcode::{BchError, Errcode};
-use bcachefs_kernel::format::{Key, Sb, SbFieldCrypt, SbFieldJournal, SbFieldJournalV2};
+use bcachefs_kernel::format::{
+    Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
+};
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{IoBuf, io_buf};
@@ -34,19 +36,52 @@ mod damage;
 mod read;
 mod trust;
 
-use damage::{Before, FailedReads, Watch};
+use damage::{Before, FailedReads, Mark, Watch};
 
 pub use bcachefs_kernel::os::block_source::NamedSource;
+use bcachefs_kernel::os::block_source::SourceError;
 pub use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 pub use damage::{Damage, Origin, Sign, State};
 pub use read::MAX_IO_SIZE;
 pub use trust::{Doubt, DoubtKind};
 
-/// What failed, and the engine's error if the engine gave one.
+/// Why a call failed, as far as what is done about it differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// Bytes arrived that are not what was written: a wrong checksum, data that does not decompress,
+    /// or data that a writer marked as bad or lost.
+    Damaged,
+    /// The device answered that it cannot read there: a bad sector.
+    Medium,
+    /// The device is no longer there.
+    Gone,
+    /// Anything else, an error that this code does not know among them.
+    Other,
+}
+
+/// Whether the engine's error @e says that data arrived and is wrong. An error not named here is
+/// [`Cause::Other`] or what the device said: never damage by default, and an error all the same.
+fn says_damaged(e: BchError) -> bool {
+    [
+        Errcode::data_read_csum_err,
+        Errcode::data_read_retry_csum_err,
+        Errcode::decompress,
+        Errcode::data_read_decompress_err,
+        Errcode::extent_poisoned,
+        Errcode::key_type_error,
+    ]
+    .into_iter()
+    .any(|class| e.matches(class))
+}
+
+/// What failed, the engine's error if the engine gave one, and what the device said if a read of it
+/// failed in the call.
 #[derive(Debug, Clone)]
 pub struct Error {
     what: String,
     engine: Option<BchError>,
+    cause: Cause,
+    device: Option<SourceError>,
 }
 
 impl Error {
@@ -54,6 +89,8 @@ impl Error {
         Error {
             what: what.into(),
             engine: None,
+            cause: Cause::Other,
+            device: None,
         }
     }
 
@@ -61,7 +98,33 @@ impl Error {
         Error {
             what: what.into(),
             engine: Some(e),
+            cause: if says_damaged(e) {
+                Cause::Damaged
+            } else {
+                Cause::Other
+            },
+            device: None,
         }
+    }
+
+    /// With what happened in the call that failed: @damaged if data arrived in it that is wrong, and
+    /// @device, the cause and the error of the reads that failed in it. Damage wins: it was seen,
+    /// whatever became of the device then.
+    fn met(mut self, damaged: bool, device: Option<(Cause, SourceError)>) -> Error {
+        if damaged {
+            self.cause = Cause::Damaged;
+        }
+        if let Some((cause, e)) = device {
+            if self.cause != Cause::Damaged {
+                self.cause = cause;
+            }
+            self.device = Some(e);
+        }
+        self
+    }
+
+    pub fn cause(&self) -> Cause {
+        self.cause
     }
 
     /// The engine's error, if the engine failed (its errno, or a match on its class).
@@ -72,9 +135,13 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.engine {
-            Some(e) => write!(f, "{}: {e}", self.what),
-            None => f.write_str(&self.what),
+        f.write_str(&self.what)?;
+        if let Some(e) = self.engine {
+            write!(f, ": {e}")?;
+        }
+        match &self.device {
+            Some(e) => write!(f, " ({e})"),
+            None => Ok(()),
         }
     }
 }
@@ -115,8 +182,8 @@ fn journal_ranges(sb: &Sb) -> Vec<Range<u64>> {
 }
 
 /// Whether the engine is to keep every journal entry it reads (`read_entire_journal`): the
-/// filesystem was not shut down, and its journals take @bytes. By default the engine reads no
-/// journal of a member whose superblock lists none, and refuses such a disk (docs/gaps.md G38).
+/// filesystem was not shut down, and its journals take @bytes. Needed for a member whose
+/// superblock lists no journal (docs/gaps.md G38).
 fn needs_whole_journal(clean: bool, bytes: u64) -> bool {
     !clean && bytes <= WHOLE_JOURNAL_MAX
 }
@@ -167,7 +234,7 @@ fn needs_passphrase(crypt: Option<&SbFieldCrypt<Validated>>) -> bool {
 /// @passphrase with the scrypt parameters there, as `bcachefs unlock` derives it; none when it is
 /// not encrypted, or its key is stored in the clear. Encrypted under a passphrase and none given
 /// is `no_encryption_key` here, before the open: the engine's open would ask the keyring and then
-/// a prompt (systemd-ask-password with no timeout when stdin is /dev/null), which hangs.
+/// a prompt (systemd-ask-password with no timeout when stdin is /dev/null), which waits.
 fn key_for(
     label: &Path,
     crypt: Option<&SbFieldCrypt<Validated>>,
@@ -196,7 +263,7 @@ fn key_for(
 /// The engine opened read-only on @devs, the one place its options are made (block-source.md,
 /// *Read-only*): `read_only` and `nochanges`, so no write is asked of a device and nothing is
 /// written back; `norecovery`, so the journal's keys are read beside the btrees and no recovery pass
-/// repairs, in memory, what is damaged, which hides it and may never end (docs/gaps.md G38); and
+/// runs: we see the disk as it is; and
 /// `read_entire_journal` where [`needs_whole_journal`]. An encrypted filesystem is unlocked with the key derived
 /// from @passphrase, handed to the engine's open: no keyring and no prompt is asked (docs/gaps.md
 /// G1); without one it is refused ([`key_for`]). @label names the filesystem in errors.
@@ -250,7 +317,13 @@ pub fn open_engine(devs: &[NamedSource], passphrase: Option<&[u8]>) -> Result<En
         .into_owned();
     let (devs, failed) = damage::noted(devs);
     let specs: Vec<DevSpec> = devs.iter().map(DevSpec::Source).collect();
-    open_devs(Path::new(&label), &specs, Some(failed), passphrase)
+    open_devs(
+        Path::new(&label),
+        &specs,
+        Some(Arc::clone(&failed)),
+        passphrase,
+    )
+    .map_err(|e| e.met(false, failed.since(Mark::default())))
 }
 
 /// The engine opened read-only on the image file @image, which it opens by its path itself; see
@@ -271,27 +344,46 @@ pub struct Super {
     /// Whether its open needs a passphrase: encrypted, the key wrapped under one. One encrypted
     /// with its key in the clear does not.
     pub needs_passphrase: bool,
+    /// Whether it was in use and not shut down when it was last written: a stick pulled out.
+    pub not_shut_down: bool,
+    /// Whether the disk asks for recovery passes; also after some version changes. The open runs none.
+    pub check_due: bool,
+    /// The damage it says it has, all of it recorded. Its counts of errors are not looked at: they are
+    /// a history.
+    pub damage: Damage,
 }
 
-/// The superblock of the block source @dev, read with the options of [`open_devs`]: the label,
-/// UUID and whether a passphrase is needed, of a filesystem that may not open without one (the
-/// superblock is not encrypted). Call [`init`] first.
+impl Super {
+    fn of(sb: &Sb) -> Super {
+        Super {
+            label: sb.label().to_vec(),
+            uuid: sb.uuid().into_bytes(),
+            needs_passphrase: needs_passphrase(sb.crypt()),
+            not_shut_down: sb.initialized() && !sb.clean(),
+            check_due: sb
+                .field::<SbFieldExt>()
+                .is_some_and(|ext| !ext.recovery_passes_required.is_empty()),
+            damage: Before::of(sb).damage(),
+        }
+    }
+}
+
+/// The superblock of the block source @dev, read with the options of [`open_devs`]: what the disk
+/// says, also of a filesystem that may not open without a passphrase (the superblock is not
+/// encrypted), and before an open, which edits the engine's copy. Call [`init`] first.
 pub fn read_super(dev: &NamedSource) -> Result<Super> {
     let mut opts = OptsGiven::default();
     opts.set_read_only(true);
     opts.set_nochanges(true);
-    let sb = read_super_dev(DevSpec::Source(dev), &mut opts, None).map_err(|e| {
+    let (devs, failed) = damage::noted(std::slice::from_ref(dev));
+    let sb = read_super_dev(DevSpec::Source(&devs[0]), &mut opts, None).map_err(|e| {
         Error::engine(
             format!("reading the superblock of {}", dev.name.to_string_lossy()),
             e,
         )
+        .met(false, failed.since(Mark::default()))
     })?;
-    let sb = sb.sb();
-    Ok(Super {
-        label: sb.label().to_vec(),
-        uuid: sb.uuid().into_bytes(),
-        needs_passphrase: needs_passphrase(sb.crypt()),
-    })
+    Ok(Super::of(sb.sb()))
 }
 
 /// The longest symlink target read: Linux's PATH_MAX, the most symlink() takes (with its NUL). A
@@ -476,11 +568,21 @@ impl Volume {
         self.watch.borrow_mut().look(self.engine());
     }
 
-    /// @result of a call that may have read the disk, any damage it met noted: at once, so that a
-    /// device that fails later does not explain it away.
-    fn noted<T>(&self, result: Result<T>) -> Result<T> {
+    /// Where a call begins, for [`Volume::noted`].
+    fn begin(&self) -> Mark {
+        self.watch.borrow().mark()
+    }
+
+    /// @result of a call that began at @begin and may have read the disk, any damage it met noted: at
+    /// once, so that a device that fails later does not explain it away. An error is told what the
+    /// call met.
+    fn noted<T>(&self, begin: Mark, result: Result<T>) -> Result<T> {
         self.look();
-        result
+        result.map_err(|e| {
+            let watch = self.watch.borrow();
+            let device = watch.failed().and_then(|f| f.since(begin));
+            e.met(watch.data_damaged_since(begin), device)
+        })
     }
 
     /// The filesystem's label: bytes, as `bcachefs format --fs_label` stored them; may be empty.
@@ -550,14 +652,16 @@ impl Volume {
 
     /// The attributes of @inum.
     pub fn stat(&self, inum: SubvolInum) -> Result<Stat> {
-        self.noted(self.inode(inum).map(|bi| self.stat_of(&bi)))
+        let begin = self.begin();
+        self.noted(begin, self.inode(inum).map(|bi| self.stat_of(&bi)))
     }
 
     /// The entries of the directory @dir, sorted by name. Each is looked up, not taken from
     /// readdir, as lookup gives the `SubvolInum`, crossing into subvolumes. Held in memory whole:
     /// names only, no data.
     pub fn read_dir(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
-        self.noted(self.entries(dir))
+        let begin = self.begin();
+        self.noted(begin, self.entries(dir))
     }
 
     fn entries(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
@@ -598,7 +702,9 @@ impl Volume {
     /// to, as [`Volume::read_dir`] gives it; None if @dir has no such entry. One lookup by the
     /// name's hash, without reading the directory.
     pub fn lookup(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<SubvolInum>> {
+        let begin = self.begin();
         self.noted(
+            begin,
             self.dir_hash(dir)
                 .and_then(|hash| found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)),
         )
@@ -616,12 +722,7 @@ impl Volume {
     ) -> Result<usize> {
         let mut done = 0;
         for p in pieces(offset, end, self.fs.block_bytes()) {
-            read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len]).map_err(|e| {
-                Error::new(format!(
-                    "reading {} bytes at {} of {}:{}: {e}",
-                    p.len, p.start, inum.subvol, inum.inum
-                ))
-            })?;
+            read::read(&self.fs, inum, p.start, bi, &mut self.buf[..p.len])?;
             buf[done..done + p.take].copy_from_slice(&self.buf[p.skip..p.skip + p.take]);
             done += p.take;
         }
@@ -631,18 +732,20 @@ impl Volume {
     /// The regular file @inum's bytes from @offset into @buf: as many as @buf holds or the file
     /// has past @offset (0 at or past its end); holes read as zeroes. Any offset and length.
     pub fn read_at(&mut self, inum: SubvolInum, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let begin = self.begin();
         let read = self.inode_of(inum, Kind::File).and_then(|bi| {
             let end = bi.bi_size.min(offset.saturating_add(buf.len() as u64));
             self.read_range(inum, &bi, offset, end, buf)
         });
-        self.noted(read)
+        self.noted(begin, read)
     }
 
     /// The symlink @inum's target: its data, as long as its size, at most [`MAX_SYMLINK_BYTES`]. No
-    /// target has a NUL, and lost data reads as zeroes: one that does is an error.
+    /// target has a NUL: one that does is an error.
     pub fn read_link(&mut self, inum: SubvolInum) -> Result<OsString> {
+        let begin = self.begin();
         let target = self.target(inum);
-        self.noted(target)
+        self.noted(begin, target)
     }
 
     fn target(&mut self, inum: SubvolInum) -> Result<OsString> {

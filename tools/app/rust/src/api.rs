@@ -7,48 +7,97 @@ use std::ffi::CString;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use abfs_android_glue::{Priority, log};
+use abfs_android_glue::{Failure as Stopped, Priority, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
 
 use crate::error::{AppError, Kind, Result};
 pub use crate::registry::Opened;
-use crate::registry::Registry;
+use crate::registry::{Refused, Registry};
 use crate::rows::{Table, doc_table, root_table};
+use crate::state::{Failure, Snapshot};
 
 thread_local! {
     /// The open volumes: used on the engine thread only.
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
 }
 
-/// The failure of the last open, for the status text: none once an open succeeds.
-static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// What the screen shows: held only to copy it or to put a new part in, never over an engine call.
+static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
+    opening: Vec::new(),
+    disks: Vec::new(),
+    failure: None,
+    stopped: None,
+});
 
-/// @f on the registry, on the engine thread; a panic there is `Internal` and poisons the engine.
-fn on_engine<T: Send + 'static>(
-    f: impl FnOnce(&mut Registry) -> Result<T> + Send + 'static,
-) -> Result<T> {
-    abfs_android_glue::run(move || REGISTRY.with_borrow_mut(f))
-        .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
+fn shown() -> MutexGuard<'static, Snapshot> {
+    SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// @result of a step of an open, its outcome remembered for the status text: see [`noted`].
-fn remembered<T>(result: Result<T>) -> Result<T> {
-    noted(&LAST_ERROR, result)
+/// @f on the registry, on the engine thread, and the disks as they are after it put in the snapshot,
+/// before the caller has its answer; a panic there is `Internal` and poisons the engine.
+fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
+    f: impl FnOnce(&mut Registry) -> std::result::Result<T, E> + Send + 'static,
+) -> std::result::Result<T, E> {
+    abfs_android_glue::run(move || {
+        REGISTRY.with_borrow_mut(|r| {
+            let answer = f(r);
+            let disks = r.disks();
+            shown().disks = disks;
+            answer
+        })
+    })
+    .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
 }
 
-/// @result, its error kept in @slot, or @slot emptied if it is Ok: a step that succeeds clears
+/// @result of a step of an open, its outcome remembered for the screen: see [`noted`].
+fn remembered<T>(result: std::result::Result<T, Refused>) -> Result<T> {
+    noted(&mut shown().failure, result)
+}
+
+/// @result, its failure kept in @slot, or @slot emptied if it is Ok: a step that succeeds clears
 /// an earlier open's failure, and the open's last step leaves its own outcome.
-fn noted<T>(slot: &Mutex<Option<String>>, result: Result<T>) -> Result<T> {
-    *slot.lock().unwrap_or_else(|p| p.into_inner()) = result.as_ref().err().map(|e| e.to_string());
-    result
+fn noted<T>(slot: &mut Option<Failure>, result: std::result::Result<T, Refused>) -> Result<T> {
+    *slot = None;
+    result.map_err(|refused| {
+        *slot = Some(match refused.disk {
+            Some(disk) => Failure::Disk(*disk),
+            None => Failure::Other(refused.error.to_string()),
+        });
+        refused.error
+    })
+}
+
+/// A device in the snapshot as being opened, as long as this lives.
+struct Opening(String);
+
+impl Opening {
+    fn new(device: &str) -> Opening {
+        shown().opening.push(device.to_string());
+        Opening(device.to_string())
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut shown = shown();
+        if let Some(at) = shown.opening.iter().position(|d| *d == self.0) {
+            shown.opening.remove(at);
+        }
+    }
 }
 
 /// The filesystem on @dev opened read-only and registered, named @device in its root's summary;
 /// its root id; logged, as the one sign of an open over adb.
 pub fn open_source(dev: NamedSource, device: String) -> Result<String> {
+    let _opening = Opening::new(&device);
+    register(dev, device)
+}
+
+/// As [`open_source`], in an open already shown.
+fn register(dev: NamedSource, device: String) -> Result<String> {
     let shown = device.clone();
     let root = remembered(on_engine(move |r| r.open(dev, &device)))?;
     log(Priority::Info, &format!("{shown}: opened, root {root}"));
@@ -67,18 +116,19 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
     use crate::error::source_kind;
 
     let name = format!("usb:{device}");
+    let _opening = Opening::new(&name);
     let at = |kind, e: &dyn std::fmt::Display| AppError::new(kind, format!("{name}: {e}"));
     let disk = Usbfs::open(fd, &name)
         .map_err(|e| at(usbfs_kind(&e), &e))
         .and_then(|transport| UsbDisk::open(transport, &name).map_err(|e| at(init_kind(&e), &e)))
         .and_then(|disk| Aligned::new(disk).map_err(|e| at(source_kind(&e), &e)));
-    let source = remembered(disk)?;
+    let source = remembered(disk.map_err(Refused::from))?;
     let dev = NamedSource {
         name: CString::new(name.clone())
             .map_err(|_| AppError::new(Kind::Unsupported, "the USB device's name has a NUL"))?,
         source: Arc::new(source),
     };
-    open_source(dev, name)
+    register(dev, name)
 }
 
 /// The kind of a failure to open a USB connection as a mass-storage transport.
@@ -120,7 +170,7 @@ pub fn open_image(dir: &Path, name: &str) -> Result<String> {
     let dev = NamedSource {
         name: CString::new(device.clone())
             .map_err(|_| AppError::new(Kind::Unsupported, "the image's name has a NUL"))?,
-        source: Arc::new(remembered(source)?),
+        source: Arc::new(remembered(source.map_err(Refused::from))?),
     };
     open_source(dev, device)
 }
@@ -145,8 +195,8 @@ pub fn close(root_id: String) -> Result<()> {
 }
 
 /// What is known of the damage of the volume @root_id, up to now; asked after a call, its `state()`
-/// says whether the answer can be trusted. For Rust only: no JNI call has it, and no row or status
-/// text says it (docs/gaps.md G38).
+/// says whether the answer can be trusted. For Rust only: no JNI call has it, and no row says it; the
+/// screen has it as the disk's state ([`snapshot`]).
 pub fn damage(root_id: String) -> Result<Damage> {
     on_engine(move |r| r.damage(&root_id))
 }
@@ -210,20 +260,19 @@ pub fn release(handle: u64) -> Result<()> {
     on_engine(move |r| r.release(handle))
 }
 
-/// The text for the app's screen: every volume, and the last failure to open one.
+/// What the app knows of its disks, as of the last call that ended. Does not wait for the engine, so
+/// not for a disk being opened either.
+pub fn snapshot() -> Snapshot {
+    let stopped = poisoned().map(|first| Stopped::Poisoned(first.to_string()).to_string());
+    Snapshot {
+        stopped,
+        ..shown().clone()
+    }
+}
+
+/// The text for the app's screen: every disk and its state, and the last failure to open one.
 pub fn status() -> String {
-    let mut lines = on_engine(|r| Ok(r.status())).unwrap_or_else(|e| vec![e.to_string()]);
-    if lines.is_empty() {
-        lines.push("No bcachefs disk is open. Plug in a USB disk and allow access.".to_string());
-    }
-    if let Some(e) = LAST_ERROR
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-    {
-        lines.push(format!("Last failure: {e}"));
-    }
-    lines.join("\n")
+    snapshot().text()
 }
 
 #[cfg(test)]
@@ -246,12 +295,29 @@ mod tests {
 
     #[test]
     fn a_failure_is_kept_until_a_success() {
-        let slot = Mutex::new(None);
-        let e = noted::<()>(&slot, Err(AppError::new(Kind::Io, "first"))).unwrap_err();
+        let mut slot = None;
+        let first = Refused::from(AppError::new(Kind::Io, "first"));
+        let e = noted::<()>(&mut slot, Err(first)).unwrap_err();
         assert_eq!(e.kind, Kind::Io);
-        assert_eq!(slot.lock().unwrap().as_deref(), Some("Io: first"));
-        assert_eq!(noted(&slot, Ok(3)).unwrap(), 3);
-        assert_eq!(*slot.lock().unwrap(), None);
+        assert_eq!(slot, Some(Failure::Other("Io: first".into())));
+        assert_eq!(noted(&mut slot, Ok(3)).unwrap(), 3);
+        assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn a_device_is_shown_as_opening_until_its_open_ends() {
+        let count = |device: &str| {
+            let opening = snapshot().opening;
+            opening.iter().filter(|d| *d == device).count()
+        };
+        let first = Opening::new("usb:test-1");
+        let second = Opening::new("usb:test-2");
+        assert_eq!((count("usb:test-1"), count("usb:test-2")), (1, 1));
+        assert!(status().contains("Opening usb:test-1 ..."));
+        drop(first);
+        assert_eq!((count("usb:test-1"), count("usb:test-2")), (0, 1));
+        drop(second);
+        assert_eq!(count("usb:test-2"), 0);
     }
 
     /// A scratch file of @bytes, removed on drop.

@@ -8,7 +8,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use abfs_android_glue::{Priority, log};
-use abfs_fs_read::{Damage, Doubt, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Volume};
+use abfs_fs_read::{
+    Cause, Damage, Doubt, DoubtKind, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Super,
+    Volume,
+};
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
@@ -18,6 +21,7 @@ use crate::id::{DocId, uuid_text};
 use crate::mime;
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
+use crate::state::{Access, Disk, DiskState};
 
 /// The root directory of the root subvolume: [`Volume::root`], also for a volume not opened.
 const ROOT: SubvolInum = SubvolInum {
@@ -26,7 +30,7 @@ const ROOT: SubvolInum = SubvolInum {
 };
 
 /// The summary of a locked root: no key entry in the MVP (plan-goal5 4.2, E9).
-const LOCKED: &str = "locked: encrypted, this version takes no key";
+pub(crate) const LOCKED: &str = "locked: encrypted, this version takes no key";
 
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;
@@ -128,8 +132,9 @@ struct Open {
     uuid: [u8; 16],
     title: String,
     device: String,
-    /// The device, asked directly whether it is gone after a failure (the engine passes only an
-    /// errno up, and its reads only text).
+    /// What the disk said before the open.
+    said: Super,
+    /// The device, asked directly whether it is gone after a failure that does not say so.
     source: Arc<dyn BlockSource>,
     /// None: encrypted, shown locked, never opened.
     vol: Option<Volume>,
@@ -202,14 +207,44 @@ fn locked(title: &str) -> AppError {
     AppError::new(Kind::KeyNeeded, format!("{title}: {LOCKED}"))
 }
 
+/// A filesystem's name for the user: its label, or its UUID if it has none.
+fn title(said: &Super) -> String {
+    match said.label.as_slice() {
+        [] => uuid_text(&said.uuid),
+        label => String::from_utf8_lossy(label).into_owned(),
+    }
+}
+
+/// The disk that @said this of itself, on @device, @damage being known of it.
+fn disk(said: &Super, device: &str, access: Access, damage: &Damage) -> Disk {
+    Disk {
+        root_id: uuid_text(&said.uuid),
+        title: title(said),
+        device: device.to_string(),
+        access,
+        state: DiskState::of(damage, said.check_due),
+        not_removed_safely: said.not_shut_down,
+    }
+}
+
 fn stat(vol: &Volume, inum: SubvolInum) -> Result<Stat> {
     vol.stat(inum).map_err(|e| AppError::fs(&e, Kind::Io))
 }
 
 impl Open {
-    /// What is known of its damage: nothing of a locked one.
+    /// What is known of its damage: of a locked one what its superblock says.
     fn damage(&self) -> Damage {
-        self.vol.as_ref().map(Volume::damage).unwrap_or_default()
+        let vol = self.vol.as_ref();
+        vol.map_or_else(|| self.said.damage.clone(), Volume::damage)
+    }
+
+    fn disk(&self) -> Disk {
+        let access = match (&self.gone, &self.vol) {
+            (Some(why), _) => Access::Gone(why.clone()),
+            (None, Some(_)) => Access::Open,
+            (None, None) => Access::Locked,
+        };
+        disk(&self.said, &self.device, access, &self.damage())
     }
 
     /// Damage logged when it first shows, once for each origin.
@@ -406,7 +441,14 @@ impl Open {
             Err(e) => Some(own(e)?),
         };
         let vol = self.vol()?;
-        Ok(failed.map(|e| vol.doubt_of_failure(e.msg)))
+        Ok(failed.map(|e| match e.kind {
+            // Known, whatever else could not be read.
+            Kind::Damaged => Doubt {
+                kind: DoubtKind::Damaged,
+                why: e.msg,
+            },
+            _ => vol.doubt_of_failure(e.msg),
+        }))
     }
 
     /// @mark, of the listing of @dir just made, in place of the last one's; logged if it is new.
@@ -518,6 +560,19 @@ pub struct Opened {
     pub size: u64,
 }
 
+/// Why a filesystem was not opened, and the disk if its superblock could be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub error: AppError,
+    pub disk: Option<Box<Disk>>,
+}
+
+impl From<AppError> for Refused {
+    fn from(error: AppError) -> Refused {
+        Refused { error, disk: None }
+    }
+}
+
 /// Every open volume, and every open document's handle.
 #[derive(Default)]
 pub struct Registry {
@@ -532,32 +587,45 @@ pub struct Registry {
 impl Registry {
     /// The filesystem on @dev, named @device in its root's summary, opened read-only and
     /// registered; its root id. An encrypted one is registered locked, without an open.
-    pub fn open(&mut self, dev: NamedSource, device: &str) -> Result<String> {
+    pub fn open(&mut self, dev: NamedSource, device: &str) -> std::result::Result<String, Refused> {
         let sb = abfs_fs_read::read_super(&dev).map_err(|e| AppError::fs(&e, Kind::Io))?;
         let root_id = uuid_text(&sb.uuid);
         if self.volumes.iter().any(|v| v.uuid == sb.uuid) {
             return Err(AppError::new(
                 Kind::Unsupported,
                 format!("{root_id}: a filesystem of this UUID is open already"),
-            ));
+            )
+            .into());
         }
+        let refused = |error: AppError| {
+            let mut disk = disk(
+                &sb,
+                device,
+                Access::CannotOpen(error.to_string()),
+                &sb.damage,
+            );
+            if error.cause == Cause::Damaged {
+                disk.state = DiskState::DamageFound;
+            }
+            Refused {
+                error,
+                disk: Some(Box::new(disk)),
+            }
+        };
         let vol = if sb.needs_passphrase {
             None
         } else {
             let fs = abfs_fs_read::open_engine(std::slice::from_ref(&dev), None)
-                .map_err(|e| AppError::fs(&e, Kind::Io))?;
-            Some(Volume::new(fs).map_err(|e| AppError::fs(&e, Kind::Internal))?)
-        };
-        let title = match sb.label.as_slice() {
-            [] => root_id.clone(),
-            label => String::from_utf8_lossy(label).into_owned(),
+                .map_err(|e| refused(AppError::fs(&e, Kind::Io)))?;
+            Some(Volume::new(fs).map_err(|e| refused(AppError::fs(&e, Kind::Internal)))?)
         };
         self.opens += 1;
         let mut open = Open {
             serial: self.opens,
             uuid: sb.uuid,
-            title,
+            title: title(&sb),
             device: device.to_string(),
+            said: sb,
             source: Arc::clone(&dev.source),
             vol,
             logged: BTreeSet::new(),
@@ -622,10 +690,11 @@ impl Registry {
             .collect()
     }
 
-    /// @f on the volume of the document @id. After an IO error the source is read once more
-    /// ([`PROBE_BYTES`] at 0): a source that says `Gone` (sticky, block-source.md) marks the
-    /// volume gone and makes the error `Gone`. A timeout is not probed: a device that timed out
-    /// and is not gone would answer the probe only after more timeouts and a reset.
+    /// @f on the volume of the document @id. An error that says `Gone` marks the volume gone. After
+    /// an IO error that does not, the source is read once more ([`PROBE_BYTES`] at 0): one that is
+    /// gone now (sticky, block-source.md) makes the error `Gone`. Data known to be damaged stays
+    /// that. A timeout is not probed: a device that timed out and is not gone would answer the probe
+    /// only after more timeouts and a reset.
     fn on<T>(&mut self, id: &str, f: impl FnOnce(&mut Open, SubvolInum) -> Result<T>) -> Result<T> {
         let doc = DocId::parse(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
@@ -646,13 +715,18 @@ impl Registry {
         }
         let mut result = f(open, inum);
         open.log_damage();
-        if let Err(e) = &mut result {
-            if matches!(e.kind, Kind::Io | Kind::Unread) && open.probe() == Err(SourceError::Gone) {
-                e.kind = Kind::Gone;
+        result = result.map_err(|e| {
+            let unsaid = matches!(e.kind, Kind::Io | Kind::Unread);
+            if unsaid && open.probe() == Err(SourceError::Gone) {
+                e.gone()
+            } else {
+                e
             }
-            if e.kind == Kind::Gone {
-                open.gone = Some(e.msg.clone());
-            }
+        });
+        if let Err(e) = &result
+            && e.kind == Kind::Gone
+        {
+            open.gone = Some(e.msg.clone());
         }
         result
     }
@@ -754,24 +828,9 @@ impl Registry {
         Ok(buf)
     }
 
-    /// A line per volume, for the status text.
-    pub fn status(&self) -> Vec<String> {
-        self.volumes
-            .iter()
-            .map(|v| {
-                let state = match (&v.gone, &v.vol) {
-                    (Some(why), _) => format!("gone: {why}"),
-                    (None, Some(_)) => "open, read-only".to_string(),
-                    (None, None) => LOCKED.to_string(),
-                };
-                format!(
-                    "{} ({}) on {}: {state}",
-                    v.title,
-                    uuid_text(&v.uuid),
-                    v.device
-                )
-            })
-            .collect()
+    /// Every volume as it is now, for the [`crate::state::Snapshot`].
+    pub fn disks(&self) -> Vec<Disk> {
+        self.volumes.iter().map(Open::disk).collect()
     }
 }
 
@@ -883,7 +942,7 @@ mod tests {
     fn an_entry_left_out_marks_its_folder_until_a_listing_has_it() {
         let mut open = one_volume(false).0.volumes.remove(0);
         let mark = Doubt {
-            kind: abfs_fs_read::DoubtKind::Damaged,
+            kind: DoubtKind::Damaged,
             why: "1 of its entries left out".into(),
         };
         open.note_incomplete(ino(2), Some(mark.clone()));
@@ -940,6 +999,14 @@ mod tests {
             uuid: [7; 16],
             title: "t".into(),
             device: "d".into(),
+            said: Super {
+                label: b"t".to_vec(),
+                uuid: [7; 16],
+                needs_passphrase: true,
+                not_shut_down: true,
+                check_due: false,
+                damage: Damage::default(),
+            },
             source: source.clone(),
             vol: None,
             logged: BTreeSet::new(),
@@ -996,6 +1063,20 @@ mod tests {
         let (kind, probes, r, _) = after(false, Kind::Gone);
         assert_eq!((kind, probes), (Kind::Gone, 0));
         assert!(r.roots().is_empty());
+    }
+
+    #[test]
+    fn a_disk_is_locked_until_it_is_gone_and_keeps_what_it_said() {
+        let (r, ..) = one_volume(false);
+        let disk = r.disks().remove(0);
+        assert_eq!((disk.title.as_str(), disk.device.as_str()), ("t", "d"));
+        assert_eq!(disk.access, Access::Locked);
+        assert!(disk.not_removed_safely);
+        assert_eq!(disk.state, DiskState::NoDamageRecorded);
+        let (_, _, r, _) = after(true, Kind::Io);
+        let disk = r.disks().remove(0);
+        assert_eq!(disk.access, Access::Gone("failed".into()));
+        assert_eq!(disk.state, DiskState::NoDamageRecorded, "not damage");
     }
 
     #[test]

@@ -5,6 +5,33 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session d3-s1 (plan-goal6 S1)
+
+- **One state for each disk, the worst that is true:** damage found, damage recorded, something unread, a check due, no damage
+  recorded. "Not removed safely" is a note beside it. A check due comes last but one, as it can follow a version change.
+- **What a disk says of itself is taken before the open and kept,** so a locked disk and one that cannot be opened have a state too.
+  An open that fails because of damage is "damage found".
+- **A disk that is gone or cannot be opened** shows no "no damage recorded" or "could not be read": both would say too much of it.
+- **A disk not yet marked as in use** (`initialized` not set) has no note: nothing was written to it. Today's `format` marks
+  its disks in use and shut down.
+- **The snapshot is a copy made after each engine call,** so taking it waits for no open. Today's screen still does: `UsbVolumes`
+  asks for the text on the worker thread that opens the disks, so "Opening ..." does not show there. The egui screen can.
+- **The option `errors` is left as the disk has it,** for now ([gaps](../gaps.md) G39).
+- **Words:** for damage the screen says to copy the files before the disk is used or repaired on a Linux computer (the owner's
+  "rescue first").
+
+## 2026-12-24: taken by session d3-s1 (plan-damage D3)
+
+- **Four causes of a failed call, not the engine's errors by name** (`Cause`: damaged, medium, gone, other): what is done about
+  them differs, the rest is in the message. An error that the code does not name is *other*: an error, never damage.
+- **Damage wins, also over a stick that goes in the same call:** the bytes had arrived. The other way round, a gone
+  stick is damage only if wrong bytes came from it before, twice for a plain read, as the engine reads again.
+- **A bad sector only if every failed read of the call says so:** a rescue may fill a bad sector with zeroes, and must
+  not do that for a device that did not answer.
+- **A bad sector keeps the kind `Io` across the boundary,** as the contract has no kind for it; Rust sees the cause beside it.
+- **The probe after an IO error stays** (`Registry::on`): a device can go after the read that failed.
+- **A row that fails because its data is damaged marks the folder *damaged*,** also once another read has failed.
+
 ## 2026-12-23: taken by session d2-fix (the review of D2, G38)
 
 - **A symlink listed as a folder is a way to that folder,** as each folder entry is: the row carries the folder's id, so nothing
@@ -15,7 +42,7 @@ moved unchanged.
 - **A row that fails is damage of the folder,** or *unread* once any read of the volume failed: its entry is there, so what it
   names is known to be missing. A symlink left out by the rules (dangling, absolute) is asked too, with the folder where its
   target was not found, and is no sign if nothing speaks against it.
-- **A symlink's target shorter than its size is an error:** no target has a NUL, and lost data reads as zeroes.
+- **A symlink's target shorter than its size is an error:** no target has a NUL.
 - **A half-done insert or collapse of a range is *damaged*, not *unverified*:** every checksum fits, and it is known that the
   content is neither the old nor the new one (decision "two kinds of doubtful files"). As *unverified* the option "Open
   unverified files too" would give it out. An insert noted but not begun, and one whose last step is written, are whole
@@ -29,8 +56,8 @@ moved unchanged.
   a file with several names may remember another one, if that is there and leads to it; none remembered is no sign; the
   roots of subvolumes are left out.
 - **Kept, as it raised no false alarm:** none on the images at hand, after random links, renames, overwrites, exchanges, unlinks
-  and snapshots by the engine, closed or copied in the middle. It first doubted files on such copies, rightly: the engine
-  gave old inodes there. `tools/fs-read` now looks inodes up without the key cache; the engine itself is left as it is (G38).
+  and snapshots by the engine, closed or copied in the middle.
+- **`tools/fs-read` looks inodes up without the key cache,** in the btree and the journal's keys.
 - **The damage test writes to copies of its own image files** with the engine, stopped by the engine's own test knob: nothing else
   makes a half-done operation. The app opens nothing that way.
 
@@ -49,15 +76,12 @@ moved unchanged.
 - **A failed read is remembered by its place.** An unreadable node is *unread* only if a read failed there, else *damaged*. Other
   engine errors are *unread* once any read failed: in doubt not "damaged".
 - **An id with no such inode is an error, not damage:** another app may hold the id of a file deleted since.
-- **Sector sum and end of file as fsck counts them** (`posix/check_extents.rs`), so space reserved past the end is no damage.
+- **Sector sum and end of file as the engine counts them** (`posix/check_extents.rs`), so space reserved past the end is no damage.
 
 ## 2026-12-23: taken by session journal-torn (engine patch 0021, G38)
 
-- **The checksum decides in `entry_add()` alone:** `last_seq` counts only from an entry with a good one. Reading whole and dropping
-  later would hold the journal in memory; this drops as before, only never by a torn entry's word.
-- **`read_entire_journal` stays as it is,** though the patch replaces it for torn entries: without it one image of 73 sound and
-  unclean ones, `clean-bit-cleared`, is refused, and it gave right answers with it. Narrower is possible, only when
-  the superblock lists no journal (`has_journal()`): not tried.
+- **`read_entire_journal` stays as it is** beside the patch: one image made by hand, `clean-bit-cleared`, needs it. Narrower is
+  possible, only when the superblock lists no journal (`has_journal()`): not tried.
 
 ## 2026-12-23: taken by session damage-d1 (plan-damage D1)
 
@@ -65,27 +89,25 @@ moved unchanged.
   keep every entry it finds, and skip its fast search of large journals. 1/128 of a 128 GiB stick is 1 GiB, more than an
   app may use. The limit is a guess on the safe side, no measurement. A clean disk needs no journal.
 - **Not a second open after a refusal:** it would cost nothing on whole journals, but meets the same memory on a large one,
-  and has to guess from an error what went wrong. The engine's own fix (G38) would replace the option.
+  and has to guess from an error what went wrong.
 - **The unclean test image is killed later** (`file-09000`, was `file-01000`): an early kill can leave only the first
   flush, and without it there is no filesystem. The damage test now needs two.
-- **The test's cases of a sound disk with failed reads gain the journal's newest flush:** with `norecovery` an unreadable btree node
-  makes calls fail, no answer wrong, so the older cases alone no longer tried the rule.
+- **The test's cases of a sound disk with failed reads gain the journal's newest flush:** the older cases alone no longer tried the rule.
 
 ## 2026-12-23: taken by session e3-fix (the review of the damage detector, G38)
 
 - **`Damage::state()` with three values replaces `is_damaged()`:** nothing met, unread, damaged. A yes or no hid that
-  answers can be wrong after a failed read (377 files of zeroes, no call failed). For rule R1 a caller asks for
+  answers can be incomplete after a failed read. For rule R1 a caller asks for
   "nothing met"; the words differ, since an unread disk may be sound.
-- **Failed reads are noted at the block source,** not taken from the engine's counter, which misses a journal bucket's
-  header. Any failed read counts, also one that only made its own call fail: which answers it touched is not
+- **Failed reads are noted at the block source,** where each one passes. Any failed read counts, also one that only made its own call fail: which answers it touched is not
   known. The price: one bad sector in one file puts the whole disk in "unread" until it is closed.
 - **A list of names, not prefixes, says which errors are damage after a failed read,** and a test holds the number of
   the engine's kinds: a moved pin with a new kind fails until it is decided. This replaces the prefixes of
   2026-12-22. When in doubt a kind is "unread", never "nothing".
 - **The error counts are read only when the engine threw an error since** (`error_throw`), as their text grows with the
   kinds of error met. The btrees' and the filesystem's flags and the failed reads are looked at every time.
-- **The counts are not compared with the superblock's any more:** the engine starts them at none (nothing loads the
-  section at this pin), so a new error of a kind in the disk's history was missed. This replaces the comparison of
+- **The counts are not compared with the superblock's any more:** they start at none at the open, so with the comparison
+  we missed a new error of a kind in the disk's history. This replaces the comparison of
   2026-12-22. The test runs on a disk with a history of every kind: a pin that loads them fails there.
 - **The test judges each answer when it is given,** by the state at that moment; it no longer counts another failed call,
   or damage known later, as an excuse.
@@ -107,7 +129,7 @@ moved unchanged.
 
 - **The gate names each of the 11 tests** (`scripts/engine-tests.sh`) and compares the number that passed with
   the number named. A cargo filter that matches nothing passes, and a list read from `patches/` would shrink
-  with a dropped patch without a word. The price: a new engine fix adds its test's name by hand.
+  with a dropped patch without a word. The price: a new engine patch adds its test's name by hand.
 - **Only the tests of patches 0011 to 0019,** as the brief says. The tests of our block-source patches (0006 to 0009)
   still run in no gate; adding them is a line each in the same script.
 - **In hosted CI it is a step of the host job,** which has the engine's packages and cache and a libblkid new
@@ -116,16 +138,14 @@ moved unchanged.
 ## 2026-12-22: taken by session damage-state
 
 - **The engine's error counts are the main source of the damage state** (`tools/fs-read/src/damage.rs`,
-  G38), compared with the superblock as read before the open. Every failed check of a btree node adds to
-  them and they never shrink. The only public reader is `Fs::errors_to_text`, so its text is parsed, by
+  G38), compared with the superblock as read before the open. They never shrink. The only public reader is `Fs::errors_to_text`, so its text is parsed, by
   name; the alternative, `SbFieldOps::from_cpu`, changes the superblock in memory.
 - **The device's checksum counter is not used**, though it counts bad nodes too: a torn journal entry,
   normal after an unplug, adds to it as well. The device's read counter is used only to tell a cable
   from damage.
 - **Two error names are left out**: `compression_type_not_marked_in_sb` and
   `compression_opt_not_marked_in_sb`. The superblock does not name a compression in use; no data is
-  wrong. The first showed on two sound images, lz4 and gzip, made by winbcachefs' writer; the test makes
-  one by taking zstd out of a superblock. For the same reason neither the flag `errors_fixed` nor
+  wrong. The test makes such an image by taking zstd out of a superblock. For the same reason neither the flag `errors_fixed` nor
   `shutdown_with_errors_fixed` at close is a sign: that image ends with it.
 - **After a failed device read, a sign is `Unread`, not damage**, unless only bytes that did arrive can
   cause it (a bad checksum, a bad key). A real damage may so be called `Unread` until it is met again
@@ -135,17 +155,14 @@ moved unchanged.
   of the many image, not more: each such case is a walk of 10 000 files, about 2 s.
 - **An unclean image is a format killed partway** (`make-test-image.sh --kind unclean`), so its content
   differs on each run: the test asks only for no error, no damage and no wrong byte. Clearing the clean
-  flag of a closed image does not do: the engine refuses it (`fsck_errors_not_fixed`).
+  flag of a closed image does not make one.
 
 ## 2026-12-22: taken by session engine-fixes
 
 - **winbcachefs' patches 0004 to 0012 are taken as they are**, as 0011 to 0019: diff, author, date and
   message text. Only the `Assisted-by` lines of AGENTS.md section 4 are added, naming the models that
-  winbcachefs' own commits name. The message of 0011 explains the bug by Windows' allocator; that is
-  its reason, and the change itself is not Windows-specific.
-- **E1 (patch 0011) has no permanent test.** winbcachefs checks it by a heap warning of Wine, which we do not have. It
-  was shown here once with an allocator that compares alignments, in a scratch copy. A kept test
-  would need such an allocator and a way to make an unclean image in `tools/`.
+  winbcachefs' own commits name. The change of 0011 is not Windows-specific.
+- **Patch 0011 has no permanent test:** it would need an allocator of its own and a way to make an unclean image in `tools/`.
 - **No new gate for the engine's own tests**: `scripts/ci.sh` is unchanged; the command is in works.md.
 
 ## 2026-12-21: taken by session sh-double-bracket
@@ -596,7 +613,7 @@ moved unchanged.
 - The NDK moves to `$ABFS/toolchain/ndk-r27c`, so the hand-made `$ABFS/ndk` (identical) is not
   trusted as already checked.
 - The encrypted test image is formatted with `--no_passphrase`, filled, then given a passphrase by
-  `bcachefs set-passphrase` (format skips `--source` with a passphrase, docs/pitfalls.md).
+  `bcachefs set-passphrase` (docs/pitfalls.md).
 - Our files say `GPL-2.0-only`, SPDX's current id for what `GPL-2.0` meant; the licence is the
   same.
 

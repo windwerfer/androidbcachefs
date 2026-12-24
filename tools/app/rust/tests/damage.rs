@@ -22,7 +22,7 @@
 //! Each reason to hold back is also made by itself: the checksum alone of a node wrong, for each btree
 //! on the way to a file and its inner nodes (cannot be verified); an extent of a file gone under a right
 //! checksum (damaged); an unreadable node (unread). On every undamaged image each file and folder is
-//! trusted, asked without opening it. A btree root recorded as another's is noticed (G37, E11).
+//! trusted, asked without opening it. A btree root recorded as another's is noticed.
 //!
 //! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
 //! no damage, and every answer as if it had never been written.
@@ -38,8 +38,8 @@
 //! disk says, and only keys that make no sense are refused. Each is printed with the limit it falls
 //! under (`LIMITS`); one that falls under none fails the test.
 //!
-//! Each case runs in a child process, with a time limit: a damaged child pointer can keep a walk
-//! busy for ever (docs/gaps.md G37, E9). A case that reaches it is counted apart, never as passed.
+//! Each case runs in a child process, with a time limit. A case that reaches it is
+//! counted apart, never as passed.
 //! The flips are pseudo-random from a fixed seed: the same for the same image.
 //!
 //! Ignored unless run with `--ignored`, as it needs the images: scripts/host-smoke.sh makes them
@@ -795,7 +795,7 @@ fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
 }
 
 /// The checksum of @node's first bset wrong and nothing else: every key is what was written, and
-/// the engine cannot know.
+/// nobody can know.
 fn csum_only(image: &[u8], node: &Node) -> Case {
     Case::patched(
         format!(
@@ -2058,7 +2058,7 @@ fn check_cut_off(image: &Path, tree: &Path, dir: &Path) {
     std::fs::remove_dir(dir).unwrap();
 }
 
-/// The root of a btree that is never empty, recorded as another's (docs/gaps.md G37, E11): the disk
+/// The root of a btree that is never empty, recorded as another's: the disk
 /// does not open, or says which btree lost data, and the root folder is damaged.
 fn check_relabelled(image: &Path, bytes: &[u8]) {
     let mut said = Vec::new();
@@ -2142,8 +2142,7 @@ fn main() -> ExitCode {
         let (_, reads) = undamaged(file, &image, Vec::new(), &tree);
         small.push((image, reads));
     }
-    // Compressed extents of a type the superblock does not name: the engine counts an error and
-    // closes with `shutdown_with_errors_fixed`, and nothing is damaged.
+    // Compressed extents of a type the superblock does not name: nothing is damaged.
     let (compressed, tree) = at("compressed", "compressed.img");
     let unnamed = superblocks(&std::fs::read(&compressed).unwrap(), |sb| {
         sb.features -= SbFeatures::zstd;

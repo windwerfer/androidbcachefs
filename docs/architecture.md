@@ -21,7 +21,7 @@ the USB stick
 ```
 
 `UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust; `MainActivity.java` shows a
-status text that Rust writes. There is no real UI yet; it will be egui (ROADMAP goal 6).
+status text that Rust writes: each disk with its state (`tools/app/rust/src/state.rs`). There is no real UI yet; it will be egui (ROADMAP goal 6).
 
 ## The parts
 

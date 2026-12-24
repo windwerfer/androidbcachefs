@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use abfs_fs_read::{Doubt, DoubtKind};
+use abfs_fs_read::{Cause, Doubt, DoubtKind};
 use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
 
@@ -21,7 +21,7 @@ pub enum Kind {
     KeyNeeded,
     /// An on-disk feature, a device or a request this version does not read.
     Unsupported,
-    /// Something of the file is missing or wrong.
+    /// Something of the file is missing or wrong, its data among it.
     Damaged,
     /// The file looks whole, but what leads to it failed its checksum.
     Unverified,
@@ -34,6 +34,9 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
     pub kind: Kind,
+    /// Of a failed read, finer than @kind: a bad sector is `Io`, as is what is not known. For Rust
+    /// only, it does not cross the boundary.
+    pub cause: Cause,
     pub msg: String,
 }
 
@@ -41,16 +44,30 @@ impl AppError {
     pub fn new(kind: Kind, msg: impl Into<String>) -> AppError {
         AppError {
             kind,
+            cause: match kind {
+                Kind::Damaged => Cause::Damaged,
+                Kind::Gone => Cause::Gone,
+                _ => Cause::Other,
+            },
             msg: msg.into(),
         }
     }
 
-    /// @e of fs-read: its kind from the engine's errno, @otherwise when the engine gave none.
+    /// @e of fs-read: its kind from its cause and the engine's errno, @otherwise when the engine gave
+    /// none.
     pub fn fs(e: &abfs_fs_read::Error, otherwise: Kind) -> AppError {
-        let kind = e
-            .engine_error()
-            .map_or(otherwise, |b| errno_kind(i32::from(b.errno().get())));
-        AppError::new(kind, e.to_string())
+        let errno = e.engine_error().map(|b| i32::from(b.errno().get()));
+        let cause = e.cause();
+        let kind = read_kind(cause, errno, otherwise);
+        AppError {
+            cause,
+            ..AppError::new(kind, e.to_string())
+        }
+    }
+
+    /// The same failure, its device being gone.
+    pub fn gone(self) -> AppError {
+        AppError::new(Kind::Gone, self.msg)
     }
 
     /// The refusal of the document @id for @doubt.
@@ -86,6 +103,16 @@ pub fn source_kind(e: &SourceError) -> Kind {
     }
 }
 
+/// The kind of a failure with this @cause and the engine's @errno, @otherwise without one. What is
+/// known to be damaged or gone is that, whatever the errno, which the engine gives as `EIO`.
+fn read_kind(cause: Cause, errno: Option<i32>, otherwise: Kind) -> Kind {
+    match cause {
+        Cause::Damaged => Kind::Damaged,
+        Cause::Gone => Kind::Gone,
+        Cause::Medium | Cause::Other => errno.map_or(otherwise, errno_kind),
+    }
+}
+
 /// The kind of an errno the engine returned: the engine sees only the block source's errno
 /// (block-source.md), so `ENODEV` is `Gone` and `EACCES` is `Refused`; any other is `Io`.
 pub fn errno_kind(errno: i32) -> Kind {
@@ -107,6 +134,37 @@ pub fn errno_kind(errno: i32) -> Kind {
 mod tests {
     use super::*;
     use bcachefs_kernel::os::block_source::IoCause;
+
+    #[test]
+    fn the_cause_of_a_failure_wins_over_its_errno() {
+        let eio = Some(i32::from(Errno::EIO.get()));
+        let enoent = Some(i32::from(Errno::ENOENT.get()));
+        for (cause, errno, kind) in [
+            (Cause::Damaged, eio, Kind::Damaged),
+            (Cause::Gone, eio, Kind::Gone),
+            (Cause::Gone, enoent, Kind::Gone),
+            (Cause::Medium, eio, Kind::Io),
+            (Cause::Other, eio, Kind::Io),
+            (Cause::Other, enoent, Kind::NotFound),
+            (Cause::Damaged, None, Kind::Damaged),
+            (Cause::Other, None, Kind::Internal),
+        ] {
+            let is = read_kind(cause, errno, Kind::Internal);
+            assert_eq!(is, kind, "{cause:?}, errno {errno:?}");
+        }
+        // A kind made without a cause has the one it says.
+        for (kind, cause) in [
+            (Kind::Damaged, Cause::Damaged),
+            (Kind::Gone, Cause::Gone),
+            (Kind::Io, Cause::Other),
+            (Kind::Unread, Cause::Other),
+            (Kind::Unverified, Cause::Other),
+        ] {
+            assert_eq!(AppError::new(kind, "").cause, cause, "{kind:?}");
+        }
+        let gone = AppError::new(Kind::Io, "failed").gone();
+        assert_eq!((gone.kind, gone.cause), (Kind::Gone, Cause::Gone));
+    }
 
     #[test]
     fn errnos_and_source_errors_have_their_kinds() {

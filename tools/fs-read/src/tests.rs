@@ -279,3 +279,43 @@ fn the_whole_journal_is_read_only_of_a_disk_in_use_and_only_a_small_one() {
     assert!(!needs_whole_journal(false, WHOLE_JOURNAL_MAX + 1));
     assert!(!needs_whole_journal(true, 0));
 }
+
+#[test]
+fn the_superblock_says_what_state_the_disk_is_in() {
+    use bcachefs_kernel::init::passes::RecoveryPass;
+
+    let of = |edit: &dyn Fn(&mut SbHandle)| {
+        let mut sb = SbHandle::default();
+        sb.sb_realloc(0).unwrap();
+        edit(&mut sb);
+        Super::of(sb.sb())
+    };
+    let ext = |sb: &mut SbHandle, required| {
+        let u64s = size_of::<SbFieldExt>() / size_of::<u64>();
+        let ext = sb.field_resize::<SbFieldExt>(u64s as u32).unwrap();
+        ext.recovery_passes_required = required;
+    };
+    let said = |s: &Super| (s.not_shut_down, s.check_due, s.damage.state());
+    let none = State::NothingMet;
+
+    assert_eq!(said(&of(&|_| ())), (false, false, none), "only formatted");
+    let used = |sb: &mut SbHandle| sb.sb_mut().set_initialized(true);
+    assert_eq!(said(&of(&used)), (true, false, none), "not shut down");
+    let shut_down = |sb: &mut SbHandle| {
+        sb.sb_mut().set_initialized(true);
+        sb.sb_mut().set_clean(true);
+    };
+    assert_eq!(said(&of(&shut_down)), (false, false, none));
+    let due = of(&|sb| ext(sb, RecoveryPass::check_extents.stable().into()));
+    assert_eq!(said(&due), (false, true, none));
+    let not_due = of(&|sb| ext(sb, Default::default()));
+    assert_eq!(said(&not_due), (false, false, none));
+    for flag in [
+        |sb: &mut SbHandle| sb.sb_mut().set_has_errors(true),
+        |sb: &mut SbHandle| sb.sb_mut().set_has_topology_errors(true),
+    ] {
+        let damaged = of(&flag);
+        assert_eq!(said(&damaged), (false, false, State::Damaged));
+        assert!(damaged.damage.has(Origin::Recorded) && !damaged.damage.has(Origin::Found));
+    }
+}

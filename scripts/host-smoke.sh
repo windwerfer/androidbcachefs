@@ -310,10 +310,24 @@ else
   problem "app: the provider's calls on the images failed (log $APP_LOG)"
 fi
 
+# Why a read failed (tools/app/rust/tests/errors.rs): wrong bytes, a bad sector, a stick that is gone
+# and any other failure are told apart, on plain and compressed files, and on compressed ones without
+# checksums, whose wrong bytes only the decompression notices; no wrong byte is given out.
+"$ROOT/scripts/make-test-image.sh" --kind nochecksum "$ABFS/images/nochecksum" | tail -n 1
+ERRORS_LOG=$ABFS/images/errors.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test errors -- --ignored --nocapture) \
+    > "$ERRORS_LOG" 2>&1 && grep -qa '^errors: passed$' "$ERRORS_LOG"; then
+  grep -aE '^errors: [^:]*: ok: ' "$ERRORS_LOG" | sed 's/^errors: /host-smoke: errors: /'
+else
+  tail -n 20 "$ERRORS_LOG" | sed 's/^/  errors: /'
+  problem "errors: a failed read said the wrong cause, or gave out wrong bytes (log $ERRORS_LOG)"
+fi
+
 # Damaged and unreadable btree nodes (gap G38): the undamaged images show nothing; one flipped bit
 # in a dirents, inodes or extents node never gives a wrong name or byte without the damage known
 # when it is given, nor does such a node that cannot be read without that known, and a sound disk is
-# not called damaged (tools/app/rust/tests/damage.rs). Timeouts (G37, E9) are counted. With the
+# not called damaged (tools/app/rust/tests/damage.rs). Timeouts are counted. With the
 # checksum made again an answer may be wrong and silent only within a named limit, each printed;
 # every case is a line in the log.
 "$ROOT/scripts/make-test-image.sh" --kind unclean "$ABFS/images/unclean" | tail -n 1
@@ -326,6 +340,28 @@ else
   grep -aE '^damage: [^:]*: counted: |^damage: FAIL|SILENT|SOUND, CALLED|CRASH' "$DAMAGE_LOG" | sed 's/^/  /' || true
   tail -n 20 "$DAMAGE_LOG" | sed 's/^/  damage: /'
   problem "damage: a damaged image read without a word, or a crash (log $DAMAGE_LOG)"
+fi
+
+# What the app says of a disk (tools/app/rust/tests/state.rs, plan-goal6 S1), on the images above and
+# on three made here: one that asks for a recovery pass, one with the option errors=panic, both copies
+# of the smoke image, and one only formatted.
+STATE=$ABFS/images/state
+rm -rf "$STATE"
+mkdir -p "$STATE"
+cp --sparse=always "$ABFS/images/smoke/smoke.img" "$STATE/check-due.img"
+cp --sparse=always "$ABFS/images/smoke/smoke.img" "$STATE/errors-panic.img"
+truncate -s 64M "$STATE/only-formatted.img"
+STATE_LOG=$STATE/state.log
+if ( "$BCACHEFS" recovery-pass --set check_extents "$STATE/check-due.img" &&
+    "$BCACHEFS" set-fs-option --errors=panic "$STATE/errors-panic.img" &&
+    "$BCACHEFS" format --quiet "$STATE/only-formatted.img" &&
+    cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release --quiet -p abfs-app --test state -- --ignored --nocapture ) \
+    > "$STATE_LOG" 2>&1 && grep -qa '^state: passed$' "$STATE_LOG"; then
+  grep -aE '^state: [^:]*: ok' "$STATE_LOG" | sed 's/^state: /host-smoke: state: /'
+else
+  tail -n 20 "$STATE_LOG" | sed 's/^/  state: /'
+  problem "state: the app said the wrong state of a disk (log $STATE_LOG)"
 fi
 
 # Hostile copies. Each must end in an error exit (1) or in the right tree; a signal, a panic

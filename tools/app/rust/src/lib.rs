@@ -13,3 +13,4 @@ pub mod mime;
 mod registry;
 pub mod resolve;
 pub mod rows;
+pub mod state;

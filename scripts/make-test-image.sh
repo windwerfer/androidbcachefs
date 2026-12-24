@@ -6,6 +6,7 @@
 # Rebuilds from scratch on every run. Rules: docs/contracts/test-images.md. The kinds:
 #   smoke       the smoke tree, default options
 #   compressed  the smoke tree and compressible files, zstd compression
+#   nochecksum  the tree of compressed, zstd compression and no checksums of file data
 #   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
 #               OUTDIR/passphrase, a fixed test passphrase that protects nothing; and
 #               OUTDIR/clear-key.img, the same filesystem before the passphrase was set: encrypted,
@@ -41,8 +42,9 @@ LABEL=abfs-$KIND
 case "$KIND" in
   smoke) FORMAT_OPTS=() ;;
   compressed) FORMAT_OPTS=(--compression=zstd) ;;
-  # A passphrase at format time makes format skip --source (docs/pitfalls.md): the key is stored
-  # unwrapped, the tree copied, then the passphrase set.
+  nochecksum) FORMAT_OPTS=(--compression=zstd --data_checksum=none) ;;
+  # Three steps, in this order (docs/pitfalls.md): the key is stored unwrapped, the tree copied,
+  # then the passphrase set.
   encrypted) FORMAT_OPTS=(--encrypted --no_passphrase) ;;
   many | unclean) FORMAT_OPTS=() ;;
   links) FORMAT_OPTS=() ;;
@@ -84,7 +86,7 @@ put("grüße-日本.txt", "Grüße, 日本\n".encode())
 os.symlink("hello.txt", os.path.join(tree, "link-to-hello"))
 # Every bcachefs has an empty lost+found from format; copying skips the source's.
 os.mkdir(os.path.join(tree, "lost+found"))
-if kind == "compressed":
+if kind in ("compressed", "nochecksum"):
     # Text that compresses well, over several of the engine's extents; and a file that does not.
     lines = b"".join(b"line %06d: the same words again and again\n" % i for i in range(100000))
     put("compressible/text-4m.txt", lines)

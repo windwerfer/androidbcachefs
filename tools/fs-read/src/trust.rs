@@ -105,10 +105,9 @@ fn half_shifted(state: LoggedOpFinsertState, src: u64, dst: u64) -> bool {
     }
 }
 
-/// The inode @inum as its subvolume sees it. Not by the engine's `inode::find_by_inum`: that goes
-/// through the key cache, whose fill (btree/key_cache/fill.rs, `btree_key_cache_fill`) looks in the
-/// journal only for a key of the very snapshot asked for. On a disk not shut down it gives an inode
-/// as it was before, if the newer one is of a snapshot above (docs/gaps.md G38).
+/// The inode @inum as its subvolume sees it, looked up in the btree and the journal's keys, without
+/// the key cache: keep it so, the damage test (`Cut::Unplug`) checks it (docs/agents/choices.md,
+/// 2026-12-23).
 pub(crate) fn find_inode(
     fs: &Fs,
     inum: SubvolInum,
@@ -297,7 +296,7 @@ impl Judge<'_> {
     }
 
     /// What the extents of @inum say, seen in @snapshot, its last block ending at sector @last. The
-    /// sums and tests are fsck's own (posix/check_extents.rs, `count_inode_sectors`, `check_extent`).
+    /// sums and tests are the engine's (posix/check_extents.rs, `count_inode_sectors`, `check_extent`).
     fn extents(&self, inum: u64, snapshot: u32, last: u64) -> Judged<Extents> {
         let trans = btree_trans!(self.fs);
         let mut found = Extents::default();
@@ -523,19 +522,20 @@ impl Volume {
         {
             return Ok(self.whole.clone());
         }
+        let begin = self.begin();
         let mut judge = self.judge_of();
         match ask(&mut judge) {
             Ok(()) | Err(Stop::Noted) => {}
             Err(Stop::Engine(e)) if e.matches(Errno::ENOMEM) => {
-                return self.noted(Err(Error::engine(what(), e)));
+                return self.noted(begin, Err(Error::engine(what(), e)));
             }
             Err(Stop::Missing(e)) if judge.found.is_none() && !judge.read_failed() => {
-                return self.noted(Err(Error::engine(what(), e)));
+                return self.noted(begin, Err(Error::engine(what(), e)));
             }
             Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
         }
         let found = judge.found;
-        self.noted(Ok(found.max(self.whole.clone())))
+        self.noted(begin, Ok(found.max(self.whole.clone())))
     }
 
     /// Whether a read of the journal failed: the state read may then be an older one.
