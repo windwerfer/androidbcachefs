@@ -4,13 +4,14 @@
 use std::ffi::CStr;
 #[cfg(target_os = "android")]
 use std::ffi::CString;
-#[cfg(any(test, target_os = "android"))]
 use std::io::{self, Read};
 #[cfg(target_os = "android")]
 use std::sync::Arc;
 use std::sync::OnceLock;
 #[cfg(target_os = "android")]
 use std::thread;
+
+use crate::kept::{Source, keep};
 
 /// The library's logcat tag, the first one [`start`] was given.
 pub(crate) static TAG: OnceLock<&'static CStr> = OnceLock::new();
@@ -49,7 +50,7 @@ pub fn log(prio: Priority, line: &str) {
 /// @line in logcat, and @kept in its place in the log kept in memory: for a line with what must not get
 /// into a report.
 pub fn log_apart(prio: Priority, line: &str, kept: &str) {
-    crate::kept::keep(prio, kept);
+    keep(Source::App, prio, kept);
     to_logcat(prio, line);
 }
 
@@ -78,15 +79,12 @@ pub fn log_error(e: String) -> String {
     e
 }
 
-#[cfg(any(test, target_os = "android"))]
 /// The longest text sent to logcat as one entry, in bytes: logd keeps a little over 4000 bytes of
 /// an entry (`LOGGER_ENTRY_MAX_PAYLOAD`, 4068, holds the tag and the text).
 pub const LOG_TEXT_MAX: usize = 4000;
-#[cfg(any(test, target_os = "android"))]
 /// The longest UTF-8 encoding of one character, in bytes.
 const UTF8_CHAR_MAX: usize = 4;
 
-#[cfg(any(test, target_os = "android"))]
 /// Every line of @input to @sink, until @input ends: without its `\n`, invalid UTF-8 replaced,
 /// empty lines dropped, a line longer than [`LOG_TEXT_MAX`] in pieces (cut before a character
 /// where one starts near the limit), and a last line without `\n` at the end. An error from
@@ -127,7 +125,6 @@ pub fn forward_lines(mut input: impl Read, mut sink: impl FnMut(&str)) -> io::Re
     }
 }
 
-#[cfg(any(test, target_os = "android"))]
 /// Where the first piece of @line, longer than [`LOG_TEXT_MAX`], ends: before the character that
 /// starts last within the limit, or at the limit if none starts near it.
 fn piece_end(line: &[u8]) -> usize {
@@ -138,19 +135,17 @@ fn piece_end(line: &[u8]) -> usize {
         .unwrap_or(LOG_TEXT_MAX)
 }
 
-#[cfg(any(test, target_os = "android"))]
 fn send_line(line: &[u8], sink: &mut impl FnMut(&str)) {
     if !line.is_empty() {
         sink(&String::from_utf8_lossy(line));
     }
 }
 
-#[cfg(any(test, target_os = "android"))]
-/// Every line of @stderr logged, until it ends: see [`forward_lines`]. Each says where it is from, so
-/// that no text written there looks like a line of the app's.
-fn log_stderr(stderr: impl Read) -> io::Result<()> {
+/// Every line of @stderr logged as the engine's, until it ends: see [`forward_lines`].
+pub fn log_stderr(stderr: impl Read) -> io::Result<()> {
     forward_lines(stderr, |line| {
-        log(Priority::Warn, &format!("stderr: {line}"))
+        keep(Source::Engine, Priority::Warn, line);
+        to_logcat(Priority::Warn, &format!("stderr: {line}"));
     })
 }
 
@@ -288,7 +283,7 @@ mod tests {
             .collect();
         let texts: Vec<&str> = lines
             .iter()
-            .map(|l| l.split_once("Z W stderr: ").expect("where it is from").1)
+            .map(|l| l.split_once("Z W engine: ").expect("where it is from").1)
             .collect();
         assert_eq!(
             texts,
@@ -298,6 +293,17 @@ mod tests {
                 "hostile \u{fffd}\u{fffd}three",
             ]
         );
+    }
+
+    #[test]
+    fn a_piece_of_a_long_line_does_not_say_how_long_the_line_was() {
+        let long = format!("piece{}", "x".repeat(3 * LOG_TEXT_MAX));
+        log_stderr(long.as_bytes()).expect("the end");
+        let kept = crate::kept();
+        let first = kept.lines().find(|l| l.text.starts_with("piecex"));
+        let text = &first.expect("the first piece").text;
+        let mark = format!(" [cut, at least {LOG_TEXT_MAX} characters]");
+        assert!(text.ends_with(&mark), "{text}");
     }
 
     #[test]

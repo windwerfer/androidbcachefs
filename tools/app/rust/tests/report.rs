@@ -7,9 +7,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use abfs_android_glue::run;
+use abfs_android_glue::{log_stderr, run};
 use abfs_app::api;
 use abfs_app::error::Kind;
+use abfs_app::report::Form;
 use abfs_block_source::FileSource;
 use bcachefs_kernel::os::block_source::SourceError;
 
@@ -21,9 +22,9 @@ const FILE: &str = "large-5m.bin";
 const FOUND: &str = "Damage found while reading. Copy your files first.";
 const COUNTED: &str = "So far: 1 file damaged.";
 
-/// The report now: every line below its log is one of the log, and no file is named.
+/// The default report now: every line below its log is one of the log, and no file is named.
 fn report() -> String {
-    let report = api::report();
+    let report = api::report(Form::Default);
     let (_, log) = report.split_once("\nLog\n").expect("a log");
     for line in log.lines().skip(1) {
         let date = line.as_bytes().get(..24).expect("a time");
@@ -63,6 +64,9 @@ fn the_report_of_a_damaged_disk() {
     println!("report: damaged: ok");
 
     // How a test on a device asks for it: a name that is refused opens nothing and changes no state.
+    let message = format!("data read error at /{FILE} offset 0");
+    log_stderr(message.as_bytes()).unwrap();
+    report();
     let dir = std::env::temp_dir().join(format!("abfs-report-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let before = api::snapshot();
@@ -73,6 +77,8 @@ fn the_report_of_a_damaged_disk() {
     let written = std::fs::read_to_string(dir.join(api::REPORT)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(written.contains(&state), "{written}");
+    let engine = format!("Z W engine: {message}\n");
+    assert!(written.contains(&engine), "the full one: {written}");
     println!("report: as a file: ok");
 
     *rule.lock().unwrap() = every(Act::Fail(SourceError::Gone));
@@ -92,11 +98,14 @@ fn the_report_of_a_damaged_disk() {
 
 #[test]
 fn an_app_whose_engine_stopped_still_has_its_report() {
-    run(|| panic!("forced\nin a job")).expect_err("the panic");
+    run(|| panic!("a key of a disk\nin a job")).expect_err("the panic");
     let e = api::roots(None).expect_err("a stopped engine");
     assert_eq!(e.kind, Kind::Internal, "{e}");
     e.log();
     let report = report();
-    let stopped = "earlier panic (panic: forced\u{fffd}in a job); restart the app";
+    // Of the disks and in the log: that it was, and where, but not its text.
+    let stopped = "earlier panic (panic at rust/tests/report.rs:";
     assert_eq!(report.matches(stopped).count(), 2, "{report}");
+    assert_eq!(report.matches("; restart the app").count(), 2, "{report}");
+    assert!(!report.contains("a key of a disk"), "{report}");
 }

@@ -143,7 +143,7 @@ every native call of its own on one worker thread; `Provider` is the DocumentsPr
 one native call, documents opened as proxy descriptors (decision E5) read by `ProxyRead` on one
 handler thread. No foreground service (decision E10).
 
-**The report** (plan-goal6 S3), for tests over adb: the debug APK writes it to `files/report.txt` each time `DebugImageActivity`
+**The report** (plan-goal6 S3), for tests over adb: the debug APK writes the full one to `files/report.txt` each time `DebugImageActivity`
 is started with an image. The name `.` is refused, so nothing is opened and the disks stay as they are. Remove an old file first and
 wait for the new one, as the activity does not wait. Not yet run on the tablet:
 

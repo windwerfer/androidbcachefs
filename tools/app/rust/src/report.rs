@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The text of a report (plan-goal6 4.3): what the app and the system are, what the snapshot says of each
 //! disk, and the log kept in memory. It says itself what private data it can hold. Every line that a disk
-//! can have a part in goes through [`one_line`], so none makes another line or grows without end.
+//! can have a part in goes through [`one_line`], so none makes another line, and each part has a bound, so
+//! the whole is at most [`TEXT_MAX`].
 
-use abfs_android_glue::{Kept, now, one_line, property, utc};
+use abfs_android_glue::{Kept, ROOM_MAX, Source, now, one_line, property, utc};
 
 use crate::state::Snapshot;
 
@@ -12,35 +13,113 @@ const BUILD: Option<&str> = option_env!("ABFS_BUILD");
 /// The pinned engine: the line `sha=` has its commit.
 const UPSTREAM: &str = include_str!("../../../../UPSTREAM");
 
-/// What the text can hold, and what it leaves out (choices, 2026-12-24, s3-log).
-const HOLDS: [&str; 5] = [
-    "This text can hold the names and UUIDs of your disks and the model of the USB stick.",
-    "The app's own lines leave out the names of files: they say \"an entry\" or a number. Of damaged files \
-     only the number is here, not which they are.",
-    "Lines with \"stderr:\" are passed on as they were written and can name files.",
-    "No content of a file and no passphrase is in it.",
-    "The app only reads. \"going read-write\" in the log is about the state in memory.",
-];
+/// The most bytes of a report. In UTF-16, as Java passes it on, at most twice that.
+pub const TEXT_MAX: usize = 256 << 10;
+/// Of them for all but the lines of the log, and of these for the lines about disks.
+const HEAD_MAX: usize = 32 << 10;
+const DISKS_MAX: usize = 24 << 10;
+const _: () = assert!(HEAD_MAX + 2 * ROOM_MAX <= TEXT_MAX);
+
+/// Which report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Without what is on stderr, the engine's messages among it: they can hold names and contents of
+    /// files, and no pattern finds all of these.
+    Default,
+    /// With it, and a warning.
+    Full,
+}
 
 /// The report on @shown and @log.
-pub(crate) fn text(shown: &Snapshot, log: &Kept) -> String {
-    let mut lines = vec!["androidbcachefs: report".to_string(), String::new()];
-    lines.extend(about(property));
+pub(crate) fn text(form: Form, shown: &Snapshot, log: &Kept) -> String {
+    let title = match form {
+        Form::Default => "androidbcachefs: report",
+        Form::Full => "androidbcachefs: full report",
+    };
+    let mut lines = vec![title.to_string(), String::new()];
+    lines.extend(holds(form, log));
     lines.push(String::new());
-    lines.extend(HOLDS.map(String::from));
+    lines.extend(about(property));
     lines.extend([String::new(), "Disks".to_string()]);
-    lines.extend(shown.lines().iter().map(|line| one_line(line)));
+    lines.extend(disks(shown));
     lines.extend([String::new(), "Log".to_string()]);
-    lines.push(format!(
-        "{} lines, times in UTC, I: information, W: warning, E: error",
-        log.lines().len()
-    ));
-    if log.dropped() > 0 {
-        lines.push(format!("{} older lines were dropped", log.dropped()));
-    }
-    lines.extend(log.lines().map(ToString::to_string));
+    lines.extend(log_lines(form, log));
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// What the text can hold, and what it leaves out (choices, 2026-12-24, s3-fix).
+fn holds(form: Form, log: &Kept) -> Vec<String> {
+    let engine = log.written(Source::Engine);
+    let mut lines = match form {
+        Form::Default => vec![
+            "This report can hold the names and UUIDs of your disks. The app leaves out the names of files \
+             and what is in them."
+                .to_string(),
+            format!(
+                "Left out, as they can hold names of files and small pieces of what is in them: the \
+                 messages of the bcachefs engine and of the USB part, {engine} so far. The full report \
+                 has them."
+            ),
+        ],
+        Form::Full => vec![
+            "WARNING: this full report has the messages of the bcachefs engine. They can hold the names of \
+             your files and folders and small pieces of what is in them. Read it before you give it to \
+             anybody."
+                .to_string(),
+            "It can also hold the names and UUIDs of your disks and the model of the USB stick."
+                .to_string(),
+            "Lines with \"engine:\" are messages of the bcachefs engine and of the USB part. \"going \
+             read-write\" in them is about the state in memory: the app only reads."
+                .to_string(),
+        ],
+    };
+    lines.push(
+        "The numbers of damaged files are those the app has met so far, not all there may be."
+            .to_string(),
+    );
+    lines
+}
+
+/// The lines on @shown that fit in [`DISKS_MAX`], and how many do not.
+fn disks(shown: &Snapshot) -> Vec<String> {
+    let all = shown.lines();
+    let mut bytes = 0;
+    let mut lines: Vec<String> = all
+        .iter()
+        .map(|line| one_line(line))
+        .take_while(|line| {
+            bytes += line.len() + 1;
+            bytes <= DISKS_MAX
+        })
+        .collect();
+    let left = all.len() - lines.len();
+    if left > 0 {
+        lines.push(format!("{left} more lines about disks are left out"));
+    }
+    lines
+}
+
+/// The lines of @log that @form has, after what they are and how many are missing.
+fn log_lines(form: Form, log: &Kept) -> Vec<String> {
+    let shown: Vec<String> = match form {
+        Form::Default => log.of(Source::App).map(ToString::to_string).collect(),
+        Form::Full => log.lines().map(ToString::to_string).collect(),
+    };
+    let mut lines = vec![format!(
+        "{} lines, times in UTC, I: information, W: warning, E: error",
+        shown.len()
+    )];
+    let dropped = |source, whose| {
+        let dropped = log.dropped(source);
+        (dropped > 0).then(|| format!("{dropped} older {whose} were dropped"))
+    };
+    lines.extend(dropped(Source::App, "lines of the app"));
+    if form == Form::Full {
+        lines.extend(dropped(Source::Engine, "messages of the engine"));
+    }
+    lines.extend(shown);
+    lines
 }
 
 /// What the app is, and what the system is as far as the system property @of tells.
@@ -81,12 +160,14 @@ mod tests {
     use super::*;
     use crate::losses::{Count, Counts, Listed};
     use crate::state::{Access, Disk, DiskState, Failure};
-    use abfs_android_glue::{LINES_MAX, Line, Priority};
+    use abfs_android_glue::{LINE_MAX, Line, Priority};
 
-    fn log(texts: &[&str]) -> Kept {
+    const FORMS: [Form; 2] = [Form::Default, Form::Full];
+
+    fn log(lines: &[(Source, &str)]) -> Kept {
         let mut kept = Kept::new();
-        for text in texts {
-            kept.push(Line::new(Priority::Warn, text));
+        for (source, text) in lines {
+            kept.push(Line::new(*source, Priority::Warn, text));
         }
         kept
     }
@@ -123,27 +204,113 @@ mod tests {
             }],
             ..Snapshot::default()
         };
-        let report = text(&shown, &log(&["first", "second"]));
-        assert_eq!(section(&report, "Disks"), shown.lines());
-        assert!(report.contains("\nSo far: 2 files damaged.\n"), "{report}");
-        let log = section(&report, "Log");
-        assert_eq!(log.len(), 3, "{report}");
-        assert!(log[0].starts_with("2 lines, "), "{report}");
-        assert!(log[1].ends_with("Z W first") && log[2].ends_with("Z W second"));
-        for holds in HOLDS {
-            assert!(report.contains(holds), "{holds}");
+        for form in FORMS {
+            let report = text(
+                form,
+                &shown,
+                &log(&[(Source::App, "first"), (Source::App, "second")]),
+            );
+            assert_eq!(section(&report, "Disks"), shown.lines());
+            assert!(report.contains("\nSo far: 2 files damaged.\n"), "{report}");
+            let log = section(&report, "Log");
+            assert_eq!(log.len(), 3, "{report}");
+            assert!(log[0].starts_with("2 lines, "), "{report}");
+            assert!(log[1].ends_with("Z W first") && log[2].ends_with("Z W second"));
         }
     }
 
     #[test]
+    fn only_the_full_report_has_the_engines_messages_and_it_warns() {
+        // As the engine writes them, to where Android's stderr is read.
+        let stderr = "data read error at /diary/private.txt offset 0\n\
+                      invalid bkey: datalen 14: 6d79207365637265743a2034320a\n";
+        abfs_android_glue::log_stderr(stderr.as_bytes()).expect("the end");
+        abfs_android_glue::log(Priority::Info, "a line of the app's");
+        let log = abfs_android_glue::kept();
+        let private = [
+            "private.txt",
+            "diary",
+            "6d79207365637265743a2034320a",
+            "engine: ",
+        ];
+        let report = text(Form::Default, &Snapshot::default(), &log);
+        for text in private {
+            assert!(!report.contains(text), "{text}: {report}");
+        }
+        assert!(report.contains("Z I a line of the app's\n"), "{report}");
+        let count = format!(" USB part, {} so far.", log.written(Source::Engine));
+        assert!(
+            log.written(Source::Engine) >= 2 && report.contains(&count),
+            "{report}"
+        );
+        let full = text(Form::Full, &Snapshot::default(), &log);
+        for line in stderr.lines() {
+            assert!(full.contains(&format!("Z W engine: {line}\n")), "{full}");
+        }
+        let warning = full.lines().nth(2).expect("a line");
+        assert!(warning.starts_with("WARNING: "), "{full}");
+        assert!(warning.contains("names") && warning.contains("pieces of what is in them"));
+    }
+
+    /// A log with more in both rooms than fits, each line of @text.
+    fn full_log(text: &str) -> Kept {
+        let mut kept = Kept::new();
+        for _ in 0..=ROOM_MAX / text.len().min(LINE_MAX) {
+            for source in [Source::App, Source::Engine] {
+                kept.push(Line::new(source, Priority::Warn, text));
+            }
+        }
+        kept
+    }
+
+    #[test]
     fn a_report_says_how_much_of_the_log_is_missing() {
-        let full = vec!["x"; LINES_MAX + 7];
-        let report = text(&Snapshot::default(), &log(&full));
+        let log = full_log("x");
+        let of_app = format!(
+            "{} older lines of the app were dropped",
+            log.dropped(Source::App)
+        );
+        let of_engine = format!(
+            "{} older messages of the engine were dropped",
+            log.dropped(Source::Engine)
+        );
+        let report = text(Form::Default, &Snapshot::default(), &log);
         let lines = section(&report, "Log");
-        assert_eq!(lines[1], "7 older lines were dropped");
-        assert_eq!(lines.len(), LINES_MAX + 2);
-        let report = text(&Snapshot::default(), &log(&["x"]));
-        assert!(!report.contains("dropped"), "{report}");
+        assert_eq!(lines[1], of_app);
+        assert_eq!(lines.len(), log.of(Source::App).len() + 2);
+        let report = text(Form::Full, &Snapshot::default(), &log);
+        let lines = section(&report, "Log");
+        assert_eq!(lines[1..3], [of_app, of_engine]);
+        assert_eq!(lines.len(), log.lines().len() + 3);
+        for form in FORMS {
+            let report = text(form, &Snapshot::default(), &Kept::new());
+            assert!(!report.contains("dropped"), "{report}");
+        }
+    }
+
+    #[test]
+    fn a_report_is_never_longer_than_its_bound() {
+        let long = "\u{202e}".repeat(LINE_MAX);
+        let shown = Snapshot {
+            opening: vec![long.clone(); 1000],
+            ..Snapshot::default()
+        };
+        for text_of_log in ["x", long.as_str()] {
+            let log = full_log(text_of_log);
+            for form in FORMS {
+                let report = text(form, &shown, &log);
+                assert!(report.len() <= TEXT_MAX, "{} bytes", report.len());
+                let of_disks = section(&report, "Disks");
+                let last = of_disks.last().expect("a line");
+                let left = 1000 - (of_disks.len() - 1);
+                assert_eq!(*last, format!("{left} more lines about disks are left out"));
+                assert!(of_disks.len() > 10, "{}", of_disks.len());
+            }
+        }
+        // What is beside the log fits in its part, whatever the system says of itself.
+        let about = about(|_| Some(long.clone())).join("\n");
+        let empty = text(Form::Full, &shown, &Kept::new());
+        assert!(empty.len() + about.len() <= HEAD_MAX, "{}", empty.len());
     }
 
     #[test]
@@ -153,7 +320,7 @@ mod tests {
             failure: Some(Failure::Other(hostile)),
             ..Snapshot::default()
         };
-        let report = text(&shown, &Kept::new());
+        let report = text(Form::Full, &shown, &Kept::new());
         let disks = section(&report, "Disks");
         assert_eq!(disks.len(), 2, "{disks:?}");
         let start = "Last failure: Io: a\u{fffd}\u{fffd}Log\u{fffd}\u{fffd}x";

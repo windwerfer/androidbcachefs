@@ -220,6 +220,8 @@ before. No contract changes.
   (`tools/android-glue/src/log.rs`: our own and the engine's stderr, G22), with the time. Gone when the
   process ends. The cost: after a crash of the app there is nothing to export (Q4).
 - **The report:** app version, Android version and model, each volume's state, the last failure, the log.
+- **Two forms** (S3, 2026-12-24): the default one leaves out the engine's messages, as they can hold names of files and small pieces of
+  what is in them, and says how many; the full one has them, with a warning. Which one the screen offers is decided in S4 to S6.
 - **How:** Android's share sheet with the report as text; the user chooses mail, a notes app and so on. The
   text is cut to a fixed size, as Android limits what an intent carries.
 - **Why not "save as":** the system's save dialog lets the user pick any place, also another plugged-in
@@ -227,8 +229,8 @@ before. No contract changes.
   sheet writes nothing itself.
 - **Private data it can hold:** file and folder names (the engine prints a path with a read error: seen in
   the experiment; lookups name the entry), the filesystem's label and UUID, the stick's vendor, product and
-  revision (`tools/block-source/src/usb/disk.rs`), Android's device path, sizes. **Not** in it: file
-  contents and passphrases (the app takes none). No code of ours logs the USB serial number. Names cannot be
+  revision (`tools/block-source/src/usb/disk.rs`), Android's device path, sizes. **Not** in it: passphrases (the app takes none) and, in the default
+  form, names and contents of files. No code of ours logs the USB serial number. Names cannot be
   removed reliably from the engine's free text, so the app shows the report first, with one sentence
   saying what it may contain.
 - Contract: jni-boundary gets the report text (Q2).
@@ -272,7 +274,7 @@ and need no egui.
 |---|---|---|---|
 | S1, **done 2026-12-24** but for the open option `errors` (G39) | the states of 4.1 in `fs-read` and the registry; the snapshot; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
 | S2, **done 2026-12-24** | naming other file systems, encryption, MBR and GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
-| S3, **written 2026-12-24** | the log kept in memory, the report text (4.3): `tools/android-glue/src/kept.rs`, `tools/app/rust/src/report.rs`, `api::report` | host: size limit, cut lines, dropped lines counted, hostile text, threads, a stopped engine, the report of a damaged image | `scripts/host-smoke.sh`, extended |
+| S3, **written 2026-12-24** | the log kept in memory, the report text (4.3): `tools/android-glue/src/kept.rs`, `tools/app/rust/src/report.rs`, `api::report` | host: size limit, cut lines, dropped lines counted, hostile text, threads, a stopped engine, no engine message in the default form, the report of a damaged image | `scripts/host-smoke.sh`, extended |
 | S4 | egui 0.34.3 in the lock, the stricter licence checks (section 2), both screens in Rust | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
 | S5 | the contract text (Q2), `UiView`, the boundary calls, the renderer, the fallback; Back, insets, dark mode, rotation | build only: exports, `libEGL.so`, Android lint | `scripts/android-build.sh`, extended |
 | S6 | the actions: open in Files, share, settings file | host: which action a press gives; build | `scripts/android-build.sh` |

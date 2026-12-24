@@ -248,8 +248,7 @@ impl Env {
 
 /// @f on the calling thread, a panic in it `Internal` (and the engine poisoned).
 fn caught<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
-    abfs_android_glue::caught(AssertUnwindSafe(f))
-        .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
+    abfs_android_glue::caught(AssertUnwindSafe(f)).map_err(AppError::from)?
 }
 
 /// @table as a cursor, or its error thrown as @t; null when something is thrown.
@@ -327,8 +326,8 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
 /// `DebugImageActivity.openImage(String filesDir, String name): String`, debug builds only
 /// (decision E11, owner decision 2026-12-20; built with the feature `debug-image`, which the
 /// release library lacks): the image file @name in @filesDir opened read-only and registered; the
-/// text for the screen, its root id or the error. Throws nothing: errors are text. Then the report is
-/// written into @filesDir ([`api::write_report`]), also if @name is refused.
+/// text for the screen, its root id or the error. Throws nothing: errors are text. Then the full
+/// report is written into @filesDir ([`api::write_report`]), also if @name is refused.
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @files_dir and @name are null or strings.
@@ -498,7 +497,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_open(
 /// handle cannot reach Java.
 fn released(handle: u64) {
     if let Err(e) = caught(|| api::release(handle)) {
-        log(Priority::Error, &format!("release: {e}"));
+        e.log_of("release");
     }
 }
 
@@ -547,7 +546,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_isChild(
             caught(|| api::is_child(parent, id))
         });
     child.unwrap_or_else(|e| {
-        log(Priority::Error, &format!("isChild: {e}"));
+        e.log_of("isChild");
         false
     })
 }

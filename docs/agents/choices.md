@@ -5,19 +5,36 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session s3-fix (the review of S3)
+
+- **Two forms of the report** (the manager's word): the default one leaves out what is on stderr, the messages of the engine and of the USB code,
+  and says how many there were; the full one has them, with a warning at its head. They can hold names of files and small pieces of what is in
+  them, and a filter by pattern would miss some. `api::report` takes which one; the debug APK's file is the full one.
+- **The text of a panic is treated as one of the engine's:** it stays on stderr. In the app's own lines, the snapshot and the
+  screen only that there was one and where in the code (the end of the path and the line). The error that is thrown to Java has the text as before.
+- **Two rooms,** one for the app's lines and one for the engine's, 112 KiB each: however much the engine writes, the app's lines stay. A line counts
+  with its time and its line break, so there is no bound of the number of lines beside it.
+- **The whole text is at most 256 KiB,** in UTF-16 at most twice that: the rooms, 24 KiB of lines about disks, of which the rest is
+  counted, and the head. Chosen, not measured.
+- **A cut line says "at least",** as stderr comes in pieces of 4000 bytes and the piece does not know its line.
+- **The build is "not known"** where git does not name the commit, and the commit alone is used, so a tag changes nothing.
+- **An old `report.txt` is removed first,** so after a failure there is none.
+
 ## 2026-12-24: taken by session s3-log (plan-goal6 S3)
 
-- **The log is kept where all lines pass** (`tools/android-glue/src/kept.rs`): the newest 4000 lines, at most 256 KiB of text, a line at most
-  1000 bytes. What is over is dropped, the oldest first, and counted; a cut line says how long it was. 256 KiB
+What the session after it (s3-fix, above) changed is marked.
+
+- **The log is kept where all lines pass** (`tools/android-glue/src/kept.rs`): the newest 4000 lines, at most 256 KiB of text (now two rooms), a line at most
+  1000 bytes. What is over is dropped, the oldest first, and counted; a cut line says so. 256 KiB
   is for the share sheet later, as Android limits what an intent carries. The numbers are chosen, not measured.
 - **A line is one line:** control characters, line separators and bidirectional controls are U+FFFD, the rule for labels
-  since d3-fix, now in one place. Lines from stderr begin with `stderr:`, so none of them looks like one of the app's. Logcat gets
+  since d3-fix, now in one place. Lines from stderr begin with `stderr:` (in the report now `engine:`), so none of them looks like one of the app's. Logcat gets
   the text as before.
 - **The lock is held only to add a line or to copy them,** and nothing under it writes to stderr: the thread that empties
   that pipe takes the lock too. Its order with the engine's locks does not matter, as no engine call is made with it.
 - **File names stay out of the report, in debug builds too:** there logcat has them, the kept log has "an entry" (`log_apart`). The
   reason why a disk is gone is shown without a name for the same reason, on the screen as well.
-- **The engine's lines are kept as they are** and can hold names, as the plan says (4.3): names cannot be removed reliably from free text, and
+- **The engine's lines are kept as they are** (now in the full report only) and can hold names, as the plan says (4.3): names cannot be removed reliably from free text, and
   without these lines the report says little. The report says so at its top.
 - **The disk's label and UUID stay in,** as the plan has them among what the text can hold: with two sticks nothing else tells whose line it
   is. The report says that too.
@@ -25,7 +42,7 @@ moved unchanged.
 - **The build is named by the commit,** which `scripts/android-build.sh` hands to the compiler (`ABFS_BUILD`; "-dirty" with changes), and the
   engine by `UPSTREAM`. The version is the library's, as Rust does not know the APK's `versionName`.
 - **Android's version and the model come from system properties** (`__system_property_get` of Android's libc), so no Java is needed.
-- **How a test fetches it (Q4):** the log from logcat, as before; the whole report, in debug builds, from `files/report.txt`,
+- **How a test fetches it (Q4):** the log from logcat, as before; the full report, in debug builds, from `files/report.txt`,
   which every start of `DebugImageActivity` with an image writes anew. The image name `.` is refused before anything is opened, so
   it asks for the report alone. Release builds write no file.
 

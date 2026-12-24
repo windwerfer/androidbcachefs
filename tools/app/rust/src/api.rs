@@ -17,7 +17,7 @@ use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, locked};
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
-use crate::report;
+use crate::report::{self, Form};
 use crate::rows::{Table, doc_table, root_table};
 use crate::state::{Failure, Snapshot};
 
@@ -56,7 +56,7 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
             answer
         })
     })
-    .map_err(|e| AppError::new(Kind::Internal, e.to_string()))?
+    .map_err(AppError::from)?
 }
 
 /// @result of a step of an open, its outcome remembered for the screen: see [`noted`].
@@ -71,7 +71,7 @@ fn noted<T>(slot: &mut Option<Failure>, result: std::result::Result<T, Refused>)
     result.map_err(|refused| {
         *slot = Some(match refused.disk {
             Some(disk) => Failure::Disk(*disk),
-            None => Failure::Other(refused.error.to_string()),
+            None => Failure::Other(refused.error.to_report()),
         });
         refused.error
     })
@@ -270,7 +270,7 @@ pub fn release(handle: u64) -> Result<()> {
 /// What the app knows of its disks, as of the last call that ended. Does not wait for the engine, so
 /// not for a disk being opened either.
 pub fn snapshot() -> Snapshot {
-    let stopped = poisoned().map(|first| Stopped::Poisoned(first.to_string()).to_string());
+    let stopped = poisoned().map(|first| Stopped::Poisoned(first.clone()).unnamed());
     Snapshot {
         stopped,
         ..shown().clone()
@@ -291,20 +291,26 @@ pub fn status() -> String {
 
 /// The report: what the app and the system are, every disk and its state, and the log. Waits for no
 /// engine call, as [`snapshot`].
-pub fn report() -> String {
-    report::text(&snapshot(), &kept())
+pub fn report(form: Form) -> String {
+    report::text(form, &snapshot(), &kept())
 }
 
 /// The name of the file [`write_report`] makes.
 pub const REPORT: &str = "report.txt";
 
-/// The [`report`] as the file [`REPORT`] in @dir, the app's files directory, whole or not at all. For
-/// tests over adb (decision of 2026-12-22, Q4), so of the debug build only, as [`open_image`].
+/// The full [`report`] as the file [`REPORT`] in @dir, the app's files directory, whole or not at all: if
+/// it fails, there is no older one either that could be taken for it. For tests over adb (decision of
+/// 2026-12-22, Q4), so of the debug build only, as [`open_image`].
 pub fn write_report(dir: &Path) -> Result<()> {
     let at = |e: std::io::Error| AppError::new(Kind::Io, format!("{REPORT}: {e}"));
-    let new = dir.join(format!("{REPORT}.new"));
-    std::fs::write(&new, report()).map_err(at)?;
-    std::fs::rename(&new, dir.join(REPORT)).map_err(at)
+    let (path, new) = (dir.join(REPORT), dir.join(format!("{REPORT}.new")));
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(at(e));
+    }
+    std::fs::write(&new, report(Form::Full)).map_err(at)?;
+    std::fs::rename(&new, path).map_err(at)
 }
 
 #[cfg(test)]
@@ -495,6 +501,11 @@ mod tests {
         assert!(written.contains("Z I the line of this test\n"), "{written}");
         let files = std::fs::read_dir(&dir).expect("the directory").count();
         assert_eq!(files, 1, "nothing beside it");
+        // The next one cannot be written: the old one is gone too.
+        std::fs::create_dir(dir.join("report.txt.new")).expect("in the way");
+        let e = write_report(&dir).expect_err("no file can be made there");
+        assert_eq!(e.kind, Kind::Io, "{e}");
+        assert!(!dir.join(REPORT).exists(), "an old report left");
         std::fs::remove_dir_all(&dir).expect("removing the scratch directory");
         let e = write_report(&dir).expect_err("no directory");
         assert_eq!(e.kind, Kind::Io, "{e}");

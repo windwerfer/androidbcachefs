@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use abfs_android_glue::{Failure, Priority, caught, kept, log, poisoned, run};
+use abfs_android_glue::{Failure, Panic, Priority, caught, kept, log, poisoned, run};
 
 #[test]
 fn a_panic_poisons_the_engine_for_every_later_call() {
@@ -15,23 +15,18 @@ fn a_panic_poisons_the_engine_for_every_later_call() {
     assert_eq!(poisoned(), None);
 
     let first = run(|| -> u32 { panic!("forced on the engine thread") });
-    assert_eq!(
-        first,
-        Err(Failure::Panicked(
-            "panic: forced on the engine thread".into()
-        ))
-    );
-    assert_eq!(poisoned(), Some("panic: forced on the engine thread"));
+    let Err(Failure::Panicked(panic)) = first else {
+        panic!("{first:?}");
+    };
+    assert_eq!(panic.message, "forced on the engine thread");
+    let place = panic.place.as_deref().expect("where it was");
+    assert!(place.contains("tests/poison.rs:"), "{place}");
+    assert_eq!(poisoned(), Some(&panic));
 
     let ran = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&ran);
     let later = run(move || flag.store(true, Ordering::SeqCst));
-    assert_eq!(
-        later,
-        Err(Failure::Poisoned(
-            "panic: forced on the engine thread".into()
-        ))
-    );
+    assert_eq!(later, Err(Failure::Poisoned(panic.clone())));
     assert!(!ran.load(Ordering::SeqCst), "a poisoned engine runs no job");
     assert!(
         later.unwrap_err().to_string().contains("restart the app"),
@@ -39,15 +34,13 @@ fn a_panic_poisons_the_engine_for_every_later_call() {
     );
 
     let on_caller = caught(|| -> u32 { panic!("forced on the calling thread") });
-    assert_eq!(
-        on_caller,
-        Err(Failure::Panicked(
-            "panic: forced on the calling thread".into()
-        ))
-    );
+    let Err(Failure::Panicked(Panic { message, .. })) = on_caller else {
+        panic!("{on_caller:?}");
+    };
+    assert_eq!(message, "forced on the calling thread");
     assert_eq!(
         poisoned(),
-        Some("panic: forced on the engine thread"),
+        Some(&panic),
         "the first panic stays the one named"
     );
 

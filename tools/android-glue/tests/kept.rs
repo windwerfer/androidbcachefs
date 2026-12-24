@@ -5,14 +5,14 @@
 
 use std::thread;
 
-use abfs_android_glue::{BYTES_MAX, Kept, LINES_MAX, Priority, kept, log};
+use abfs_android_glue::{Kept, Priority, ROOM_MAX, Source, kept, log};
 
 const THREADS: usize = 4;
 const EACH: usize = 1500;
 
 fn check(copy: &Kept) {
-    let bytes: usize = copy.lines().map(|l| l.text.len()).sum();
-    assert!(copy.lines().len() <= LINES_MAX && bytes <= BYTES_MAX);
+    let bytes: usize = copy.lines().map(|l| l.to_string().len() + 1).sum();
+    assert!(bytes <= ROOM_MAX, "{bytes}");
     let mut last = [None; THREADS];
     for line in copy.lines() {
         let (thread, n) = line.text.split_once(' ').expect("a whole line");
@@ -40,7 +40,6 @@ fn threads_log_while_the_log_is_copied() {
     }
     let end = kept();
     check(&end);
-    assert_eq!(end.lines().len(), LINES_MAX);
-    let dropped = usize::try_from(end.dropped()).expect("a small number");
-    assert_eq!(end.lines().len() + dropped, THREADS * EACH);
+    assert!(end.dropped(Source::App) > 0, "more than there is room for");
+    assert_eq!(end.written(Source::App), (THREADS * EACH) as u64);
 }

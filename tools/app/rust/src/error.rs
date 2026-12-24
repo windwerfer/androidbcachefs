@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use abfs_android_glue::{Priority, log_apart};
+use abfs_android_glue::{Failure as Stopped, Priority, log_apart};
 use abfs_fs_read::{Cause, Doubt, DoubtKind};
 use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
@@ -49,7 +49,7 @@ pub struct AppError {
     /// only, it does not cross the boundary.
     pub cause: Cause,
     pub msg: String,
-    /// @msg without the names of files, if it has some.
+    /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
 }
 
@@ -111,9 +111,20 @@ impl AppError {
         format!("{:?}: {text}", self.kind)
     }
 
-    /// Logged as an error, in the log kept for a report never with the names of files.
+    /// It as it is shown, without the names of files and the text of a panic.
+    pub fn to_report(&self) -> String {
+        self.log_line(false)
+    }
+
+    /// Logged as an error, in the log kept for a report as [`Self::to_report`].
     pub fn log(&self) {
-        log_apart(Priority::Error, &self.logged(), &self.log_line(false));
+        log_apart(Priority::Error, &self.logged(), &self.to_report());
+    }
+
+    /// As [`Self::log`], of the call @call, which does not tell it to its caller.
+    pub fn log_of(&self, call: &str) {
+        let of = |line: String| format!("{call}: {line}");
+        log_apart(Priority::Error, &of(self.logged()), &of(self.to_report()));
     }
 
     /// The refusal of the document @id for @doubt.
@@ -129,6 +140,15 @@ impl fmt::Display for AppError {
 }
 
 impl std::error::Error for AppError {}
+
+impl From<Stopped> for AppError {
+    fn from(e: Stopped) -> AppError {
+        AppError {
+            unnamed: Some(e.unnamed()),
+            ..AppError::new(Kind::Internal, e.to_string())
+        }
+    }
+}
 
 pub type Result<T> = std::result::Result<T, AppError>;
 
@@ -252,6 +272,24 @@ mod tests {
         let of_it = kept.lines().filter(|l| l.text.ends_with("in 1:777"));
         let texts: Vec<&str> = of_it.map(|l| &*l.text).collect();
         assert_eq!(texts, ["Io: lookup of an entry in 1:777"]);
+    }
+
+    #[test]
+    fn a_report_never_gets_the_text_of_a_panic() {
+        let e = AppError::from(Stopped::Panicked(abfs_android_glue::Panic {
+            message: "key of private778".into(),
+            place: Some("fs/a.rs:778".into()),
+        }));
+        assert_eq!(e.kind, Kind::Internal);
+        assert!(e.to_string().contains("key of private778"), "{e}");
+        e.log();
+        e.log_of("call778");
+        let kept = abfs_android_glue::kept();
+        let of_it = kept.lines().filter(|l| l.text.contains("778"));
+        let texts: Vec<&str> = of_it.map(|l| &*l.text).collect();
+        let line = "Internal: internal error: panic at fs/a.rs:778; \
+                    the engine is poisoned, every later call fails";
+        assert_eq!(texts, [line.to_string(), format!("call778: {line}")]);
     }
 
     #[test]

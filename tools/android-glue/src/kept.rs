@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The log kept in memory for a report (plan-goal6 4.3): the newest lines of what goes to logcat,
 //! until the process ends. Text of a disk can be in every line, so each is held to one line and to a
-//! length, and all of them to a number and a size.
+//! length, and all of them to a size.
 //!
 //! The lock is held only to add a line or to copy the lines, and nothing under it may write to stderr:
 //! on Android the thread that empties that pipe takes the lock too.
@@ -13,9 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Priority;
 
-/// The most lines kept, and the most bytes of their text.
-pub const LINES_MAX: usize = 4000;
-pub const BYTES_MAX: usize = 256 << 10;
+/// The most bytes that the lines of one [`Source`] take when they are shown, so also a bound of their number.
+pub const ROOM_MAX: usize = 112 << 10;
 /// The most bytes of one line's text, without the mark that says it was cut.
 pub const LINE_MAX: usize = 1000;
 
@@ -31,7 +30,7 @@ pub fn breaks_a_line(c: char) -> bool {
 }
 
 /// @text as one line: what [`breaks_a_line`] is U+FFFD, and what is over [`LINE_MAX`] is cut, which the
-/// line says.
+/// line says. "At least", as @text can itself be a piece of a longer line (`log::forward_lines`).
 pub fn one_line(text: &str) -> String {
     let mut line = String::with_capacity(text.len().min(LINE_MAX));
     for c in text.chars() {
@@ -41,7 +40,10 @@ pub fn one_line(text: &str) -> String {
             c
         };
         if line.len() + c.len_utf8() > LINE_MAX {
-            line.push_str(&format!(" [cut, {} bytes in all]", text.len()));
+            line.push_str(&format!(
+                " [cut, at least {} characters]",
+                text.chars().count()
+            ));
             break;
         }
         line.push(c);
@@ -49,10 +51,15 @@ pub fn one_line(text: &str) -> String {
     line
 }
 
-/// Milliseconds since 1970 in UTC; a clock set before that is 1970.
+/// The last millisecond of the year 9999: a date after it is longer.
+const LAST: u64 = 253_402_300_799_999;
+
+/// Milliseconds since 1970 in UTC; a clock set before that is 1970, one after [`LAST`] that.
 pub fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    since.map_or(0, |d| {
+        u64::try_from(d.as_millis()).map_or(LAST, |ms| ms.min(LAST))
+    })
 }
 
 /// @millis since 1970 as a date and time in UTC. The days are counted in years that begin in March, so
@@ -84,23 +91,41 @@ pub fn utc(millis: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}.{milli:03}Z")
 }
 
-/// A line of the log. Shown as its time, its priority's letter and its text.
+/// Who wrote a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The app: without names of files, contents or the text of a panic.
+    App,
+    /// Whoever writes to stderr: the engine, the USB code and Rust's panics. It can hold anything.
+    Engine,
+}
+
+/// A line of the log. Shown as its time, its priority's letter, whose it is if not the app's, and its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     /// As [`now`].
     pub at: u64,
+    pub source: Source,
     pub priority: Priority,
     pub text: Arc<str>,
 }
 
+/// The most bytes a line takes when shown beside its text, its line break among them.
+const LINE_EXTRA: usize = "2026-12-24T00:00:00.000Z W engine: \n".len();
+
 impl Line {
     /// @text, as [`one_line`] has it, logged now.
-    pub fn new(priority: Priority, text: &str) -> Line {
+    pub fn new(source: Source, priority: Priority, text: &str) -> Line {
         Line {
             at: now(),
+            source,
             priority,
             text: one_line(text).into(),
         }
+    }
+
+    fn bytes(&self) -> usize {
+        LINE_EXTRA + self.text.len()
     }
 }
 
@@ -111,46 +136,98 @@ impl fmt::Display for Line {
             Priority::Warn => 'W',
             Priority::Error => 'E',
         };
-        write!(f, "{} {letter} {}", utc(self.at), self.text)
+        let source = match self.source {
+            Source::App => "",
+            Source::Engine => "engine: ",
+        };
+        write!(f, "{} {letter} {source}{}", utc(self.at), self.text)
     }
 }
 
-/// The newest lines, the oldest first.
+/// The newest lines of one [`Source`], the oldest first, each with its number in the whole log.
 #[derive(Debug, Clone, Default)]
-pub struct Kept {
-    lines: VecDeque<Line>,
+struct Room {
+    lines: VecDeque<(u64, Line)>,
     bytes: usize,
     dropped: u64,
 }
 
-impl Kept {
-    pub const fn new() -> Kept {
-        Kept {
+impl Room {
+    const fn new() -> Room {
+        Room {
             lines: VecDeque::new(),
             bytes: 0,
             dropped: 0,
         }
     }
 
-    pub fn push(&mut self, line: Line) {
-        while self.lines.len() >= LINES_MAX || self.bytes + line.text.len() > BYTES_MAX {
-            let Some(old) = self.lines.pop_front() else {
+    fn push(&mut self, number: u64, line: Line) {
+        while self.bytes + line.bytes() > ROOM_MAX {
+            let Some((_, old)) = self.lines.pop_front() else {
                 break;
             };
-            self.bytes -= old.text.len();
+            self.bytes -= old.bytes();
             self.dropped += 1;
         }
-        self.bytes += line.text.len();
-        self.lines.push_back(line);
+        self.bytes += line.bytes();
+        self.lines.push_back((number, line));
+    }
+}
+
+/// The newest lines. Each source has a room of its own, so however much a damaged disk makes the engine
+/// write, the app's lines stay.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    app: Room,
+    engine: Room,
+    pushed: u64,
+}
+
+impl Kept {
+    pub const fn new() -> Kept {
+        Kept {
+            app: Room::new(),
+            engine: Room::new(),
+            pushed: 0,
+        }
     }
 
+    pub fn push(&mut self, line: Line) {
+        self.pushed += 1;
+        let room = match line.source {
+            Source::App => &mut self.app,
+            Source::Engine => &mut self.engine,
+        };
+        room.push(self.pushed, line);
+    }
+
+    fn room(&self, source: Source) -> &Room {
+        match source {
+            Source::App => &self.app,
+            Source::Engine => &self.engine,
+        }
+    }
+
+    /// Every line, the oldest first.
     pub fn lines(&self) -> impl ExactSizeIterator<Item = &Line> {
-        self.lines.iter()
+        let mut all: Vec<_> = self.app.lines.iter().chain(&self.engine.lines).collect();
+        all.sort_unstable_by_key(|(number, _)| *number);
+        all.into_iter().map(|(_, line)| line)
     }
 
-    /// How many older lines are no longer there.
-    pub fn dropped(&self) -> u64 {
-        self.dropped
+    /// The lines of @source, the oldest first.
+    pub fn of(&self, source: Source) -> impl ExactSizeIterator<Item = &Line> {
+        self.room(source).lines.iter().map(|(_, line)| line)
+    }
+
+    /// How many older lines of @source are no longer there.
+    pub fn dropped(&self, source: Source) -> u64 {
+        self.room(source).dropped
+    }
+
+    /// How many lines @source has written, those dropped among them.
+    pub fn written(&self, source: Source) -> u64 {
+        self.of(source).len() as u64 + self.dropped(source)
     }
 }
 
@@ -162,8 +239,8 @@ fn locked() -> MutexGuard<'static, Kept> {
 }
 
 /// @text in the log, as one line.
-pub(crate) fn keep(priority: Priority, text: &str) {
-    let line = Line::new(priority, text);
+pub(crate) fn keep(source: Source, priority: Priority, text: &str) {
+    let line = Line::new(source, priority, text);
     locked().push(line);
 }
 
@@ -176,37 +253,59 @@ pub fn kept() -> Kept {
 mod tests {
     use super::*;
 
+    /// A log of the app's lines @texts.
     fn filled(texts: impl Iterator<Item = String>) -> Kept {
         let mut kept = Kept::new();
-        texts.for_each(|text| kept.push(Line::new(Priority::Info, &text)));
+        texts.for_each(|text| kept.push(Line::new(Source::App, Priority::Info, &text)));
         kept
     }
 
-    #[test]
-    fn over_the_number_of_lines_the_oldest_go_and_are_counted() {
-        let kept = filled((0..LINES_MAX).map(|n| n.to_string()));
-        assert_eq!((kept.lines().len(), kept.dropped()), (LINES_MAX, 0));
-        let kept = filled((0..LINES_MAX + 3).map(|n| n.to_string()));
-        assert_eq!((kept.lines().len(), kept.dropped()), (LINES_MAX, 3));
-        let texts: Vec<&str> = kept.lines().map(|l| &*l.text).collect();
-        assert_eq!(texts[0], "3");
-        assert_eq!(texts[LINES_MAX - 1], (LINES_MAX + 2).to_string());
+    /// What the lines take when they are shown.
+    fn shown<'a>(lines: impl Iterator<Item = &'a Line>) -> usize {
+        lines.map(|l| l.to_string().len() + 1).sum()
     }
 
     #[test]
-    fn over_the_bytes_the_oldest_go_and_are_counted() {
-        let pushed = 2 * BYTES_MAX / LINE_MAX;
-        let kept = filled((0..pushed).map(|n| format!("{n:0>LINE_MAX$}")));
-        let bytes: usize = kept.lines().map(|l| l.text.len()).sum();
-        assert_eq!(bytes, kept.bytes);
-        assert!(
-            bytes <= BYTES_MAX && bytes + LINE_MAX > BYTES_MAX,
-            "{bytes}"
-        );
-        let dropped = usize::try_from(kept.dropped()).expect("a small number");
-        assert_eq!(kept.lines().len() + dropped, pushed);
-        let last = kept.lines().last().expect("a line");
-        assert!(last.text.ends_with(&(pushed - 1).to_string()));
+    fn over_the_room_the_oldest_lines_go_and_are_counted() {
+        for width in [1, 6, LINE_MAX] {
+            let pushed = 2 * ROOM_MAX / (LINE_EXTRA + width);
+            let kept = filled((0..pushed).map(|n| format!("{n:0>width$}")));
+            let (there, dropped) = (kept.of(Source::App).len(), kept.dropped(Source::App));
+            assert!(shown(kept.lines()) <= ROOM_MAX, "{width}");
+            assert!(kept.app.bytes + LINE_EXTRA + LINE_MAX > ROOM_MAX, "{width}");
+            let bytes: usize = kept.lines().map(Line::bytes).sum();
+            assert_eq!(kept.app.bytes, bytes, "{width}");
+            assert!(dropped > 0, "{width}");
+            assert_eq!(there as u64 + dropped, pushed as u64, "{width}");
+            assert_eq!(kept.written(Source::App), pushed as u64, "{width}");
+            let first = kept.lines().next().expect("a line");
+            assert_eq!(first.text.parse::<u64>(), Ok(dropped), "{width}");
+            let last = kept.lines().last().expect("a line");
+            assert_eq!(last.text.parse::<usize>(), Ok(pushed - 1), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_line_takes_no_more_than_is_counted_for_it() {
+        let line = Line::new(Source::Engine, Priority::Warn, "text");
+        assert_eq!(line.to_string().len() + 1, line.bytes());
+    }
+
+    #[test]
+    fn many_messages_of_the_engine_leave_the_apps_lines_and_the_order() {
+        let mut kept = Kept::new();
+        kept.push(Line::new(Source::App, Priority::Info, "first"));
+        for n in 0..ROOM_MAX / LINE_EXTRA {
+            kept.push(Line::new(Source::Engine, Priority::Warn, &n.to_string()));
+        }
+        kept.push(Line::new(Source::App, Priority::Info, "last"));
+        assert!(kept.dropped(Source::Engine) > 0);
+        assert_eq!(kept.dropped(Source::App), 0);
+        let lines: Vec<&Line> = kept.lines().collect();
+        let ends = [&*lines[0].text, &*lines[lines.len() - 1].text];
+        assert_eq!(ends, ["first", "last"]);
+        let between = &lines[1..lines.len() - 1];
+        assert!(between.iter().all(|l| l.source == Source::Engine));
     }
 
     #[test]
@@ -217,12 +316,12 @@ mod tests {
         let long = format!("a{}", "\u{e9}".repeat(LINE_MAX));
         let line = one_line(&long);
         let (text, mark) = line.split_once(" [cut, ").expect("a mark");
-        assert_eq!(mark, format!("{} bytes in all]", long.len()));
+        assert_eq!(mark, format!("at least {} characters]", LINE_MAX + 1));
         assert_eq!(text.len(), LINE_MAX - 1);
         assert!(long.starts_with(text));
         // What is put in the place of a character can be longer than it.
         let line = one_line(&"\0".repeat(LINE_MAX));
-        assert!(line.len() < LINE_MAX + 40, "{}", line.len());
+        assert!(line.len() < LINE_MAX + 50, "{}", line.len());
     }
 
     #[test]
@@ -249,7 +348,7 @@ mod tests {
         });
         panicked.join().expect_err("the panic");
         assert!(KEPT.is_poisoned());
-        keep(Priority::Error, "after the panic");
+        keep(Source::App, Priority::Error, "after the panic");
         let kept = kept();
         let line = kept.lines().find(|l| &*l.text == "after the panic");
         let line = line.expect("the line").to_string();

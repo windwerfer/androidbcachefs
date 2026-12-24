@@ -9,10 +9,11 @@
 //! helpers of the hand-written JNI calls.
 
 use std::any::Any;
+use std::cell::Cell;
 use std::ffi::CStr;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe, UnwindSafe};
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Once, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -21,10 +22,8 @@ mod kept;
 mod log;
 mod system;
 
-pub use kept::{
-    BYTES_MAX, Kept, LINE_MAX, LINES_MAX, Line, breaks_a_line, kept, now, one_line, utc,
-};
-pub use log::{Priority, log, log_apart, log_error, start};
+pub use kept::{Kept, LINE_MAX, Line, ROOM_MAX, Source, breaks_a_line, kept, now, one_line, utc};
+pub use log::{Priority, log, log_apart, log_error, log_stderr, start};
 pub use system::property;
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke
@@ -32,33 +31,63 @@ pub use system::property;
 /// `TIMEOUT_S` on purpose: this guards the app against a hung engine, that is the test's own budget.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// A panic that was caught.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panic {
+    /// Its text. It can hold what the engine read from a disk.
+    pub message: String,
+    /// Where in the code, as the end of the file's path and the line, if known.
+    pub place: Option<String>,
+}
+
+impl Panic {
+    /// That there was one and where, without its text.
+    fn unnamed(&self) -> String {
+        match &self.place {
+            Some(place) => format!("panic at {place}"),
+            None => "panic".to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Panic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "panic: {}", self.message)
+    }
+}
+
 /// Why a job gave no answer of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// This call panicked; the message is the panic's. The engine is poisoned from now on.
-    Panicked(String),
-    /// An earlier call panicked (its message); nothing runs any more.
-    Poisoned(String),
+    /// This call panicked. The engine is poisoned from now on.
+    Panicked(Panic),
+    /// An earlier call panicked; nothing runs any more.
+    Poisoned(Panic),
     /// The engine thread could not be started, or is gone.
     NoEngine(String),
     /// No answer within [`REPLY_TIMEOUT`]; the job may still be running.
     Timeout,
 }
 
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Failure {
+    /// The text without that of a panic, for a report.
+    pub fn unnamed(&self) -> String {
+        self.text(Panic::unnamed)
+    }
+
+    /// The text, with that of a panic as @of has it.
+    fn text(&self, of: impl Fn(&Panic) -> String) -> String {
         match self {
-            Failure::Panicked(msg) => write!(
-                f,
-                "internal error: {msg}; the engine is poisoned, every later call fails"
+            Failure::Panicked(panic) => format!(
+                "internal error: {}; the engine is poisoned, every later call fails",
+                of(panic)
             ),
-            Failure::Poisoned(first) => write!(
-                f,
-                "the engine is poisoned by an earlier panic ({first}); restart the app"
+            Failure::Poisoned(first) => format!(
+                "the engine is poisoned by an earlier panic ({}); restart the app",
+                of(first)
             ),
-            Failure::NoEngine(why) => f.write_str(why),
-            Failure::Timeout => write!(
-                f,
+            Failure::NoEngine(why) => why.clone(),
+            Failure::Timeout => format!(
                 "no answer from the engine thread within {} s",
                 REPLY_TIMEOUT.as_secs()
             ),
@@ -66,23 +95,60 @@ impl fmt::Display for Failure {
     }
 }
 
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text(Panic::to_string))
+    }
+}
+
 impl std::error::Error for Failure {}
 
-/// The first caught panic's message. Once set, the engine's state is unknown, so it is not run again.
-static POISONED: OnceLock<String> = OnceLock::new();
+/// The first caught panic. Once set, the engine's state is unknown, so it is not run again.
+static POISONED: OnceLock<Panic> = OnceLock::new();
 
-/// The first panic's message, if the engine is poisoned.
-pub fn poisoned() -> Option<&'static str> {
-    POISONED.get().map(String::as_str)
+/// The first panic, if the engine is poisoned.
+pub fn poisoned() -> Option<&'static Panic> {
+    POISONED.get()
+}
+
+thread_local! {
+    /// Where this thread panicked last; what a panic is caught with does not say it.
+    static PLACE: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// The panics of this process leave their place in [`PLACE`], beside what was done about them before.
+fn note_places() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let before = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let at = info.location().map(|l| place(l.file(), l.line()));
+            // A thread that is ending has no PLACE any more, and nobody who would ask for it.
+            let _ = PLACE.try_with(|p| p.set(at));
+            before(info);
+        }));
+    });
+}
+
+/// The line @line of @file, of whose path only the end is told: the rest is of the computer it was built on.
+fn place(file: &str, line: u32) -> String {
+    const PARTS: usize = 3;
+    let parts: Vec<&str> = file.split('/').collect();
+    let end = parts[parts.len().saturating_sub(PARTS)..].join("/");
+    format!("{end}:{line}")
 }
 
 /// @f on the calling thread, with a panic in it caught: it poisons the engine and becomes
 /// [`Failure::Panicked`].
 pub fn caught<T>(f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Failure> {
+    note_places();
     panic::catch_unwind(f).map_err(|p| {
-        let msg = format!("panic: {}", panic_message(&*p));
-        POISONED.get_or_init(|| msg.clone());
-        Failure::Panicked(msg)
+        let panic = Panic {
+            message: panic_message(&*p).to_string(),
+            place: PLACE.take(),
+        };
+        POISONED.get_or_init(|| panic.clone());
+        Failure::Panicked(panic)
     })
 }
 
@@ -175,17 +241,43 @@ mod tests {
 
     #[test]
     fn failures_say_what_happened() {
-        let panicked = Failure::Panicked("panic: boom".into()).to_string();
+        let boom = |place: Option<&str>| Panic {
+            message: "boom".into(),
+            place: place.map(String::from),
+        };
+        let panicked = Failure::Panicked(boom(None)).to_string();
         assert!(
             panicked.starts_with("internal error: panic: boom; "),
             "{panicked}"
         );
         assert!(panicked.contains("poisoned"), "{panicked}");
-        let poisoned = Failure::Poisoned("panic: boom".into()).to_string();
+        let poisoned = Failure::Poisoned(boom(None)).to_string();
         assert!(
             poisoned.contains("earlier panic (panic: boom)"),
             "{poisoned}"
         );
         assert!(Failure::Timeout.to_string().contains("600 s"));
+        // Without the text of the panic: where it was, or only that there was one.
+        let at = Failure::Panicked(boom(Some("src/a.rs:7"))).unnamed();
+        assert!(
+            at.starts_with("internal error: panic at src/a.rs:7; "),
+            "{at}"
+        );
+        let at = Failure::Poisoned(boom(None)).unnamed();
+        assert!(at.contains("earlier panic (panic); "), "{at}");
+        let gone = Failure::NoEngine("gone".into());
+        assert_eq!(
+            (gone.unnamed(), gone.to_string()),
+            ("gone".into(), "gone".into())
+        );
+    }
+
+    #[test]
+    fn a_place_is_the_end_of_its_path() {
+        assert_eq!(
+            place("/home/name/fs/btree/iter.rs", 6),
+            "fs/btree/iter.rs:6"
+        );
+        assert_eq!(place("lib.rs", 1), "lib.rs:1");
     }
 }

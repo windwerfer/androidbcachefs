@@ -787,7 +787,7 @@ impl Registry {
             let mut disk = disk(
                 &sb,
                 device,
-                Access::CannotOpen(error.to_string()),
+                Access::CannotOpen(error.to_report()),
                 &sb.damage,
             );
             if error.cause == Cause::Damaged {
