@@ -14,6 +14,7 @@ use abfs_block_source::usb::disk::UsbDisk;
 use abfs_block_source::usb::scsi::Command;
 use abfs_usb_sim::UsbSim;
 use bcachefs_kernel::os::block_source::{Aligned, BlockSource, IoCause, SourceError, check_range};
+use bcachefs_kernel::sb::io::BCHFS_MAGIC;
 
 mod disks;
 
@@ -67,6 +68,15 @@ impl BlockSource for Memory {
         buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
         Ok(())
     }
+}
+
+/// @bytes of which every read that takes in the byte @at fails with @e.
+fn bad(bytes: Vec<u8>, at: usize, e: SourceError) -> Arc<dyn BlockSource> {
+    Arc::new(Memory {
+        bytes,
+        bad: Some((at as u64, e)),
+        times: Mutex::new(usize::MAX),
+    })
 }
 
 fn memory(bytes: Vec<u8>) -> Arc<dyn BlockSource> {
@@ -129,6 +139,12 @@ fn check_failed_reads() {
         "a read that failed once",
     );
     assert!(!says.contains("no bcachefs"), "{says}");
+    // The stick goes away after its first bytes were read, which name something.
+    let mut disk = vec![0; DISK_BYTES];
+    put(&mut disk, &[(0, b"XFSB")]);
+    let gone = bad(disk, BTRFS_AT, SourceError::Gone);
+    let says = refused(gone, Kind::Gone, "gone between the reads");
+    assert!(!says.contains("XFS"), "{says}");
     println!("foreign: failed reads: ok");
 }
 
@@ -212,5 +228,30 @@ fn a_disk_with_bcachefs_is_read_as_before() {
     let none: Parts = &[(SUPER + MAGIC, gone), (LAYOUT, gone)];
     let says = refused(with(none), Kind::Unsupported, "no mark of bcachefs");
     assert!(says.contains("not known to this app"), "{says}");
+
+    // Damaged, and a bad place where btrfs would be: not looked at, and not told instead.
+    let mut damaged = image.clone();
+    put(&mut damaged, &[(SUPER, wrong), (LAYOUT, gone)]);
+    let source = bad(damaged, BTRFS_AT, SourceError::Io(IoCause::Os(5)));
+    let e = api::open_source(named(source), "stick".into()).expect_err("a wrong superblock");
+    assert!(e.msg.contains("reading the superblock"), "{e}");
+
+    // Every superblock's mark wiped, the layout's left.
+    let mut wiped = image.clone();
+    for sector in wiped.chunks_exact_mut(512) {
+        if sector[MAGIC..].starts_with(&BCHFS_MAGIC) {
+            sector[MAGIC..MAGIC + 16].fill(0);
+        }
+    }
+    assert!(wiped[LAYOUT..].starts_with(&BCHFS_MAGIC));
+    let e = api::open_source(named(memory(wiped.clone())), "stick".into()).expect_err("wiped");
+    assert!(e.msg.contains("reading the superblock"), "{e}");
+    let fat: &[u8] = &[0x0c, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0];
+    put(&mut wiped, &[(450, fat), (510, &[0x55, 0xaa])]);
+    let says = refused(memory(wiped), Kind::Unsupported, "partitioned since");
+    assert!(
+        says.contains("(MBR)") && says.contains("earlier bcachefs"),
+        "{says}"
+    );
     println!("foreign: bcachefs: ok");
 }

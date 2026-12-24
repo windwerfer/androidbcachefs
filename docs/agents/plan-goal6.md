@@ -170,9 +170,12 @@ error). So the word on the screen is not "clean" alone.
 ### 4.2 Naming what else is on the stick
 
 **Built in S2** (2026-12-24), as detection only: `tools/app/rust/src/foreign.rs`, called when no bcachefs
-superblock can be read. It reads the first 8 KiB and 512 bytes at 64 KiB through the block source and compares fixed
-marks; no number from the disk is used as a place to read. A failed read is told as that, never as "not known".
-A disk whose superblock or layout has bcachefs's mark keeps the engine's error.
+superblock can be read. It reads the first 8 KiB, and if they are not bcachefs's 512 bytes at 64 KiB, through the block
+source and compares fixed marks; no number from the disk is used as a place to read. A failed read is told as that, never as "not known".
+A disk whose superblock or layout has bcachefs's mark (at 4120 and 3584) keeps the engine's error, with one exception: the
+superblock's mark is gone and the first sector has a partition table. Making a bcachefs empties that sector, so the table is
+newer; it is named, and that a mark of an earlier bcachefs is still there. If both marks are lost, the disk is called by whatever
+other marks it has, or "not known", though a copy of the superblock may exist further on: it is not looked for.
 
 | Found | The marks (bytes from the start; numbers little-endian unless said) | Written down in |
 |---|---|---|
@@ -187,7 +190,7 @@ A disk whose superblock or layout has bcachefs's mark keeps the engine's error.
 | ext2, ext3, ext4 | 53 EF at 1080; plausible block size, blocks and inodes a group at 1048, 1056 and 1064 | Linux `fs/ext4/ext4.h` |
 | F2FS | 10 20 F5 F2 at 1024 | Linux `include/linux/f2fs_fs.h`, `include/uapi/linux/magic.h` |
 | btrfs | `_BHRfS_M` at 64 KiB + 64 | Linux `include/uapi/linux/btrfs_tree.h`, `fs/btrfs/fs.h` |
-| MBR | 55 AA at 510; the first byte of all four entries (at 446, 16 bytes each) 0 or 80; one entry with a type, a length and a start after sector 0 and on the disk | Linux `block/partitions/msdos.c`; util-linux `dos.c` |
+| MBR | 55 AA at 510; the first byte of all four entries (at 446, 16 bytes each) 0 or 80; one entry with a type, a length and a start on the disk | Linux `block/partitions/msdos.c`; util-linux `dos.c` |
 | GPT | such an MBR with an entry of type EE; `EFI PART` at 512 or 4096 | Linux `block/partitions/efi.c`, `efi.h`; util-linux `gpt.c` |
 
 Read there: Linux v6.16, util-linux v2.41 (`libblkid/src/superblocks/` and `partitions/`), cryptsetup v2.7.5.
@@ -197,7 +200,9 @@ Read there: Linux v6.16, util-linux v2.41 (`libblkid/src/superblocks/` and `part
 1. A GPT with its header wins over whatever the first sector names: a partitioning program may keep the first 440
    bytes of what was there. A header without the EE entry in the MBR is a leftover and not named.
 2. BitLocker before FAT, then NTFS, exFAT, FAT: at most one of them. Their 55 AA alone is no partition table; the
-   entries decide. An entry from sector 0 on, as `mkfs.fat --mbr` writes, is none.
+   entries decide. In such a boot sector an entry from sector 0 on, as `mkfs.fat --mbr` writes, is none; elsewhere it
+   counts, as `isohybrid` writes it for installer images. BitLocker To Go has its own numbers where the entries are, so beside
+   it only a GPT with its header counts.
 3. A partition table wins over LUKS, XFS and APFS, which write the whole first sector when they are made.
 4. Where the bytes do not tell (a FAT, exFAT or NTFS boot sector with a real table in it; marks at 1024 or 64 KiB beside
    something in the first sector), all are named, and that some may be left from an earlier use.

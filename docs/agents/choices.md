@@ -14,7 +14,9 @@ moved unchanged.
 - **Several marks, several names,** where the bytes do not tell which is current (the rules: plan-goal6 4.2). No date or guess.
 - **Two fixed reads,** 8 KiB at 0 and 512 bytes at 64 KiB. Checksums are not checked and places the disk names are not read, so the
   text says "looks like".
-- **A disk with bcachefs's mark in the superblock or its layout** keeps the engine's error, whatever else is on it.
+- **A disk with bcachefs's mark in the superblock or its layout** keeps the engine's error, but for a partition table newer than
+  the only mark left (the manager's decision after the review, plan-goal6 4.2).
+- **bcache is not told apart:** it has the same mark at the same place, so such a disk keeps the engine's error too.
 - **The name is part of the error's message,** so it shows in the existing "Last failure" line and in the log; `state.rs` is unchanged.
 
 ## 2026-12-24: taken by session d4-fix (the review of D4, G38)

@@ -91,14 +91,19 @@ impl Start {
         }
     }
 
+    /// Without [`Self::read_btrfs`], which is for a disk that is not bcachefs's.
     fn read(source: &dyn BlockSource) -> Result<Start, SourceError> {
         let mut start = Start::blank(source.size());
         let there = usize::try_from(start.size).map_or(START_BYTES, |n| n.min(START_BYTES));
         source.read_at(0, &mut start.bytes[..there])?;
-        if start.size >= BTRFS_AT + BTRFS_BYTES as u64 {
-            source.read_at(BTRFS_AT, &mut start.btrfs)?;
-        }
         Ok(start)
+    }
+
+    fn read_btrfs(&mut self, source: &dyn BlockSource) -> Result<(), SourceError> {
+        if self.size >= BTRFS_AT + BTRFS_BYTES as u64 {
+            source.read_at(BTRFS_AT, &mut self.btrfs)?;
+        }
+        Ok(())
     }
 
     fn has(&self, at: usize, mark: &[u8]) -> bool {
@@ -117,13 +122,20 @@ impl Start {
         u32::from(self.le16(at)) | u32::from(self.le16(at + 2)) << 16
     }
 
-    /// Whether a superblock or its layout says it is bcachefs's, whatever else is wrong with it.
+    fn has_bcachefs_magic(&self, at: usize) -> bool {
+        self.has(at, &BCHFS_MAGIC) || self.has(at, &BCACHE_MAGIC)
+    }
+
+    /// The mark in the sector of the superblock's layout, which stays when only the superblock's is wiped.
+    fn has_layout(&self) -> bool {
+        self.has_bcachefs_magic(3584)
+    }
+
+    /// Whether the disk is bcachefs's by its marks, whatever else is wrong with it. Making a bcachefs
+    /// empties the first sector, so a partition table beside the layout alone is newer than it.
     fn is_bcachefs(&self) -> bool {
-        const LAYOUT_AT: usize = 3584;
         const SUPER_MAGIC_AT: usize = 4096 + 24;
-        [LAYOUT_AT, SUPER_MAGIC_AT]
-            .iter()
-            .any(|at| self.has(*at, &BCHFS_MAGIC) || self.has(*at, &BCACHE_MAGIC))
+        self.has_bcachefs_magic(SUPER_MAGIC_AT) || self.has_layout() && self.table().is_none()
     }
 
     /// The mark at the end of a boot sector, an MBR's among them.
@@ -136,9 +148,13 @@ impl Start {
         matches!(self.le16(11), 512 | 1024 | 2048 | 4096)
     }
 
+    /// BitLocker for removable disks, which begins as FAT does.
+    fn is_bitlocker_to_go(&self) -> bool {
+        self.has(3, b"MSWIN4.1") && BITLOCKER_IDS.iter().any(|id| self.has(424, id))
+    }
+
     fn is_bitlocker(&self) -> bool {
-        self.has(3, b"-FVE-FS-")
-            || self.has(3, b"MSWIN4.1") && BITLOCKER_IDS.iter().any(|id| self.has(424, id))
+        self.has(3, b"-FVE-FS-") || self.is_bitlocker_to_go()
     }
 
     fn is_ntfs(&self) -> bool {
@@ -180,18 +196,21 @@ impl Start {
     }
 
     /// The types of the partitions in the MBR, if the first sector is one: none if it cannot be. An entry that
-    /// begins with the disk is no partition: FAT's formatter writes one for Windows (`mkfs.fat --mbr`).
+    /// begins with the disk counts (`isohybrid` writes it for an installer's image), but not in the boot sector
+    /// of a filesystem, where FAT's formatter writes one for Windows (`mkfs.fat --mbr`).
     fn partitions(&self) -> Vec<u8> {
         let entries = [0, 1, 2, 3].map(|i| TABLE_AT + i * ENTRY_BYTES);
         let is_table = |at: &usize| matches!(self.bytes[*at], 0 | 0x80);
         if !self.is_boot_sector() || !entries.iter().all(is_table) {
             return Vec::new();
         }
+        let in_boot_sector = self.boot_sector_of().is_some();
         let is_partition = |at: &usize| {
             let (kind, first, sectors) =
                 (self.bytes[at + 4], self.le32(at + 8), self.le32(at + 12));
             let begin = u64::from(first) * SECTOR_BYTES;
-            kind != 0 && sectors != 0 && first != 0 && begin < self.size
+            let of_boot_sector = first == 0 && in_boot_sector;
+            kind != 0 && sectors != 0 && !of_boot_sector && begin < self.size
         };
         let there = entries.into_iter().filter(is_partition);
         there.map(|at| self.bytes[at + 4]).collect()
@@ -200,6 +219,23 @@ impl Start {
     /// A GPT's header is in the second sector, of 512 or 4096 bytes.
     fn has_gpt_header(&self) -> bool {
         [512, 4096].iter().any(|at| self.has(*at, b"EFI PART"))
+    }
+
+    /// The partition table in the first sector. BitLocker To Go has numbers of its own where an MBR's entries
+    /// are: beside it only a GPT with its header counts.
+    fn table(&self) -> Option<Foreign> {
+        let partitions = self.partitions();
+        let protective = partitions.contains(&PROTECTIVE);
+        if partitions.is_empty()
+            || self.is_bitlocker_to_go() && !(protective && self.has_gpt_header())
+        {
+            return None;
+        }
+        Some(if protective {
+            Foreign::Gpt
+        } else {
+            Foreign::Mbr
+        })
     }
 
     fn is_luks(&self) -> bool {
@@ -226,24 +262,14 @@ impl Start {
 
     /// All that the disk has the marks of, but what is known to be older than the partition table.
     fn marks(&self) -> Vec<Foreign> {
-        let partitions = self.partitions();
-        let protective = partitions.contains(&PROTECTIVE);
+        let table = self.table();
         let mut found = Vec::new();
-        if protective && self.has_gpt_header() {
-            found.push(Foreign::Gpt);
-        } else {
+        if table != Some(Foreign::Gpt) || !self.has_gpt_header() {
             found.extend(self.boot_sector_of());
-            if !partitions.is_empty() {
-                let table = if protective {
-                    Foreign::Gpt
-                } else {
-                    Foreign::Mbr
-                };
-                found.push(table);
-            }
         }
+        found.extend(table);
         // These write the whole first sector: with a table in it, the table came later.
-        let first = partitions.is_empty();
+        let first = table.is_none();
         let others = [
             (first && self.is_luks(), Foreign::Luks),
             (first && self.has(0, b"XFSB"), Foreign::Xfs),
@@ -263,8 +289,9 @@ impl Start {
     }
 }
 
-/// What the user is told of a disk without bcachefs that has the marks @found.
-fn text(found: &[Foreign]) -> String {
+/// What the user is told of a disk without bcachefs that has the marks @found, and @earlier, a mark of a
+/// bcachefs it had.
+fn text(found: &[Foreign], earlier: bool) -> String {
     let names: Vec<&str> = found.iter().map(|f| f.name()).collect();
     let is = match names.as_slice() {
         [] => "What is on this disk is not known to this app.".to_string(),
@@ -279,7 +306,12 @@ fn text(found: &[Foreign]) -> String {
     } else {
         "This app reads only bcachefs."
     };
-    format!("no bcachefs found. {is} {reads}")
+    let earlier = if earlier {
+        " A mark of an earlier bcachefs is still there."
+    } else {
+        ""
+    };
+    format!("no bcachefs found. {is}{earlier} {reads}")
 }
 
 /// The error for the disk @source, named @device, whose bcachefs superblock could not be read for @e:
@@ -292,17 +324,24 @@ pub fn refusal(source: &dyn BlockSource, device: &str, e: &Error) -> AppError {
     ) {
         return superblock;
     }
-    match Start::read(source) {
-        Ok(start) if start.is_bcachefs() => superblock,
-        Ok(start) => AppError::new(
-            Kind::Unsupported,
-            format!("{device}: {}", text(&start.marks())),
-        ),
-        Err(e) => AppError::new(
+    let failed = |e: SourceError| {
+        AppError::new(
             source_kind(&e),
             format!("{device}: reading the start of the disk: {e}"),
-        ),
+        )
+    };
+    let mut start = match Start::read(source) {
+        Ok(start) => start,
+        Err(e) => return failed(e),
+    };
+    if start.is_bcachefs() {
+        return superblock;
     }
+    if let Err(e) = start.read_btrfs(source) {
+        return failed(e);
+    }
+    let text = text(&start.marks(), start.has_layout());
+    AppError::new(Kind::Unsupported, format!("{device}: {text}"))
 }
 
 #[cfg(test)]

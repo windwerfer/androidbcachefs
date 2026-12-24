@@ -141,6 +141,8 @@ fn each_filesystem_and_table_is_known_by_its_marks() {
         (disk(&[F2FS]), Foreign::F2fs),
         (btrfs(), Foreign::Btrfs),
         (mbr(), Foreign::Mbr),
+        // As `isohybrid` writes it: from sector 0 on.
+        (with(blank(), |s| entry(s, 0, 0x17, 0, 9)), Foreign::Mbr),
         (gpt(512), Foreign::Gpt),
         (gpt(4096), Foreign::Gpt),
     ] {
@@ -203,10 +205,6 @@ fn half_a_mark_is_none() {
             with(blank(), |s| entry(s, 0, 7, 2048, 0)),
         ),
         (
-            "MBR, begins with the disk",
-            with(blank(), |s| entry(s, 0, 7, 0, 9)),
-        ),
-        (
             "MBR, begins after the disk",
             with(blank(), |s| entry(s, 0, 7, u32::MAX, 9)),
         ),
@@ -236,6 +234,18 @@ fn a_boot_sectors_end_is_no_partition_table_and_a_gpt_is_no_mbr() {
     // `mkfs.fat --mbr`: an entry from sector 0 on.
     let fake = with(fat(), |s| entry(s, 0, 0x0c, 0, 100_000));
     assert_eq!(fake.marks(), [Foreign::Fat]);
+    // Where BitLocker To Go has its metadata: numbers that are a partition by an MBR's rules.
+    let mut to_go = bitlocker_to_go(0);
+    to_go.size = 64 << 30;
+    for (at, metadata) in [
+        (440, 0x0211_0200u64),
+        (448, 0x0291_0200),
+        (456, 0x0311_0200),
+    ] {
+        put(&mut to_go, &[(at, &metadata.to_le_bytes())]);
+    }
+    assert_eq!(to_go.partitions(), [0x91]);
+    assert_eq!(to_go.marks(), [Foreign::BitLocker]);
     // A GPT whose header is not there, and one beside partitions for old systems.
     let bare = with(gpt(512), |s| s.bytes[512] = 0);
     assert_eq!(bare.marks(), [Foreign::Gpt]);
@@ -292,6 +302,19 @@ fn a_superblock_of_bcachefs_is_known_by_either_mark() {
 }
 
 #[test]
+fn a_layouts_mark_beside_a_newer_table_is_of_an_earlier_bcachefs() {
+    let layout: (usize, &[u8]) = (3584, &BCHFS_MAGIC);
+    for table in [mbr(), gpt(512)] {
+        let mut start = with(table, |s| put(s, &[layout]));
+        assert!(!start.is_bcachefs() && start.has_layout());
+        put(&mut start, &[(4120, &BCHFS_MAGIC)]);
+        assert!(start.is_bcachefs(), "the superblock's own mark");
+    }
+    // Not a table: only the end of a boot sector.
+    assert!(disk(&[layout, BOOT]).is_bcachefs());
+}
+
+#[test]
 fn no_bytes_make_it_panic() {
     // xorshift64: the same bytes in every run.
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
@@ -321,7 +344,8 @@ fn no_bytes_make_it_panic() {
             let at = [512, 1100, START_BYTES][round % 3];
             start.bytes[next() as usize % at] = next() as u8;
         }
-        text(&start.marks());
+        text(&start.marks(), start.has_layout());
+        start.is_bcachefs();
     }
     let ones = Start {
         size: u64::MAX,
@@ -349,9 +373,13 @@ const ALL: [Foreign; 13] = [
 
 #[test]
 fn the_text_names_what_was_found_and_neither_alarms_nor_advises() {
-    let mut texts = vec![text(&[]), text(&ALL)];
+    let mut texts = vec![
+        text(&[], false),
+        text(&ALL, false),
+        text(&[Foreign::Mbr], true),
+    ];
     for foreign in ALL {
-        let is = text(&[foreign]);
+        let is = text(&[foreign], false);
         assert!(is.contains(foreign.name()), "{is}");
         let table = matches!(foreign, Foreign::Gpt | Foreign::Mbr);
         assert_eq!(is.contains("without partitions"), table, "{is}");
@@ -365,9 +393,15 @@ fn the_text_names_what_was_found_and_neither_alarms_nor_advises() {
         }
     }
     assert_eq!(
-        text(&[Foreign::Mbr, Foreign::Ext, Foreign::Btrfs]),
+        text(&[Foreign::Mbr, Foreign::Ext, Foreign::Btrfs], false),
         "no bcachefs found. This disk has the marks of a partition table (MBR), ext2/ext3/ext4 and btrfs; \
          some may be left from an earlier use. \
+         This version reads only bcachefs, and only on a disk without partitions."
+    );
+    assert_eq!(
+        text(&[Foreign::Mbr], true),
+        "no bcachefs found. This disk looks like it has a partition table (MBR). \
+         A mark of an earlier bcachefs is still there. \
          This version reads only bcachefs, and only on a disk without partitions."
     );
 }
