@@ -324,6 +324,18 @@ else
   problem "errors: a failed read said the wrong cause, or gave out wrong bytes (log $ERRORS_LOG)"
 fi
 
+# The close of a volume looks once more for signs of damage (plan-damage D4, tools/fs-read/src/tests.rs).
+CLOSE_LOG=$ABFS/images/close.log
+if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
+    cargo test --locked --release -p abfs-fs-read --lib -- --ignored --exact \
+    tests::damage_nobody_saw_before_the_close_is_told_by_it) \
+    > "$CLOSE_LOG" 2>&1 && grep -qa '^test result: ok. 1 passed' "$CLOSE_LOG"; then
+  echo "host-smoke: close: ok: damage met since the last call is told by the close"
+else
+  tail -n 20 "$CLOSE_LOG" | sed 's/^/  close: /'
+  problem "close: damage met since the last call is not told (log $CLOSE_LOG)"
+fi
+
 # Damaged and unreadable btree nodes (gap G38): the undamaged images show nothing; one flipped bit
 # in a dirents, inodes or extents node never gives a wrong name or byte without the damage known
 # when it is given, nor does such a node that cannot be read without that known, and a sound disk is

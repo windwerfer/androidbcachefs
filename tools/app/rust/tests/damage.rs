@@ -27,6 +27,9 @@
 //! The unclean image is also read with that newest flush half written, as an unplugged stick has it:
 //! no damage, and every answer as if it had never been written.
 //!
+//! Each file held back is in the disk's list (plan-damage D4), at least as bad as it was said to be; the
+//! list of an undamaged image is empty, after the close too.
+//!
 //! The state of the disk, which the screen shows, follows each such refusal, and what a locked disk
 //! says of itself is its state too. The option `errors` that a disk has stored changes no answer.
 //!
@@ -63,6 +66,8 @@ use std::time::{Duration, Instant};
 
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
+use abfs_app::id::DocId;
+use abfs_app::losses;
 use abfs_app::mime;
 use abfs_app::rows::Value;
 use abfs_app::state::{Access, DiskState};
@@ -218,6 +223,8 @@ struct Walk<'a> {
     errors: Vec<String>,
     /// The files not opened because they cannot be trusted, and the kind of the refusal.
     held: Vec<(String, Kind)>,
+    /// Their ids.
+    held_ids: Vec<String>,
     /// A file whose wrong bytes were given out, or that the undamaged image does not have.
     wrong_file: Option<String>,
 }
@@ -305,7 +312,7 @@ impl Walk<'_> {
         self.sound(&id, path);
         let base = self.base.and_then(|b| b.files.get(path));
         let mut data = Vec::new();
-        let opened = match api::open(id, "r") {
+        let opened = match api::open(id.clone(), "r") {
             Ok(opened) => opened,
             Err(e) if self.base.is_some() && HELD.contains(&e.kind) => {
                 if e.kind == Kind::Damaged {
@@ -313,6 +320,7 @@ impl Walk<'_> {
                     let known = damage(&self.root);
                     assert_eq!(known.state(), State::Damaged, "{path}: {e}: {known:?}");
                 }
+                self.held_ids.push(id);
                 return self.held.push((path.to_string(), e.kind));
             }
             Err(e) => return self.errors.push(format!("{path}: {e}")),
@@ -352,6 +360,38 @@ impl Walk<'_> {
         // A closed handle is the registry's own affair; its failure is a bug here.
         api::release(opened.handle).unwrap();
         self.tree.files.insert(path.to_string(), data);
+    }
+}
+
+/// The symlink to a file that the trees of the damaged images have.
+const LINK: &str = "/link-to-hello";
+
+impl Walk<'_> {
+    /// Each file held back is in the list, but a symlink that is there as its target.
+    fn check_list(&self) {
+        let listed = api::snapshot().disks[0].listed.expect("a list");
+        let losses = api::losses(listed.list).expect("a list that is kept");
+        let found: BTreeMap<(u32, u64), DoubtKind> = losses
+            .entries
+            .iter()
+            .map(|e| ((e.inum.subvol, e.inum.inum), e.doubt()))
+            .collect();
+        for ((path, kind), id) in self.held.iter().zip(&self.held_ids) {
+            let inum = DocId::parse(id).expect("a document's id").inum;
+            match found.get(&(inum.subvol, inum.inum)) {
+                Some(doubt) => assert!(Some(*doubt) >= held_doubt(*kind), "{path}: {doubt:?}"),
+                None => assert_eq!(path, LINK, "held back as {kind:?}, not in the list"),
+            }
+        }
+    }
+}
+
+fn held_doubt(kind: Kind) -> Option<DoubtKind> {
+    match kind {
+        Kind::Damaged => Some(DoubtKind::Damaged),
+        Kind::Unverified => Some(DoubtKind::Unverified),
+        Kind::Unread => Some(DoubtKind::Unread),
+        _ => None,
     }
 }
 
@@ -407,9 +447,11 @@ fn walk(
         lowest: None,
         errors: Vec::new(),
         held: Vec::new(),
+        held_ids: Vec::new(),
         wrong_file: None,
     };
     walk.dir(format!("{root}:1:4096"), "");
+    walk.check_list();
     let damage = damage(&root);
     api::close(root).unwrap_or_else(|e| panic!("{e}"));
     Ok(Seen {
@@ -449,6 +491,10 @@ fn undamaged(name: &str, image: &Path, patches: Vec<Patch>, source: &Path) -> (T
     assert!(seen.errors.is_empty(), "{name}: {:?}", seen.errors);
     check_tree(name, &seen.tree, source, "");
     assert_eq!(seen.damage, Damage::default(), "{name}: undamaged");
+    let closed = api::snapshot().closed.pop().expect("the disk just closed");
+    let counts = closed.listed.expect("a list").counts;
+    assert_eq!(counts, losses::Counts::default(), "{name}: undamaged");
+    assert!(!closed.state.is_damage(), "{name}: {:?}", closed.state);
     println!(
         "damage: {name}: ok: undamaged, {} files, no damage shown",
         seen.tree.files.len()
@@ -1165,7 +1211,7 @@ fn raw_walk(image: &Path, faults: Faults) -> Result<BTreeMap<String, Option<Vec<
     let mut files = BTreeMap::new();
     let root = vol.root();
     raw_files(&mut vol, root, "", &mut Vec::new(), &mut files);
-    if let Err(e) = vol.close() {
+    if let Err(e) = vol.close().result {
         println!("damage: {e}");
     }
     Ok(files)

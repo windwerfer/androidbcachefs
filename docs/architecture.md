@@ -10,7 +10,7 @@ file manager, any app
    |  Android's document picker and ContentResolver
 Provider.java, ProxyRead.java          one call into Rust per method, no logic
    |  hand-written JNI (jni-sys)       contract: jni-boundary
-tools/app/rust (abfs-app)              open volumes, document ids, rows, symlinks, MIME, errors
+tools/app/rust (abfs-app)              open volumes, document ids, rows, symlinks, MIME, errors, list of losses
 tools/android-glue                     the one engine thread, poison after a panic, logcat
 tools/fs-read                          opens the engine read-only; stat, directory, bytes, symlink, damage met
    |  the engine (bcachefs-tools at UPSTREAM + patches/)
@@ -21,7 +21,8 @@ the USB stick
 ```
 
 `UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust; `MainActivity.java` shows a
-status text that Rust writes: each disk with its state (`tools/app/rust/src/state.rs`). There is no real UI yet; it will be egui (ROADMAP goal 6).
+status text that Rust writes: each disk with its state (`tools/app/rust/src/state.rs`)
+and how many files were refused or not completely read (`losses.rs`, kept until the process ends). There is no real UI yet; it will be egui (ROADMAP goal 6).
 
 ## The parts
 

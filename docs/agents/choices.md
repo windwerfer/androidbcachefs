@@ -5,6 +5,37 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-24: taken by session damage-d4 (plan-damage D4)
+
+- **A list belongs to a disk as one writer left it:** the UUID and the superblock's sequence number, which rises when somebody writes.
+  The same disk plugged in again goes on with its list, so a loose cable does not begin the count anew. A disk written to since,
+  for example repaired, gets a new list; the old one stays under its own number. A copy of the disk made byte by
+  byte counts as the same disk.
+- **Damage met before a replug is still said after it:** else the screen would say "no damage recorded" above "1 file damaged".
+  `Disk::state` stays that of this open, `Disk::known` has both.
+- **An entry has the kinds and causes of D2 and D3.** Counted apart: damaged, cannot be verified, and as a third number files that
+  could not be read for a reason that is no damage (*not completely read*: a timeout, a bad sector, a failing device). Folders that
+  miss entries are a fourth, as "3 files are damaged" is of files; they are counted whatever the reason.
+- **A stick that is gone** lists only the files of which a read failed: they were open, so not completely read. An open or a
+  listing refused because it is gone lists nothing, or a copy that goes on after the unplug would list every file. A read that fails
+  only after the close is listed too.
+- **One file is one entry by its subvolume and inode,** whatever name or handle it is met by; the first whole path stays, the worst kind
+  stays. A symlink to a file is listed as its target, unless only the symlink is why it was refused. The same file in a snapshot is
+  another entry: it is another file to the user, and may differ.
+- **A file read well later stays in the list.** We do not see the end of a copy, so not whether the later one was whole.
+- **Not listed:** what was only asked about (`api::doubt`), a folder that lists whole but whose names cannot be verified (D5 warns
+  there), an id that is no file, a locked disk.
+- **Bytes missing are never known yet.** A failed read says which piece was asked for, not what of it is lost, and the
+  sector sums count whole blocks and can miss other damage. D6, which reads a file to its end, can count them.
+- **Bounds of one list:** 100,000 entries, the last 25,000 only for damaged files and for folders; 4 MiB of paths, the last 1 MiB the
+  same way; a path has at most 4096 bytes of names, its end kept. Without room for its path an entry is still counted and listed by its
+  inode, so that the rescue reaches it. Beyond the entries the count says "at least". Kept of closed disks: 8 lists, an empty one goes
+  first, then the one closed first, with a line in the log. The numbers are chosen, not measured.
+- **The last look is between the engine's stop and its end** (`Volume::close`): its reads in the background are over then,
+  and its counts can still be read. An error of the close itself is only logged.
+- **The screen** gets one line for each disk with something in its list; a closed disk is shown only if it has such a line or damage.
+- **No path and no name goes to the log** from the list.
+
 ## 2026-12-24: taken by session d3-fix (the review of D3 and S1, G38, G39)
 
 - **Data is damaged only if it is wrong again when read again** (the manager's word). Our reader reads a piece whose data arrived

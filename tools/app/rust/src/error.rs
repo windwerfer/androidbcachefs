@@ -30,6 +30,16 @@ pub enum Kind {
     Internal,
 }
 
+impl From<DoubtKind> for Kind {
+    fn from(doubt: DoubtKind) -> Kind {
+        match doubt {
+            DoubtKind::Damaged => Kind::Damaged,
+            DoubtKind::Unverified => Kind::Unverified,
+            DoubtKind::Unread => Kind::Unread,
+        }
+    }
+}
+
 /// A failure: its kind and what it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
@@ -72,12 +82,7 @@ impl AppError {
 
     /// The refusal of the document @id for @doubt.
     pub fn doubted(id: &str, doubt: &Doubt) -> AppError {
-        let kind = match doubt.kind {
-            DoubtKind::Damaged => Kind::Damaged,
-            DoubtKind::Unverified => Kind::Unverified,
-            DoubtKind::Unread => Kind::Unread,
-        };
-        AppError::new(kind, format!("{id}: {}", doubt.why))
+        AppError::new(doubt.kind.into(), format!("{id}: {}", doubt.why))
     }
 }
 

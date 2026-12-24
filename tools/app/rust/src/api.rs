@@ -7,27 +7,32 @@ use std::ffi::CString;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Failure as Stopped, Priority, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
 
 use crate::error::{AppError, Kind, Result};
+use crate::losses::{Lists, Losses, locked};
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::rows::{Table, doc_table, root_table};
 use crate::state::{Failure, Snapshot};
 
+/// The lists of losses: held only to add to them or to copy one, never over an engine call.
+static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
+
 thread_local! {
     /// The open volumes: used on the engine thread only.
-    static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
+    static REGISTRY: RefCell<Registry> = RefCell::new(Registry::new(Arc::clone(&LISTS)));
 }
 
 /// What the screen shows: held only to copy it or to put a new part in, never over an engine call.
 static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     opening: Vec::new(),
     disks: Vec::new(),
+    closed: Vec::new(),
     failure: None,
     stopped: None,
 });
@@ -44,8 +49,9 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
     abfs_android_glue::run(move || {
         REGISTRY.with_borrow_mut(|r| {
             let answer = f(r);
-            let disks = r.disks();
-            shown().disks = disks;
+            let (disks, closed) = (r.disks(), r.closed());
+            let mut shown = shown();
+            (shown.disks, shown.closed) = (disks, closed);
             answer
         })
     })
@@ -268,6 +274,13 @@ pub fn snapshot() -> Snapshot {
         stopped,
         ..shown().clone()
     }
+}
+
+/// The files and folders refused or not completely read so far, of the disk whose
+/// [`Listed`](crate::losses::Listed) in the [`snapshot`] names @list: open, gone or closed. None if that
+/// list is no longer kept. Waits for no engine call, as [`snapshot`].
+pub fn losses(list: u64) -> Option<Losses> {
+    locked(&LISTS).losses(list)
 }
 
 /// The text for the app's screen: every disk and its state, and the last failure to open one.

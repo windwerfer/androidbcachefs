@@ -4,7 +4,8 @@
 //! are `Damaged`, plain and compressed, with a checksum and without one, but only if they are wrong again
 //! when read again; a bad sector is told from a device that is gone, and that from any other failure; and
 //! where several come together damage wins, while a device that is gone is never called damage. The same
-//! for an open that is refused and for a folder that cannot be listed. In every case what is given out with success is
+//! for an open that is refused and for a folder that cannot be listed. Each file and folder that failed is
+//! once in its disk's list (plan-damage D4), also after the stick is gone and closed. In every case what is given out with success is
 //! what the tree has. Ignored unless run with `--ignored`, as it needs the images:
 //! scripts/host-smoke.sh makes them and runs this with `ABFS_APP_IMAGES` set to their directory.
 
@@ -13,7 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
-use abfs_app::state::{Access, DiskState, Failure};
+use abfs_app::losses::{Listed, Losses, What};
+use abfs_app::state::{Access, Disk, DiskState, Failure};
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
 use abfs_fs_read::{Cause, DoubtKind, NamedSource, Origin, State};
@@ -230,8 +232,9 @@ fn check_passing(kind: &str, path: &str, turns: usize) {
     let logged = kind != "smoke" || turns > 1;
     assert_eq!(damage.has(Origin::Passing), logged, "{kind}: {damage:?}");
     assert_eq!(case.rule.lock().unwrap().turns, 0, "{kind}: not read again");
-    let shown = api::status();
-    assert!(shown.contains("No damage recorded"), "{kind}: {shown}");
+    // Not the screen's text, which also has what earlier opens of this image met.
+    let state = api::snapshot().disks[0].state;
+    assert_eq!(state, DiskState::NoDamageRecorded, "{kind}");
     case.close();
     println!("errors: {kind}: ok: wrong {turns} times, then right: read, no damage");
 }
@@ -260,8 +263,9 @@ fn check_open(kind: &str) {
                     panic!("{what}: {e}");
                 };
                 assert!(matches!(disk.access, Access::CannotOpen(_)), "{what}");
+                // After the lines of the disks closed before.
                 let shown = api::status();
-                assert!(shown.contains("cannot be opened: "), "{what}: {shown}");
+                let (_, shown) = shown.rsplit_once("cannot be opened: ").expect(&what);
                 let said = shown.contains("Damage found while reading");
                 assert_eq!(said, wrong, "{what}: {shown}");
                 refused += usize::from(wrong);
@@ -371,6 +375,10 @@ fn check_folder() {
             }
         }
         assert_eq!(case.state(), State::Damaged, "{place}");
+        let (_, losses) = losses(&api::snapshot().disks[0]);
+        let first = &losses.entries[0];
+        let is = (first.what, first.kind, first.path.as_deref());
+        assert_eq!(is, (What::Folder, Kind::Damaged, Some("/many")), "{place}");
         case.close();
     }
     assert!(unlisted > 0, "no listing failed");
@@ -451,9 +459,98 @@ fn check_stick() {
     println!("errors: stick: ok: a bad sector, then unplugged");
 }
 
+/// What the list of @disk says.
+fn losses(disk: &Disk) -> (Listed, Losses) {
+    let listed = disk.listed.expect("a list");
+    let losses = api::losses(listed.list).expect("a list that is kept");
+    assert_eq!(losses.counts, listed.counts);
+    (listed, losses)
+}
+
+/// The list of a disk, from its first open to the next one after an unplug. The first check of the
+/// process, as the list lasts as long.
+fn check_losses() {
+    let (dev, rule) = source("smoke", every(Act::Pass));
+    let root = api::open_source(dev, "errors".into()).unwrap();
+    let set = |act| *rule.lock().unwrap() = every(act);
+    let open = |path: &str| api::open(find(&root, path), "r").unwrap().handle;
+    let of_open = || losses(&api::snapshot().disks[0]);
+    let is = |losses: &Losses| -> Vec<(String, Kind, Cause)> {
+        let entries = losses.entries.iter();
+        entries
+            .map(|e| (e.path.clone().unwrap(), e.kind, e.cause))
+            .collect()
+    };
+    let (large, second, random) = (
+        open("large-5m.bin"),
+        open("large-5m.bin"),
+        open("random-1m.bin"),
+    );
+    let (hello, late) = (open("hello.txt"), open("empty"));
+    let not_asked = find(&root, "link-to-hello");
+    api::read(large, 0, PIECE).unwrap();
+    assert_eq!(of_open().1, Losses::default(), "nothing failed");
+    assert!(!api::status().contains("So far"), "{}", api::status());
+
+    // Half of it was read; the other handle and the next read meet the same file.
+    set(Act::Flip);
+    for (handle, at) in [(large, 2 << 20), (large, 3 << 20), (second, 4 << 20)] {
+        api::read(handle, at, PIECE).expect_err("wrong bytes");
+    }
+    let damaged = ("/large-5m.bin".to_string(), Kind::Damaged, Cause::Damaged);
+    assert_eq!(is(&of_open().1), std::slice::from_ref(&damaged));
+    set(medium());
+    api::read(random, 0, PIECE).expect_err("a bad sector");
+    let bad = ("/random-1m.bin".to_string(), Kind::Io, Cause::Medium);
+    assert_eq!(is(&of_open().1), [damaged.clone(), bad.clone()]);
+    let line = "So far: 1 file damaged, 1 file not completely read.";
+    assert!(api::status().contains(line), "{}", api::status());
+
+    // The stick is pulled: what was being read is listed, not what is asked for then.
+    set(Act::Fail(SourceError::Gone));
+    let e = api::read(large, 1 << 20, PIECE).expect_err("gone");
+    assert_eq!(e.kind, Kind::Gone, "{e}");
+    api::read(hello, 0, PIECE).expect_err("gone");
+    api::open(not_asked, "r").expect_err("gone");
+    api::children(format!("{root}:1:4096"), None).expect_err("gone");
+    let gone = |path: &str| (path.to_string(), Kind::Gone, Cause::Gone);
+    let mut want = vec![damaged, bad, gone("/hello.txt")];
+    let (listed, losses_then) = of_open();
+    assert_eq!(is(&losses_then), want);
+
+    api::close(root.clone()).unwrap();
+    let snapshot = api::snapshot();
+    assert_eq!((snapshot.disks.len(), snapshot.closed.len()), (0, 1));
+    assert_eq!(snapshot.closed[0].access, Access::Closed);
+    assert_eq!(snapshot.closed[0].state, DiskState::DamageFound);
+    let (closed, losses_closed) = losses(&snapshot.closed[0]);
+    assert_eq!((closed.list, losses_closed), (listed.list, losses_then));
+    api::read(late, 0, PIECE).expect_err("closed");
+    want.push(gone("/empty"));
+    let (_, after) = losses(&api::snapshot().closed[0]);
+    assert_eq!(is(&after), want, "a read that fails only after the close");
+    let line = "So far: 1 file damaged, 3 files not completely read.";
+    assert!(api::status().contains(line), "{}", api::status());
+
+    let (dev, _) = source("smoke", every(Act::Pass));
+    assert_eq!(api::open_source(dev, "errors".into()).unwrap(), root);
+    let snapshot = api::snapshot();
+    assert!(snapshot.closed.is_empty(), "{snapshot:?}");
+    let (again, still) = losses(&snapshot.disks[0]);
+    assert_eq!((again.list, still), (listed.list, after));
+    assert_eq!(snapshot.disks[0].state, DiskState::NoDamageRecorded);
+    assert_eq!(snapshot.disks[0].known(), DiskState::DamageFound);
+    for handle in [large, second, random, hello, late] {
+        api::release(handle).unwrap();
+    }
+    api::close(root).unwrap();
+    println!("errors: list: ok: each file once, after the unplug and the replug too");
+}
+
 #[test]
 #[ignore = "needs the images of scripts/make-test-image.sh; scripts/host-smoke.sh runs it"]
 fn a_failed_read_says_why() {
+    check_losses();
     for (kind, path) in [
         ("smoke", "large-5m.bin"),
         ("compressed", "compressible/text-4m.txt"),

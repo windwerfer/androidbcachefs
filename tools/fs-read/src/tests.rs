@@ -372,3 +372,73 @@ fn what_was_wrong_once_is_what_it_is_the_second_time() {
     assert_eq!(run(twice_wrong), (Err(Cause::Damaged), 1));
     assert_eq!(run(vec![Err(wrong()), Err(gone())]), (Err(Cause::Gone), 0));
 }
+
+/// A file that serves its bytes, or while told to with the first of each read inverted.
+struct Flipping {
+    image: abfs_block_source::FileSource,
+    flip: std::sync::atomic::AtomicBool,
+}
+
+impl bcachefs_kernel::os::block_source::BlockSource for Flipping {
+    fn size(&self) -> u64 {
+        self.image.size()
+    }
+
+    fn logical_block_size(&self) -> u32 {
+        self.image.logical_block_size()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::result::Result<(), SourceError> {
+        self.image.read_at(offset, buf)?;
+        if self.flip.load(std::sync::atomic::Ordering::Relaxed) {
+            buf[0] = !buf[0];
+        }
+        Ok(())
+    }
+}
+
+/// What the volume knew before its close, and what the close says, of a node that arrived wrong with
+/// nobody looking since.
+fn close_after_an_unseen_error(image: &Path) -> (State, Closed) {
+    init();
+    let source = Arc::new(Flipping {
+        image: abfs_block_source::FileSource::open(image).unwrap(),
+        flip: false.into(),
+    });
+    let dev = NamedSource {
+        name: CString::new("many.img").unwrap(),
+        source: Arc::clone(&source) as Arc<_>,
+    };
+    let vol = Volume::new(open_engine(&[dev], None).unwrap()).unwrap();
+    let before = vol.damage().state();
+    source
+        .flip
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    // Past the volume's own calls, which look after each. The last node of the inodes is not in memory.
+    let last = SubvolInum {
+        inum: BCACHEFS_ROOT_INO as u64 + 10_000,
+        ..vol.root()
+    };
+    let found = trust::find_inode(vol.engine(), last).is_ok();
+    println!("the inode {} was found: {found}", last.inum);
+    (before, vol.close())
+}
+
+#[test]
+#[ignore = "needs an image of scripts/make-test-image.sh; scripts/host-smoke.sh runs it"]
+fn damage_nobody_saw_before_the_close_is_told_by_it() {
+    let images =
+        std::env::var_os("ABFS_APP_IMAGES").expect("ABFS_APP_IMAGES, the images' directory");
+    let image = Path::new(&images).join("many/many.img");
+    let (tell, told) = std::sync::mpsc::channel();
+    // A thread that never ends, as the engine needs it (docs/pitfalls.md).
+    std::thread::spawn(move || {
+        tell.send(close_after_an_unseen_error(&image)).unwrap();
+        loop {
+            std::thread::park();
+        }
+    });
+    let (before, closed) = told.recv().expect("an answer");
+    assert_eq!(before, State::NothingMet);
+    assert!(closed.damage.has(Origin::Found), "{closed:?}");
+}

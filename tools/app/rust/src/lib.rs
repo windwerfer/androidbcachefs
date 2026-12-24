@@ -9,6 +9,7 @@ pub mod api;
 pub mod error;
 pub mod id;
 mod jni;
+pub mod losses;
 pub mod mime;
 mod registry;
 pub mod resolve;

@@ -364,6 +364,8 @@ pub struct Super {
     pub label: Vec<u8>,
     /// As [`Volume::uuid`].
     pub uuid: [u8; 16],
+    /// Rises each time the superblock is written, so with each use by who may write.
+    pub seq: u64,
     /// Whether its open needs a passphrase: encrypted, the key wrapped under one. One encrypted
     /// with its key in the clear does not.
     pub needs_passphrase: bool,
@@ -381,6 +383,7 @@ impl Super {
         Super {
             label: sb.label().to_vec(),
             uuid: sb.uuid().into_bytes(),
+            seq: sb.seq.get(),
             needs_passphrase: needs_passphrase(sb.crypt()),
             not_shut_down: sb.initialized() && !sb.clean(),
             check_due: sb
@@ -516,6 +519,16 @@ fn found(
             e,
         )),
     }
+}
+
+/// A volume closed.
+#[derive(Debug)]
+pub struct Closed {
+    /// [`Volume::damage`] as it was after the last read, those in the background among them.
+    pub damage: Damage,
+    /// The engine's answer to the close. An error is no sign of damage by itself: one that is has its
+    /// sign in @damage.
+    pub result: Result<()>,
 }
 
 /// A filesystem opened read-only through the engine, and its one read buffer.
@@ -834,11 +847,15 @@ impl Volume {
             .sum()
     }
 
-    /// The engine closed.
-    pub fn close(self) -> Result<()> {
-        self.fs
-            .exit()
-            .map_err(|e| Error::engine("closing the filesystem", e))
+    /// The engine stopped, which ends the reads in the background, looked at once more, and closed.
+    pub fn close(self) -> Closed {
+        let stopped = self.fs.stop();
+        let damage = self.damage();
+        let result = stopped.and(self.fs.exit());
+        Closed {
+            damage,
+            result: result.map_err(|e| Error::engine("closing the filesystem", e)),
+        }
     }
 }
 

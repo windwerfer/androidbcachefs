@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
-use abfs_fs_read::{DoubtKind, Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume};
+use abfs_fs_read::{
+    Damage, DoubtKind, Kind, MAX_IO_SIZE, NamedSource, Stat, SubvolInum, Timespec, Volume,
+};
 use abfs_usb_sim::{Event, SimHandle, UsbSim};
 use bcachefs_kernel::os::block_source::Aligned;
 
@@ -232,7 +234,10 @@ fn check_volume(name: &str, dev: NamedSource, tree: &Path) {
     assert_eq!(kind, Some(DoubtKind::Damaged), "{name}: a name gone");
 
     assert_eq!(vol.sectors_written(), 0, "{name}: sectors written");
-    vol.close().unwrap_or_else(|e| panic!("{name}: {e}"));
+    let before = vol.damage();
+    let closed = vol.close();
+    closed.result.unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(closed.damage, before, "{name}: the close adds nothing");
     println!("image: {name}: ok: {entries} entries");
 }
 

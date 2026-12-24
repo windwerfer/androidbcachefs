@@ -401,7 +401,8 @@ Withdrawn: it concerned tooling outside this repository.
 
 ## G38: which damage the app notices, and what it cannot notice
 - **Status:** a file that cannot be trusted does not open (plan-damage D2), a folder that misses entries is marked, and the
-  app's screen tells the state of the whole disk (plan-goal6 S1). No text tells the user yet which files or folders (D4, D5).
+  app's screen tells the state of the whole disk (plan-goal6 S1). The app keeps a list of the files and folders refused or not
+  completely read, and the screen has their numbers (plan-damage D4); no text names them yet (D5, D10).
 - **What is known of a volume** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
   looked at after the open and after every call). `Damage::state()` is one of three, and from *unread* on an
   answer may be incomplete or wrong:
@@ -439,6 +440,9 @@ Withdrawn: it concerned tooling outside this repository.
   - damage in what was not read yet, and what shows only while the filesystem is closed (it is in the log);
   - a superblock read from its backup copy, and kinds of error that the superblock says to be silent about;
   - with an image opened by its path (`open_engine_path`, tools only) not every failed read. The app opens block sources.
+- **The list** (`api::losses`): only what some app asked for, so always "so far". A file that a later read gave whole stays in it, also
+  if one bad transfer was the reason. How many bytes are missing is not known before D6. It is lost with the process (G29).
+  Its memory at the bounds is not measured.
 - **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
   journal, if its journals take more than 64 MiB (below that `read_entire_journal` opens it; choices, 2026-12-23).
   A journal in which no flush has a good checksum is kept in memory whole, up to 1/128 of the device: not measured.

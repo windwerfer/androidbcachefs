@@ -243,7 +243,7 @@ fn walk(
             label.display()
         )),
     };
-    let exited = vol.close().map_err(|e| at(label, e));
+    let exited = vol.close().result.map_err(|e| at(label, e));
     walked.and(written).and(exited)
 }
 

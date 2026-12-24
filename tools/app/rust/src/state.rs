@@ -5,6 +5,8 @@
 
 use abfs_fs_read::{Damage, Origin, State as Known};
 
+use crate::losses::Listed;
+
 /// What is known of a disk's damage. The later one wins if several are true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiskState {
@@ -62,6 +64,8 @@ pub enum Access {
     Locked,
     /// Why it is gone.
     Gone(String),
+    /// The app closed it.
+    Closed,
     /// Its superblock was read, and why the open failed.
     CannotOpen(String),
 }
@@ -76,9 +80,22 @@ pub struct Disk {
     pub state: DiskState,
     /// A note, beside any state: it was not shut down when it was last written.
     pub not_removed_safely: bool,
+    /// What its list says; None of a disk that was never open.
+    pub listed: Option<Listed>,
 }
 
 impl Disk {
+    /// Its state, or the damage known of it when it was open before.
+    pub fn known(&self) -> DiskState {
+        let earlier = self.listed.and_then(|l| l.earlier);
+        earlier.map_or(self.state, |earlier| self.state.max(earlier))
+    }
+
+    /// Whether something was met that is still to be told once it is closed.
+    fn has_losses(&self) -> bool {
+        self.known().is_damage() || self.listed.is_some_and(|l| l.counts.any())
+    }
+
     /// Its lines on the screen. Of a disk that cannot be reached that no damage is known, or that
     /// reads failed, says nothing more.
     fn lines(&self) -> Vec<String> {
@@ -86,16 +103,19 @@ impl Disk {
             Access::Open => ("open, read-only".to_string(), true),
             Access::Locked => (crate::registry::LOCKED.to_string(), true),
             Access::Gone(why) => (format!("gone: {why}"), false),
+            Access::Closed => ("closed".to_string(), false),
             Access::CannotOpen(why) => (format!("cannot be opened: {why}"), false),
         };
         let mut lines = vec![format!(
             "{} ({}) on {}: {access}",
             self.title, self.root_id, self.device
         )];
-        if reached || !matches!(self.state, DiskState::NoDamageRecorded | DiskState::Unread) {
-            lines.push(self.state.text().to_string());
+        let state = self.known();
+        if reached || !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread) {
+            lines.push(state.text().to_string());
         }
-        if self.not_removed_safely && !matches!(self.access, Access::Gone(_)) {
+        lines.extend(self.listed.and_then(|l| l.counts.line()));
+        if self.not_removed_safely && !matches!(self.access, Access::Gone(_) | Access::Closed) {
             lines.push("This stick was not removed safely.".to_string());
         }
         lines
@@ -118,6 +138,8 @@ pub struct Snapshot {
     pub opening: Vec<String>,
     /// The open volumes, and those gone and not closed yet.
     pub disks: Vec<Disk>,
+    /// Those closed since the process began and not opened again, as they were then.
+    pub closed: Vec<Disk>,
     /// None once an open succeeds.
     pub failure: Option<Failure>,
     /// Why no call runs any more, until the app starts again.
@@ -138,6 +160,8 @@ impl Snapshot {
             lines
                 .push("No bcachefs disk is open. Plug in a USB disk and allow access.".to_string());
         }
+        let closed = self.closed.iter().filter(|disk| disk.has_losses());
+        lines.extend(closed.flat_map(Disk::lines));
         match &self.failure {
             Some(Failure::Disk(disk)) => lines.extend(disk.lines()),
             Some(Failure::Other(e)) => lines.push(format!("Last failure: {e}")),
@@ -150,6 +174,7 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::losses::{Count, Counts};
 
     #[test]
     fn known_damage_wins_then_a_failed_read_then_a_check_that_is_due() {
@@ -187,6 +212,7 @@ mod tests {
             access,
             state,
             not_removed_safely,
+            listed: None,
         }
     }
 
@@ -225,6 +251,71 @@ mod tests {
             assert_eq!(refused[0], "t (id) on d: cannot be opened: why");
             assert_eq!(refused[1..], want);
         }
+    }
+
+    fn listed(damaged: u64, unverified: u64, earlier: Option<DiskState>) -> Option<Listed> {
+        let count = |met| Count { met, more: false };
+        let counts = Counts {
+            damaged: count(damaged),
+            unverified: count(unverified),
+            ..Counts::default()
+        };
+        Some(Listed {
+            list: 1,
+            counts,
+            earlier,
+        })
+    }
+
+    #[test]
+    fn a_disk_with_a_list_has_both_counts_on_one_line() {
+        let mut is = disk(Access::Open, DiskState::DamageFound, false);
+        is.listed = listed(2, 30_000, None);
+        let counts = "So far: 2 files damaged, 30000 files cannot be verified.";
+        assert_eq!(is.lines()[1..], [DiskState::DamageFound.text(), counts]);
+        is.listed = listed(0, 0, None);
+        assert_eq!(is.lines().len(), 2, "an empty list says nothing");
+    }
+
+    #[test]
+    fn damage_met_before_a_replug_is_still_said() {
+        let mut is = disk(Access::Open, DiskState::NoDamageRecorded, false);
+        is.listed = listed(1, 0, Some(DiskState::DamageFound));
+        assert_eq!(is.known(), DiskState::DamageFound);
+        assert_eq!(
+            is.lines()[1..],
+            [DiskState::DamageFound.text(), "So far: 1 file damaged."]
+        );
+    }
+
+    #[test]
+    fn a_closed_disk_is_shown_only_if_something_was_met() {
+        let closed = |state, listed| Disk {
+            listed,
+            ..disk(Access::Closed, state, true)
+        };
+        let none = "No bcachefs disk is open. Plug in a USB disk and allow access.";
+        let text = |disk| {
+            let snapshot = Snapshot {
+                closed: vec![disk],
+                ..Snapshot::default()
+            };
+            snapshot.text()
+        };
+        for state in [DiskState::NoDamageRecorded, DiskState::Unread] {
+            assert_eq!(text(closed(state, listed(0, 0, None))), none);
+        }
+        assert_eq!(
+            text(closed(DiskState::Unread, listed(0, 3, None))),
+            format!("{none}\nt (id) on d: closed\nSo far: 3 files cannot be verified.")
+        );
+        assert_eq!(
+            text(closed(DiskState::DamageFound, listed(0, 0, None))),
+            format!(
+                "{none}\nt (id) on d: closed\n{}",
+                DiskState::DamageFound.text()
+            )
+        );
     }
 
     #[test]

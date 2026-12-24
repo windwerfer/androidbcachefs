@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use abfs_android_glue::{Priority, log};
 use abfs_fs_read::{
@@ -18,6 +18,7 @@ use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
 use crate::error::{AppError, Kind, Result, source_kind};
 use crate::id::{DocId, uuid_text};
+use crate::losses::{Entry as Loss, Lists, What, locked as lists_of};
 use crate::mime;
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
@@ -114,6 +115,45 @@ fn below(known: &HashMap<SubvolInum, Known>, ancestor: SubvolInum, inum: SubvolI
     way(known, inum, |_| Vec::new()).at.contains(&ancestor)
 }
 
+/// The most bytes of names in a [`path`]: Linux's `PATH_MAX`.
+const PATH_BYTES: usize = 4096;
+
+/// Where @inum is, by the names each was listed under last (@known): from the root on, beginning with
+/// `/`, or as far up as is known, without. None if it was not listed.
+fn path(known: &HashMap<SubvolInum, Known>, inum: SubvolInum) -> Option<String> {
+    let (mut names, mut bytes) = (Vec::new(), 0);
+    let mut passed = HashSet::new();
+    let mut at = inum;
+    while at != ROOT
+        && passed.insert(at)
+        && let Some(entry) = known.get(&at).map(Known::latest)
+    {
+        bytes += entry.name.len() + 1;
+        if bytes > PATH_BYTES {
+            break;
+        }
+        names.push(String::from_utf8_lossy(&entry.name));
+        at = entry.dir;
+    }
+    names.reverse();
+    let path = names.join("/");
+    if at == ROOT {
+        Some(format!("/{path}"))
+    } else {
+        (!path.is_empty()).then_some(path)
+    }
+}
+
+/// Whether the failure @kind of an open or a listing puts what was asked for in the list. Not that the
+/// disk is gone: that is said of the disk, and would list all that is asked for after an unplug.
+/// Nor what says that there is no such document or no key.
+fn is_loss(kind: Kind) -> bool {
+    !matches!(
+        kind,
+        Kind::Gone | Kind::NotFound | Kind::NotADirectory | Kind::KeyNeeded
+    )
+}
+
 /// What a symlink resolved to (`resolve`).
 #[derive(Debug, Clone, Default)]
 struct Link {
@@ -129,6 +169,8 @@ struct Link {
 struct Open {
     /// This open's number in the process, never reused: the handles of its documents name it.
     serial: u64,
+    /// Its list of losses ([`Lists`]).
+    list: u64,
     uuid: [u8; 16],
     title: String,
     device: String,
@@ -239,6 +281,7 @@ fn disk(said: &Super, device: &str, access: Access, damage: &Damage) -> Disk {
         access,
         state: DiskState::of(damage, said.check_due),
         not_removed_safely: said.not_shut_down,
+        listed: None,
     }
 }
 
@@ -262,9 +305,12 @@ impl Open {
         disk(&self.said, &self.device, access, &self.damage())
     }
 
-    /// Damage logged when it first shows, once for each origin.
     fn log_damage(&mut self) {
-        let damage = self.damage();
+        self.log_new(&self.damage());
+    }
+
+    /// @damage logged when it first shows, once for each origin.
+    fn log_new(&mut self, damage: &Damage) {
         for origin in [
             Origin::Recorded,
             Origin::Found,
@@ -557,10 +603,14 @@ impl Open {
         Ok(worst)
     }
 
-    /// As [`Self::file`], refused if it cannot be trusted; that comes first, as damage may be why it
-    /// is not a file.
-    fn trusted_file(&mut self, inum: SubvolInum) -> Result<(SubvolInum, u64)> {
-        let file = self.file(inum);
+    /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted; that comes
+    /// first, as damage may be why it is not a file.
+    fn trusted_file(
+        &mut self,
+        inum: SubvolInum,
+        shown: Result<Option<(SubvolInum, Stat)>>,
+    ) -> Result<(SubvolInum, u64)> {
+        let file = shown.and_then(|shown| self.regular(inum, shown));
         match self.doubt(inum)? {
             Some(doubt) => Err(AppError::doubted(&self.doc_id(inum), &doubt)),
             None => file,
@@ -569,7 +619,17 @@ impl Open {
 
     /// The regular file @inum names (itself or a symlink's target) and its size.
     fn file(&mut self, inum: SubvolInum) -> Result<(SubvolInum, u64)> {
-        match self.shown(inum)? {
+        let shown = self.shown(inum)?;
+        self.regular(inum, shown)
+    }
+
+    /// As [`Self::file`], @shown being what @inum names.
+    fn regular(
+        &self,
+        inum: SubvolInum,
+        shown: Option<(SubvolInum, Stat)>,
+    ) -> Result<(SubvolInum, u64)> {
+        match shown {
             Some((file, st)) if st.kind == Ino::File => Ok((file, st.size)),
             _ => Err(AppError::new(
                 Kind::NotFound,
@@ -577,15 +637,51 @@ impl Open {
             )),
         }
     }
+
+    /// The file to list when the document @inum was refused as @kind: a symlink's target, so that it is
+    /// listed once whichever way it is asked for, unless only the symlink is why.
+    fn refused_file(&mut self, inum: SubvolInum, kind: Kind) -> SubvolInum {
+        let target = self.links.get(&inum).and_then(|link| link.target);
+        let Some((file, Ino::File)) = target else {
+            return inum;
+        };
+        let least = match kind {
+            Kind::Damaged => DoubtKind::Damaged,
+            Kind::Unverified => DoubtKind::Unverified,
+            _ => return file,
+        };
+        match self.doubt(file) {
+            Ok(Some(doubt)) if doubt.kind >= least => file,
+            // Not known to be the file's own.
+            Ok(_) | Err(_) => inum,
+        }
+    }
+
+    /// The folder @dir for the list, after its listing: @failed is its error, if it failed.
+    fn lost_folder(&self, dir: SubvolInum, failed: Option<&AppError>) -> Option<Loss> {
+        let why = match failed {
+            Some(e) => is_loss(e.kind).then(|| e.clone()),
+            None => {
+                let missed = self.incomplete.get(&dir);
+                missed.map(|doubt| AppError::new(doubt.kind.into(), doubt.why.as_str()))
+            }
+        };
+        why.map(|e| Loss::new(What::Folder, dir, path(&self.known, dir), &e))
+    }
 }
 
 /// An open document (`Provider.open`): the regular file @inum of the volume open @serial. It
 /// reads only while that open lasts: after the volume closes it fails for good, also when the
 /// same filesystem opens again (jni-boundary.md, *Ownership*).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Handle {
     serial: u64,
     inum: SubvolInum,
+    /// What a read that fails is listed as, also after the volume closed: its list, the file whose
+    /// bytes are read, and its path.
+    list: u64,
+    file: SubvolInum,
+    path: Option<String>,
     /// [`Volume::errors`] just before the file was last judged.
     judged: u64,
 }
@@ -619,9 +715,18 @@ pub struct Registry {
     handles: HashMap<u64, Handle>,
     /// The last handle given; 0 before the first, so 0 is never a handle.
     last_handle: u64,
+    /// Shared with who reads them without waiting for a call here.
+    lists: Arc<Mutex<Lists>>,
 }
 
 impl Registry {
+    pub(crate) fn new(lists: Arc<Mutex<Lists>>) -> Registry {
+        Registry {
+            lists,
+            ..Registry::default()
+        }
+    }
+
     /// The filesystem on @dev, named @device in its root's summary, opened read-only and
     /// registered; its root id. An encrypted one is registered locked, without an open.
     pub fn open(&mut self, dev: NamedSource, device: &str) -> std::result::Result<String, Refused> {
@@ -662,6 +767,7 @@ impl Registry {
         self.opens += 1;
         let mut open = Open {
             serial: self.opens,
+            list: lists_of(&self.lists).begin(sb.uuid, sb.seq),
             uuid: sb.uuid,
             title: title(&sb),
             device: device.to_string(),
@@ -698,14 +804,22 @@ impl Registry {
         self.index(&uuid)
     }
 
-    /// The volume @root_id closed and removed; a failure of the engine's close is only logged
-    /// (plan-goal5 1.6): the volume is gone either way.
+    /// The volume @root_id closed and removed, the last known of its damage and its list kept. A failure
+    /// of the engine's close is only logged (plan-goal5 1.6): the volume is gone either way, and alone it
+    /// is no sign of damage.
     pub fn close(&mut self, root_id: &str) -> Result<()> {
         let mut open = self.volumes.remove(self.root_index(root_id)?);
-        open.log_damage();
-        if let Some(Err(e)) = open.vol.map(Volume::close) {
-            log(Priority::Warn, &format!("{}: {e}", open.title));
+        let mut damage = open.damage();
+        if let Some(vol) = open.vol.take() {
+            let closed = vol.close();
+            damage = closed.damage;
+            if let Err(e) = closed.result {
+                log(Priority::Warn, &format!("{}: {e}", open.title));
+            }
         }
+        open.log_new(&damage);
+        let last = disk(&open.said, &open.device, Access::Closed, &damage);
+        lists_of(&self.lists).close(open.list, last);
         Ok(())
     }
 
@@ -778,7 +892,14 @@ impl Registry {
 
     /// The rows of the directory @id's entries that are shown.
     pub fn children(&mut self, id: &str) -> Result<Vec<DocRow>> {
-        self.on(id, Open::children)
+        let rows = self.on(id, Open::children);
+        if let Some(doc) = DocId::parse(id)
+            && let Ok(i) = self.index(&doc.uuid)
+            && let Some(loss) = self.volumes[i].lost_folder(doc.inum, rows.as_ref().err())
+        {
+            lists_of(&self.lists).add(self.volumes[i].list, loss);
+        }
+        rows
     }
 
     /// Whether the document @id is the document @parent or below it (documents-provider.md,
@@ -802,23 +923,49 @@ impl Registry {
     /// The regular file @id opened, if it can be trusted: a new handle, bound to this open of its
     /// volume, and its size.
     pub fn open_document(&mut self, id: &str) -> Result<Opened> {
-        let (opened, size) = self.on(id, |open, inum| {
+        let mut asked = None;
+        let opened = self.on(id, |open, inum| {
             let judged = open.vol()?.errors();
-            let (_, size) = open.trusted_file(inum)?;
-            let serial = open.serial;
+            let shown = open.shown(inum);
+            let no_file =
+                matches!(&shown, Ok(found) if found.is_none_or(|(_, st)| st.kind != Ino::File));
+            let opened = open.trusted_file(inum, shown);
+            if let Err(e) = &opened
+                && !no_file
+            {
+                let file = open.refused_file(inum, e.kind);
+                asked = Some((open.list, file, path(&open.known, file)));
+            }
+            let (file, size) = opened?;
             Ok((
                 Handle {
-                    serial,
+                    serial: open.serial,
                     inum,
+                    list: open.list,
+                    file,
+                    path: path(&open.known, file),
                     judged,
                 },
                 size,
             ))
-        })?;
+        });
+        if let Err(e) = &opened
+            && let Some((list, file, path)) = asked
+        {
+            self.refused(list, file, path, e);
+        }
+        let (opened, size) = opened?;
         self.last_handle += 1;
         let handle = self.last_handle;
         self.handles.insert(handle, opened);
         Ok(Opened { handle, size })
+    }
+
+    /// The open of @file at @path refused with @e, in the list @list if the file is lost by it.
+    fn refused(&self, list: u64, file: SubvolInum, path: Option<String>, e: &AppError) {
+        if is_loss(e.kind) {
+            lists_of(&self.lists).add(list, Loss::new(What::File, file, path, e));
+        }
     }
 
     /// The handle @handle, freed (`ProxyRead.onRelease`); `NotFound` if it is not open.
@@ -833,9 +980,21 @@ impl Registry {
     /// `NotFound` for a handle not open; `Gone` once the volume it was opened on has closed,
     /// whatever has been opened since. If the engine met an error since the file was judged, in this
     /// read too, it is judged again before the bytes are given out: what was sound in memory may have
-    /// been read again, and badly. While it cannot be trusted every read is refused.
+    /// been read again, and badly. While it cannot be trusted every read is refused. A file
+    /// of which a read failed, whatever the reason, is in the list: it was not completely read.
     pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
-        let h = *self.handles.get(&handle).ok_or_else(|| not_open(handle))?;
+        let h = self.handles.get(&handle).cloned();
+        let h = h.ok_or_else(|| not_open(handle))?;
+        let read = self.read_open(handle, &h, offset, len);
+        if let Err(e) = &read {
+            let loss = Loss::new(What::File, h.file, h.path, e);
+            lists_of(&self.lists).add(h.list, loss);
+        }
+        read
+    }
+
+    /// As [`Self::read`], @handle being @h.
+    fn read_open(&mut self, handle: u64, h: &Handle, offset: u64, len: usize) -> Result<Vec<u8>> {
         let i = self
             .volumes
             .iter()
@@ -870,7 +1029,16 @@ impl Registry {
 
     /// Every volume as it is now, for the [`crate::state::Snapshot`].
     pub fn disks(&self) -> Vec<Disk> {
-        self.volumes.iter().map(Open::disk).collect()
+        let disks = self.volumes.iter().map(|open| Disk {
+            listed: lists_of(&self.lists).listed(open.list),
+            ..open.disk()
+        });
+        disks.collect()
+    }
+
+    /// Every disk closed and not opened again.
+    pub fn closed(&self) -> Vec<Disk> {
+        lists_of(&self.lists).closed()
     }
 }
 
@@ -1034,14 +1202,17 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         check_geometry(source.size(), source.logical_block_size()).expect("a valid source");
+        let mut lists = Lists::default();
         let open = Open {
             serial: 1,
+            list: lists.begin([7; 16], 1),
             uuid: [7; 16],
             title: "t".into(),
             device: "d".into(),
             said: Super {
                 label: b"t".to_vec(),
                 uuid: [7; 16],
+                seq: 1,
                 needs_passphrase: true,
                 not_shut_down: true,
                 check_due: false,
@@ -1060,7 +1231,7 @@ mod tests {
         let registry = Registry {
             volumes: vec![open],
             opens: 1,
-            ..Registry::default()
+            ..Registry::new(Arc::new(Mutex::new(lists)))
         };
         (registry, source, id)
     }
@@ -1171,6 +1342,9 @@ mod tests {
             Handle {
                 serial: 1,
                 inum: ino(4097),
+                list: r.volumes[0].list,
+                file: ino(4097),
+                path: Some("/f".into()),
                 judged: 0,
             },
         );
@@ -1178,6 +1352,13 @@ mod tests {
         r.close(root).unwrap();
         let e = r.read(1, 0, 1).unwrap_err();
         assert_eq!(e.kind, Kind::Gone, "{e}");
+        // The file was not completely read, and the stick pulled is no damage.
+        assert!(r.disks().is_empty());
+        let closed = r.closed().remove(0);
+        assert_eq!(closed.access, Access::Closed);
+        let counts = closed.listed.unwrap().counts;
+        assert_eq!((counts.unread.met, counts.damaged.met), (1, 0));
+        assert_eq!(losses(&r).entries[0].path.as_deref(), Some("/f"));
         // The same filesystem open again: another open, the old handle still gone.
         let (again, ..) = one_volume(false);
         r.volumes = again.volumes;
@@ -1189,6 +1370,99 @@ mod tests {
         r.release(1).unwrap();
         assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::NotFound);
         assert_eq!(r.release(1).unwrap_err().kind, Kind::NotFound);
+    }
+
+    #[test]
+    fn a_path_goes_up_as_far_as_is_known() {
+        // The root 4096; /a 2 holds /a/b 3, that f 4; 6 in 5, which was not listed; 7 and 8 in a loop.
+        let known = listed(&[(2, 4096), (3, 2), (4, 3), (6, 5), (7, 8), (8, 7)]);
+        for (inum, is) in [
+            (4096, Some("/")),
+            (2, Some("/n2")),
+            (4, Some("/n2/n3/n4")),
+            (6, Some("n6")),
+            (7, Some("n8/n7")),
+            (9, None),
+        ] {
+            assert_eq!(path(&known, ino(inum)).as_deref(), is, "{inum}");
+        }
+        // Names of the disk's writer: no text, and more than a path may have.
+        let mut known = HashMap::new();
+        remember(&mut known, ino(2), b"a\xff".to_vec(), ROOT);
+        assert_eq!(path(&known, ino(2)).as_deref(), Some("/a\u{fffd}"));
+        for inum in 3..100 {
+            remember(&mut known, ino(inum), vec![b'x'; 255], ino(inum - 1));
+        }
+        let long = path(&known, ino(99)).unwrap();
+        assert!(long.len() <= PATH_BYTES && !long.starts_with('/'));
+    }
+
+    fn losses(r: &Registry) -> crate::losses::Losses {
+        lists_of(&r.lists).losses(1).unwrap()
+    }
+
+    #[test]
+    fn a_refused_open_is_listed_but_not_for_a_disk_that_is_gone() {
+        let (r, ..) = one_volume(false);
+        let refuse = |inum, kind| {
+            let e = AppError::new(kind, "failed");
+            r.refused(1, ino(inum), None, &e);
+        };
+        for (inum, kind) in [
+            (1, Kind::Gone),
+            (2, Kind::NotFound),
+            (3, Kind::NotADirectory),
+            (4, Kind::KeyNeeded),
+        ] {
+            refuse(inum, kind);
+            assert!(losses(&r).entries.is_empty(), "{kind:?}");
+        }
+        refuse(5, Kind::Damaged);
+        refuse(6, Kind::Unverified);
+        refuse(7, Kind::Timeout);
+        let kinds: Vec<Kind> = losses(&r).entries.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::Damaged, Kind::Unverified, Kind::Timeout]);
+        let listed = r.disks().remove(0).listed.unwrap();
+        assert_eq!(listed.counts, losses(&r).counts);
+    }
+
+    #[test]
+    fn a_folder_is_listed_when_it_misses_entries_or_cannot_be_listed() {
+        let mut open = one_volume(false).0.volumes.remove(0);
+        open.known = listed(&[(2, 4096)]);
+        assert_eq!(open.lost_folder(ino(2), None), None);
+        let failed = |kind| AppError::new(kind, "failed");
+        for (kind, is) in [
+            (Kind::Damaged, true),
+            (Kind::Timeout, true),
+            (Kind::Gone, false),
+            (Kind::NotADirectory, false),
+        ] {
+            let loss = open.lost_folder(ino(2), Some(&failed(kind)));
+            assert_eq!(loss.map(|l| l.kind), is.then_some(kind));
+        }
+        let mark = Doubt {
+            kind: DoubtKind::Unread,
+            why: "1 of its entries left out".into(),
+        };
+        open.note_incomplete(ino(2), Some(mark));
+        let loss = open.lost_folder(ino(2), None).unwrap();
+        assert_eq!((loss.what, loss.kind), (What::Folder, Kind::Unread));
+        assert_eq!(loss.path.as_deref(), Some("/n2"));
+    }
+
+    #[test]
+    fn a_link_to_an_unread_file_is_listed_as_the_file() {
+        let mut open = one_volume(false).0.volumes.remove(0);
+        let link = Link {
+            target: Some((ino(4), Ino::File)),
+            ..Link::default()
+        };
+        open.links.insert(ino(6), link);
+        assert_eq!(open.refused_file(ino(6), Kind::Timeout), ino(4));
+        assert_eq!(open.refused_file(ino(4), Kind::Damaged), ino(4), "no link");
+        // The file cannot be judged here, as the volume is locked: nothing says that it is damaged.
+        assert_eq!(open.refused_file(ino(6), Kind::Damaged), ino(6));
     }
 
     #[test]

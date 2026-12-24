@@ -152,8 +152,9 @@ fn check_refused() {
         (disk.state, disk.not_removed_safely),
         (DiskState::NoDamageRecorded, true)
     );
+    // After the lines of the disks closed before.
     let shown = api::status();
-    assert!(shown.contains("cannot be opened: "), "{shown}");
+    let (_, shown) = shown.rsplit_once("cannot be opened: ").expect("refused");
     assert!(!shown.contains("amage"), "{shown}");
     println!("state: refused: ok: {e}");
 }
