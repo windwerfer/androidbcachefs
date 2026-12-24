@@ -85,7 +85,8 @@ pub struct Error {
     unnamed: Option<String>,
     engine: Option<BchError>,
     cause: Cause,
-    device: Option<SourceError>,
+    /// The last one's error, and the cause of all of them.
+    device: Option<(Cause, SourceError)>,
 }
 
 impl Error {
@@ -129,12 +130,12 @@ impl Error {
         if damaged {
             self.cause = Cause::Damaged;
         }
-        if let Some((cause, e)) = device {
-            if self.cause != Cause::Damaged {
-                self.cause = cause;
-            }
-            self.device = Some(e);
+        if let Some((cause, _)) = &device
+            && self.cause != Cause::Damaged
+        {
+            self.cause = *cause;
         }
+        self.device = device.or(self.device);
         self
     }
 
@@ -155,7 +156,7 @@ impl Error {
 
     /// What the device said, if a read of it failed in the call: the last one's error.
     pub fn device_error(&self) -> Option<&SourceError> {
-        self.device.as_ref()
+        self.device.as_ref().map(|(_, e)| e)
     }
 
     /// The engine's error, if the engine failed (its errno, or a match on its class).
@@ -171,7 +172,7 @@ impl fmt::Display for Error {
             write!(f, ": {e}")?;
         }
         match &self.device {
-            Some(e) => write!(f, " ({e})"),
+            Some((_, e)) => write!(f, " ({e})"),
             None => Ok(()),
         }
     }

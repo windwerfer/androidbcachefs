@@ -82,7 +82,8 @@ impl Ranges {
 pub struct Gaps {
     /// The file has data there, and it is lost.
     pub lost: Ranges,
-    /// The part of the btree that says what is there cannot be read: data or a hole.
+    /// Nobody can tell: the part of the btree that says what is there cannot be read, so there may be data
+    /// or a hole; or a writer has marked it as shared data that it did not find.
     pub unknown: Ranges,
 }
 
@@ -106,7 +107,7 @@ enum How {
     Blocks,
     /// Not at all: the index says that there is data, and that it is lost.
     Lost,
-    /// Not at all: the index cannot be read there.
+    /// Not at all: the index cannot be read there, or is itself in doubt.
     Unknown,
 }
 
@@ -147,26 +148,51 @@ fn cover(range: Range<u64>, found: impl IntoIterator<Item = Part>, rest: How) ->
     parts
 }
 
-/// Whether what the read that failed with @e asked for is known to be lost: the data arrived wrong, is
-/// marked as lost, or the device cannot read it there. Any other error is one of the rescue too.
-fn is_loss(e: &Error) -> bool {
-    let of_data = |e: BchError| e.matches(Errcode::data_read) || says_damaged(e);
-    matches!(e.cause(), Cause::Damaged | Cause::Medium) && e.engine_error().is_some_and(of_data)
+/// What is lost of what a read asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    Nothing,
+    /// Something: what arrived is wrong, also when read again, or is marked as lost.
+    Damaged,
+    /// Something, and the device said that it cannot read its medium there.
+    Medium,
 }
 
-/// Whether @read gave the bytes; false if they are lost.
-fn gave(read: Result<()>) -> Result<bool> {
-    match read {
-        Ok(()) => Ok(true),
-        Err(e) if is_loss(&e) => Ok(false),
-        Err(e) => Err(e),
+/// What @read says is lost. A failure that has another reason is an error of the rescue too: also if
+/// wrong data was seen before the device was gone or did not answer, as another copy may be right.
+fn lost(read: Result<()>) -> Result<Lost> {
+    let Err(e) = read else {
+        return Ok(Lost::Nothing);
+    };
+    let of_data = |e: BchError| e.matches(Errcode::data_read) || says_damaged(e);
+    let known = e.engine_error().is_some_and(of_data);
+    match (e.cause(), e.device.as_ref().map(|(cause, _)| *cause)) {
+        (Cause::Damaged, None) if known => Ok(Lost::Damaged),
+        (Cause::Damaged | Cause::Medium, Some(Cause::Medium)) if known => Ok(Lost::Medium),
+        _ => Err(e),
     }
+}
+
+/// The smallest units of @want, a range in a part that can be had as @how says, that can be lost alone.
+fn units(want: &Range<u64>, how: How, block: u64) -> impl Iterator<Item = Range<u64>> {
+    let mut at = want.start;
+    let last = want.end;
+    std::iter::from_fn(move || {
+        let end = match how {
+            How::Blocks => (at - at % block).saturating_add(block).min(last),
+            _ => last,
+        };
+        let unit = at..end;
+        at = end;
+        (!unit.is_empty()).then_some(unit)
+    })
 }
 
 /// @out filled with the bytes @wanted of a file, of which @parts say how they can be had, in blocks of
 /// @block bytes. @read gives a range, or fails and leaves what it was to fill as it was. What is lost is
-/// zeroes and in @gaps. A unit is lost only if a read of a part of it fails, so the answer does not
-/// depend on how the caller cuts a file into reads.
+/// zeroes and in @gaps. Each part is read by itself, and if that fails each unit of it: what lies on a
+/// bad sector is so read twice, however long the call is. A unit is lost only if a read of a part of it
+/// fails, so the answer does not depend on how the caller cuts a file into reads.
 fn fill(
     parts: &[Part],
     wanted: Range<u64>,
@@ -176,33 +202,27 @@ fn fill(
     mut read: impl FnMut(Range<u64>, &mut [u8]) -> Result<()>,
 ) -> Result<()> {
     out.fill(0);
-    let readable = |p: &Part| matches!(p.how, How::Whole | How::Blocks);
-    let whole = parts.iter().all(readable);
-    if whole && gave(read(wanted.clone(), out))? {
-        return Ok(());
-    }
     let place = |r: &Range<u64>| (r.start - wanted.start) as usize..(r.end - wanted.start) as usize;
     for part in parts {
         let want = part.at.start.max(wanted.start)..part.at.end.min(wanted.end);
         if want.is_empty() {
             continue;
         }
-        let failed = whole && want == wanted;
-        if readable(part) && !failed && gave(read(want.clone(), &mut out[place(&want)]))? {
-            continue;
-        }
         match part.how {
-            How::Whole | How::Lost => gaps.lost.add(want),
+            How::Lost => gaps.lost.add(want),
             How::Unknown => gaps.unknown.add(want),
-            How::Blocks => {
-                let mut at = want.start;
-                while at < want.end {
-                    let end = (at - at % block).saturating_add(block).min(want.end);
-                    let one = at..end;
-                    if one == want || !gave(read(one.clone(), &mut out[place(&one)]))? {
-                        gaps.lost.add(one);
+            How::Whole | How::Blocks => {
+                let first = lost(read(want.clone(), &mut out[place(&want)]))?;
+                if first == Lost::Nothing {
+                    continue;
+                }
+                for unit in units(&want, part.how, block) {
+                    // Wrong data was read twice already.
+                    let again = first == Lost::Medium || unit != want;
+                    let into = &mut out[place(&unit)];
+                    if !again || lost(read(unit.clone(), into))? != Lost::Nothing {
+                        gaps.lost.add(unit);
                     }
-                    at = end;
                 }
             }
         }
@@ -215,6 +235,8 @@ enum Says {
     Is(How),
     /// They are in the reflink btree, the first one here.
     Shared(u64),
+    /// The same, with a writer's mark that they were not there.
+    Doubted,
 }
 
 /// What the key @k of @btree says. A pointer without checksum and compression can be read by blocks,
@@ -225,7 +247,7 @@ fn says(fs: &Fs, btree: Btree, k: BkeySC<'_>) -> Says {
     }
     if let Some(p) = k.arm::<ReflinkP>() {
         return if p.v().error() {
-            Says::Is(How::Lost)
+            Says::Doubted
         } else {
             Says::Shared(p.v().idx())
         };
@@ -248,6 +270,9 @@ impl Volume {
     /// read or lies on a bad sector, and data that the btrees say is lost. Any other failure is an error
     /// and changes nothing in @gaps: a device that is gone or does not answer, or an error this code does
     /// not know. The same range gives the same bytes, however the reads are cut.
+    ///
+    /// @gaps only grows: what a later read of the same bytes gave whole stays in it. A caller that wants
+    /// the gaps of one pass begins with an empty one.
     ///
     /// Not told: extents that are gone without a trace read as zeroes like a hole
     /// ([`Volume::missing`]), and wrong data stored without a checksum looks right. A file that only
@@ -285,8 +310,8 @@ impl Volume {
     }
 
     /// @into filled with the bytes @want of @inum, whose inode is @bi and which are part of one
-    /// [`Piece`], or left as it is. The volume's buffer is emptied before each read: a read that failed leaves wrong bytes in it, and another
-    /// file's may be there.
+    /// [`Piece`], or left as it is. The volume's buffer is emptied before each read: a read that
+    /// failed leaves wrong bytes in it, and another file's may be there.
     fn read_or_nothing(
         &mut self,
         inum: SubvolInum,
@@ -321,9 +346,15 @@ impl Volume {
         let mut damaged = false;
         for (at, says) in self.keys(Btree::extents, inum.inum, snapshot, sectors.clone())? {
             match says {
-                Says::Is(how) => {
-                    damaged |= how == How::Lost;
-                    parts.push(Part { at, how });
+                Says::Is(how) => parts.push(Part { at, how }),
+                // Not looked for: asked for data that is there again, the engine would take the
+                // mark away, which is a write.
+                Says::Doubted => {
+                    damaged = true;
+                    parts.push(Part {
+                        at,
+                        how: How::Unknown,
+                    });
                 }
                 Says::Shared(idx) => {
                     let from = at.start.max(sectors.start);
@@ -361,7 +392,7 @@ impl Volume {
             at,
             how: match says {
                 Says::Is(how) => how,
-                Says::Shared(_) => How::Lost,
+                Says::Shared(_) | Says::Doubted => How::Lost,
             },
         });
         Ok(cover(range, found, How::Lost))
@@ -369,7 +400,8 @@ impl Volume {
 
     /// What the keys of @btree over the offsets @range of @inode say, seen in @snapshot, sorted by where
     /// they end; the first and the last may reach out of @range. Where a node cannot be read, up to its
-    /// end, they are unknown, if it is lost; else that is the error.
+    /// end, they are unknown, if it is lost; else that is the error. A key of the next node that begins
+    /// there is unknown there too: the engine finds data by the node its place belongs to.
     fn keys(
         &self,
         btree: Btree,
@@ -401,17 +433,22 @@ impl Volume {
                 iter.for_each_max(&trans, pos(inode, range.end), |_, _, k| {
                     at = k.k.p.offset;
                     found.push((k.k.start_offset()..at, says(fs, btree, k)));
-                    Ok(ControlFlow::<()>::Continue(()))
+                    // The next key may be in a node that nobody needs and that cannot be read.
+                    Ok(if at >= range.end {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    })
                 })
             };
             let Err(e) = walked else {
                 break;
             };
-            if !says_node_unreadable(e) || at >= range.end {
+            if !says_node_unreadable(e) {
                 return Err(failed(e));
             }
-            // The keys sought end after @at.
-            let from = spos(inode, at + 1, 0);
+            // Where the walk went on: the keys sought end after @at.
+            let from = spos(inode, at + 1, snapshot);
             let node = self.first_unreadable(btree, from).map_err(failed)?;
             let end = match node {
                 Some((end, cause)) if is_lost_for(cause) => end,

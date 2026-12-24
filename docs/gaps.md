@@ -460,6 +460,9 @@ Withdrawn: it concerned tooling outside this repository.
   - a word about wrong bytes in data stored without checksums;
   - what lies behind a pointer to a bucket used again since: an error, not a gap;
   - a bad sector of an image file: the system says only EIO, so it is an error. Of a stick it is told by the sense key;
+  - shared data that a writer once marked as not found, also if it is there again;
+  - an answer in a known time: a call of 128 KiB can take up to 256 single reads on the one engine thread, each of a bad
+    sector two tries of the device; the seconds are not measured. For D8;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
 - **What does not open:** a disk whose tree of snapshots is lost; and a disk not shut down whose superblock lists no
   journal, if its journals take more than 64 MiB (below that `read_entire_journal` opens it; choices, 2026-12-23).

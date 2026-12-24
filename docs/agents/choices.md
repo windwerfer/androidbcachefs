@@ -26,7 +26,18 @@ moved unchanged.
   A rescue does not refuse a disk of which an older state may be read (*unread*): whether to offer it is D8's.
 - **The gaps are at most 16,384 ranges for each list,** joined where they touch; beyond that the count says "at least". A byte read twice counts
   once, so the count does not depend on how or how often an app reads.
-- **A bad sector is not tried again by us:** the USB source did. Work for one call is bounded by the length of the buffer, not by the file's size.
+- **Work for one call** is bounded by the length of the buffer, not by the file's size.
+- **After the review:**
+  - **A bad sector is read twice,** once more after it failed and not more often, whatever the length of the call: the USB source gives a medium
+    error back at once, and one sector can cost 256 KiB. To keep to that each part of a file is read by itself, not a whole
+    piece first; the engine reads the extents one by one anyway.
+  - **An error of the device other than a bad sector is never a loss,** also when wrong bytes were seen in the same try: the bytes may be right on another
+    copy, or the next time. A normal read still says *damaged* there, as D3 decided.
+  - **The index is not read past the last key a call needs,** so a node that nobody needs cannot make a read fail.
+  - **After a node that cannot be read** the next key counts from the node's end on. A key of the next node that begins before it stays *unknown* up to there:
+    the engine looks for data in the node its place belongs to, so it could not be read.
+  - **Shared data that a writer marked as not found is *unknown*,** and is not looked for. If it is there again, a read would make the engine
+    take the mark away, a write; if it is not, that is the mark's word only.
 - **The helpers that damage btree nodes in the damage test are a module now** (`tests/nodes`), used by the rescue test too.
 
 ## 2026-12-24: taken by session s3-fix (the review of S3)

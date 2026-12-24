@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
+use bcachefs_kernel::os::block_source::SourceError;
 
 const BLOCK: u64 = 512;
 
@@ -7,13 +8,15 @@ fn part(at: Range<u64>, how: How) -> Part {
     Part { at, how }
 }
 
+/// The error of a read that failed for @cause with the engine's error @engine; the device said so, if it was
+/// the reason.
 fn error(cause: Cause, engine: Option<Errcode>) -> Error {
-    let mut e = match engine {
+    let device = (cause != Cause::Damaged).then_some((cause, SourceError::Timeout));
+    let e = match engine {
         Some(code) => Error::engine("a read", code.into()),
         None => Error::new("a read"),
     };
-    e.cause = cause;
-    e
+    e.met(cause == Cause::Damaged, device)
 }
 
 fn ranges(of: impl IntoIterator<Item = (u64, u64)>) -> Ranges {
@@ -164,13 +167,13 @@ fn parts_cover_a_range_once() {
 }
 
 #[test]
-fn a_sound_file_is_read_at_once() {
+fn each_part_of_a_sound_file_is_read_once() {
     let mut file = File::new(
         vec![part(0..2048, How::Whole), part(2048..8192, How::Blocks)],
         &[],
     );
     file.check(100..8000, &[], &[]);
-    assert_eq!(file.asked.len(), 1);
+    assert_eq!(file.asked, [100..2048, 2048..8000]);
 }
 
 #[test]
@@ -298,23 +301,83 @@ fn what_is_right_when_read_again_is_no_gap() {
 #[test]
 fn a_loss_is_what_the_engine_and_the_device_both_know() {
     use Errcode as E;
-    for (cause, engine, loss) in [
-        (Cause::Damaged, Some(E::data_read_csum_err), true),
-        (Cause::Damaged, Some(E::data_read_io_err), true),
-        (Cause::Damaged, Some(E::extent_poisoned), true),
-        (Cause::Damaged, Some(E::key_type_error), true),
-        (Cause::Medium, Some(E::data_read_io_err), true),
-        (Cause::Medium, Some(E::btree_node_read_err), false),
-        (Cause::Medium, Some(E::missing_indirect_extent), false),
-        (Cause::Medium, None, false),
-        (Cause::Other, Some(E::data_read_io_err), false),
-        (Cause::Gone, Some(E::data_read_io_err), false),
+    for (cause, engine, is) in [
+        (
+            Cause::Damaged,
+            Some(E::data_read_csum_err),
+            Some(Lost::Damaged),
+        ),
+        (
+            Cause::Damaged,
+            Some(E::data_read_io_err),
+            Some(Lost::Damaged),
+        ),
+        (
+            Cause::Damaged,
+            Some(E::extent_poisoned),
+            Some(Lost::Damaged),
+        ),
+        (Cause::Damaged, Some(E::key_type_error), Some(Lost::Damaged)),
+        (Cause::Damaged, Some(E::btree_node_read_err), None),
+        (Cause::Medium, Some(E::data_read_io_err), Some(Lost::Medium)),
+        (Cause::Medium, Some(E::btree_node_read_err), None),
+        (Cause::Medium, Some(E::missing_indirect_extent), None),
+        (Cause::Medium, None, None),
+        (Cause::Other, Some(E::data_read_io_err), None),
+        (Cause::Gone, Some(E::data_read_io_err), None),
     ] {
-        assert_eq!(is_loss(&error(cause, engine)), loss, "{cause:?} {engine:?}");
+        let said = lost(Err(error(cause, engine))).ok();
+        assert_eq!(said, is, "{cause:?} {engine:?}");
     }
-    assert!(gave(Ok(())).unwrap());
-    assert!(!gave(Err(error(Cause::Medium, Some(E::data_read)))).unwrap());
-    assert!(gave(Err(error(Cause::Other, None))).is_err());
+    assert_eq!(lost(Ok(())).ok(), Some(Lost::Nothing));
+}
+
+#[test]
+fn wrong_data_does_not_hide_what_the_device_said() {
+    for (cause, is) in [
+        (Cause::Medium, Some(Lost::Medium)),
+        (Cause::Gone, None),
+        (Cause::Other, None),
+    ] {
+        let e = Error::engine("a read", Errcode::data_read_csum_err.into());
+        let e = e.met(true, Some((cause, SourceError::Timeout)));
+        assert_eq!(e.cause(), Cause::Damaged);
+        assert_eq!(lost(Err(e)).ok(), is, "{cause:?}");
+    }
+}
+
+#[test]
+fn a_bad_sector_is_read_twice_however_long_the_call_is() {
+    let parts = || {
+        vec![
+            part(0..2048, How::Whole),
+            part(2048..4096, How::Whole),
+            part(4096..8192, How::Blocks),
+        ]
+    };
+    for (bad, near) in [(2100, 2100..2101), (5000, 5000..5001)] {
+        for wanted in [near, 0..8192] {
+            let mut file = File::new(parts(), &[bad]);
+            file.cause = Cause::Medium;
+            let mut gaps = Gaps::default();
+            file.rescue(wanted.clone(), &mut gaps).unwrap();
+            assert!(!gaps.is_empty());
+            let over = file.asked.iter().filter(|asked| asked.contains(&bad));
+            assert_eq!(over.count(), 2, "{bad} in {wanted:?}");
+        }
+    }
+}
+
+#[test]
+fn units_are_a_whole_part_or_its_blocks() {
+    let all = |want, how| units(&want, how, BLOCK).collect::<Vec<_>>();
+    assert_eq!(all(100..5000, How::Whole).len(), 1);
+    assert_eq!(
+        all(100..1500, How::Blocks),
+        [100..512, 512..1024, 1024..1500]
+    );
+    assert_eq!(all(600..700, How::Blocks).len(), 1);
+    assert_eq!(all(u64::MAX - 5..u64::MAX, How::Blocks).len(), 1);
 }
 
 #[test]
