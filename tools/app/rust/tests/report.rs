@@ -15,8 +15,10 @@ use abfs_block_source::FileSource;
 use bcachefs_kernel::os::block_source::SourceError;
 
 mod acting;
+mod disks;
 
-use acting::{Act, Acting, every, find, images, named};
+use acting::{Act, Acting, every, find};
+use disks::{images, named};
 
 const FILE: &str = "large-5m.bin";
 const FOUND: &str = "Damage found while reading. Copy your files first.";
