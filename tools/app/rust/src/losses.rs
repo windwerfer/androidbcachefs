@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Priority, log};
 use abfs_fs_read::{Cause, DoubtKind, SubvolInum, Super};
+use abfs_ui::texts;
 
 use crate::error::{AppError, Kind};
 use crate::id::uuid_text;
@@ -102,11 +103,10 @@ impl Count {
         self.met.max(self.more.into())
     }
 
-    /// It with what it is of: @one or @many.
-    fn text(self, one: &str, many: &str) -> Option<String> {
-        let least = if self.more { "at least " } else { "" };
-        let of = if self.least() == 1 { one } else { many };
-        self.any().then(|| format!("{least}{} {of}", self.least()))
+    /// It with what it is @of.
+    fn text(self, of: texts::Counted) -> Option<String> {
+        self.any()
+            .then(|| texts::count(self.least(), self.more, of))
     }
 }
 
@@ -136,21 +136,23 @@ impl Counts {
         }
     }
 
-    /// A line for the screen; None if nothing was met, which says nothing of the disk.
-    pub fn line(&self) -> Option<String> {
-        let parts: Vec<String> = [
-            self.damaged.text("file damaged", "files damaged"),
-            self.unverified
-                .text("file cannot be verified", "files cannot be verified"),
-            self.unread
-                .text("file not completely read", "files not completely read"),
-            self.folders
-                .text("folder may miss entries", "folders may miss entries"),
+    /// Those met, each kind for itself.
+    pub fn parts(&self) -> Vec<String> {
+        [
+            self.damaged.text(texts::DAMAGED),
+            self.unverified.text(texts::UNVERIFIED),
+            self.unread.text(texts::NOT_READ),
+            self.folders.text(texts::FOLDERS),
         ]
         .into_iter()
         .flatten()
-        .collect();
-        (!parts.is_empty()).then(|| format!("So far: {}.", parts.join(", ")))
+        .collect()
+    }
+
+    /// All in one line; None if nothing was met, which says nothing of the disk.
+    pub fn line(&self) -> Option<String> {
+        let parts = self.parts();
+        (!parts.is_empty()).then(|| texts::so_far(&parts))
     }
 }
 

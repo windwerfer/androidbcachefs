@@ -12,6 +12,7 @@ use abfs_fs_read::{
     Cause, Damage, Doubt, DoubtKind, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Super,
     Volume,
 };
+use abfs_ui::texts::LOCKED;
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
@@ -30,9 +31,6 @@ const ROOT: SubvolInum = SubvolInum {
     subvol: BCACHEFS_ROOT_SUBVOL,
     inum: BCACHEFS_ROOT_INO as u64,
 };
-
-/// The summary of a locked root: no key entry in the MVP (plan-goal5 4.2, E9).
-pub(crate) const LOCKED: &str = "locked: encrypted, this version takes no key";
 
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;

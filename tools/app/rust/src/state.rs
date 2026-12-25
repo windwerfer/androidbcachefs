@@ -4,6 +4,7 @@
 //! is a copy that the screen takes without waiting for the engine.
 
 use abfs_fs_read::{Damage, Origin, State as Known};
+use abfs_ui::texts;
 
 use crate::losses::Listed;
 
@@ -65,15 +66,11 @@ impl DiskState {
 
     fn text(self) -> &'static str {
         match self {
-            DiskState::NoDamageRecorded => {
-                "No damage recorded. The app does not check the whole disk."
-            }
-            DiskState::CheckDue => "A check is due. Run a check on a Linux computer.",
-            DiskState::Unread => {
-                "Something could not be read: the cable, the connection or a bad place on the disk."
-            }
-            DiskState::DamageRecorded => "Damage recorded on the disk. Copy your files first.",
-            DiskState::DamageFound => "Damage found while reading. Copy your files first.",
+            DiskState::NoDamageRecorded => texts::NO_DAMAGE_RECORDED,
+            DiskState::CheckDue => texts::CHECK_DUE,
+            DiskState::Unread => texts::UNREAD,
+            DiskState::DamageRecorded => texts::DAMAGE_RECORDED,
+            DiskState::DamageFound => texts::DAMAGE_FOUND,
         }
     }
 }
@@ -109,11 +106,6 @@ pub struct Disk {
     pub listed: Option<Listed>,
 }
 
-/// The lines of a disk that is [`Access::Superseded`]: what it is, and that damage was known of it. What to
-/// do about damage is said of the disk as it is now.
-const SUPERSEDED: &str = "an earlier state of this disk, it was written to since";
-const DAMAGE_THEN: &str = "Damage was known then.";
-
 impl Disk {
     /// Its state, or the damage known of it when it was open before.
     pub fn known(&self) -> DiskState {
@@ -126,35 +118,51 @@ impl Disk {
         self.known().is_damage() || self.listed.is_some_and(|l| l.counts.any())
     }
 
-    /// Its lines on the screen. Of a disk that cannot be reached that no damage is known, or that
-    /// reads failed, says nothing more.
-    fn lines(&self) -> Vec<String> {
-        let (access, reached) = match &self.access {
-            Access::Open => ("open, read-only".to_string(), true),
-            Access::Locked => (crate::registry::LOCKED.to_string(), true),
-            Access::Gone(why) => (format!("gone: {why}"), false),
-            Access::Closed => ("closed".to_string(), false),
-            Access::Superseded => (SUPERSEDED.to_string(), false),
-            Access::CannotOpen(why) => (format!("cannot be opened: {why}"), false),
-        };
-        let mut lines = vec![format!(
-            "{} ({}) on {}: {access}",
-            self.title, self.root_id, self.device
-        )];
-        let state = self.known();
-        if self.access == Access::Superseded {
-            lines.extend(state.is_damage().then(|| DAMAGE_THEN.to_string()));
-        } else if reached || !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread) {
-            lines.push(state.text().to_string());
+    pub(crate) fn access_text(&self) -> String {
+        match &self.access {
+            Access::Open => texts::OPEN.to_string(),
+            Access::Locked => texts::LOCKED.to_string(),
+            Access::Gone(why) => texts::gone(why),
+            Access::Closed => texts::CLOSED.to_string(),
+            Access::Superseded => texts::SUPERSEDED.to_string(),
+            Access::CannotOpen(why) => texts::cannot_be_opened(why),
         }
-        lines.extend(self.listed.and_then(|l| l.counts.line()));
+    }
+
+    /// What is said of its state. Of a disk that cannot be reached that no damage is known, or that reads
+    /// failed, says nothing more.
+    pub(crate) fn state_text(&self) -> Option<&'static str> {
+        let state = self.known();
+        let reached = matches!(self.access, Access::Open | Access::Locked);
+        if self.access == Access::Superseded {
+            state.is_damage().then_some(texts::DAMAGE_THEN)
+        } else {
+            let more = !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread);
+            (reached || more).then(|| state.text())
+        }
+    }
+
+    /// The note on how it was removed, of a disk that is there.
+    pub(crate) fn note(&self) -> Option<&'static str> {
         let past = matches!(
             self.access,
             Access::Gone(_) | Access::Closed | Access::Superseded
         );
-        if self.not_removed_safely && !past {
-            lines.push("This stick was not removed safely.".to_string());
-        }
+        (self.not_removed_safely && !past).then_some(texts::NOT_REMOVED_SAFELY)
+    }
+
+    /// Its lines in a text.
+    fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "{} ({}) on {}: {}",
+            self.title,
+            self.root_id,
+            self.device,
+            self.access_text()
+        )];
+        lines.extend(self.state_text().map(String::from));
+        lines.extend(self.listed.and_then(|l| l.counts.line()));
+        lines.extend(self.note().map(String::from));
         lines
     }
 }
@@ -191,18 +199,14 @@ impl Snapshot {
         self.lines().join("\n")
     }
 
-    pub(crate) fn lines(&self) -> Vec<String> {
-        let mut lines: Vec<String> = self.stopped.iter().cloned().collect();
-        lines.extend(
-            self.opening
-                .iter()
-                .map(|device| format!("Opening {device} ...")),
-        );
-        lines.extend(self.disks.iter().flat_map(Disk::lines));
-        if lines.is_empty() {
-            lines
-                .push("No bcachefs disk is open. Plug in a USB disk and allow access.".to_string());
-        }
+    /// Whether no disk is connected or being opened, and one could be.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.stopped.is_none() && self.opening.is_empty() && self.disks.is_empty()
+    }
+
+    /// The disks of which something is to be told though they are not open: those closed, then the one that
+    /// could not be opened.
+    pub(crate) fn others(&self) -> Vec<Disk> {
         // The disk that could not be opened again is not also one that was closed: once, with its list.
         let failed = match &self.failure {
             Some(Failure::Disk(disk)) => disk.listed.map(|l| l.list),
@@ -210,21 +214,37 @@ impl Snapshot {
         };
         let is_failed = |disk: &&Disk| failed.is_some() && disk.listed.map(|l| l.list) == failed;
         let closed = self.closed.iter().filter(|disk| disk.has_losses());
-        lines.extend(closed.filter(|d| !is_failed(d)).flat_map(Disk::lines));
-        match &self.failure {
-            Some(Failure::Disk(disk)) => {
-                // The list may have grown since.
-                let now = self.closed.iter().find(is_failed);
-                let listed = now.map_or(disk.listed, |disk| disk.listed);
-                let disk = Disk {
-                    listed,
-                    ..disk.clone()
-                };
-                lines.extend(disk.lines());
-            }
-            Some(Failure::Other(e)) => lines.push(format!("Last failure: {e}")),
-            None => {}
+        let mut others: Vec<Disk> = closed.filter(|d| !is_failed(d)).cloned().collect();
+        if let Some(Failure::Disk(disk)) = &self.failure {
+            // The list may have grown since.
+            let now = self.closed.iter().find(is_failed);
+            let listed = now.map_or(disk.listed, |disk| disk.listed);
+            others.push(Disk {
+                listed,
+                ..disk.clone()
+            });
         }
+        others
+    }
+
+    /// Why the last open failed, if that was no disk with bcachefs.
+    pub(crate) fn other_failure(&self) -> Option<&str> {
+        match &self.failure {
+            Some(Failure::Other(e)) => Some(e),
+            Some(Failure::Disk(_)) | None => None,
+        }
+    }
+
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.stopped.iter().cloned().collect();
+        lines.extend(self.opening.iter().map(|device| texts::opening(device)));
+        lines.extend(self.disks.iter().flat_map(Disk::lines));
+        if self.is_idle() {
+            lines.push(texts::NO_DISK.to_string());
+        }
+        lines.extend(self.others().iter().flat_map(Disk::lines));
+        let failure = self.other_failure();
+        lines.extend(failure.map(|e| format!("{}: {e}", texts::LAST_FAILURE)));
         lines
     }
 }
@@ -426,8 +446,8 @@ mod tests {
         for (state, then) in STATES.into_iter().map(|s| (s, s.is_damage())) {
             let mut was = disk(Access::Superseded, state, true);
             was.listed = listed(1, 0, None);
-            let mut want = vec![format!("t (id) on d: {SUPERSEDED}")];
-            want.extend(then.then(|| DAMAGE_THEN.to_string()));
+            let mut want = vec![format!("t (id) on d: {}", texts::SUPERSEDED)];
+            want.extend(then.then(|| texts::DAMAGE_THEN.to_string()));
             want.push("So far: 1 file damaged.".into());
             assert_eq!(was.lines(), want, "{state:?}");
         }

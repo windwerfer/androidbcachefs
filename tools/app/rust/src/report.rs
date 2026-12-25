@@ -39,6 +39,7 @@ pub(crate) fn text(form: Form, shown: &Snapshot, log: &Kept) -> String {
     let mut lines = vec![title.to_string(), String::new()];
     lines.extend(holds(form, log));
     lines.push(String::new());
+    lines.push(format!("Made: {}", utc(now())));
     lines.extend(about(property));
     lines.extend([String::new(), "Disks".to_string()]);
     lines.extend(disks(shown));
@@ -122,6 +123,11 @@ fn log_lines(form: Form, log: &Kept) -> Vec<String> {
     lines
 }
 
+/// What the app and the system are, for the screen.
+pub(crate) fn versions() -> Vec<String> {
+    about(property)
+}
+
 /// What the app is, and what the system is as far as the system property @of tells.
 fn about(of: impl Fn(&std::ffi::CStr) -> Option<String>) -> Vec<String> {
     let kind = if cfg!(feature = "debug-image") {
@@ -132,7 +138,6 @@ fn about(of: impl Fn(&std::ffi::CStr) -> Option<String>) -> Vec<String> {
     let engine = UPSTREAM.lines().find_map(|l| l.strip_prefix("sha="));
     let or_unknown = |value: Option<String>| value.map_or("not known".into(), |v| one_line(&v));
     vec![
-        format!("Made: {}", utc(now())),
         format!(
             "App: library {}, {kind} build of commit {}",
             env!("CARGO_PKG_VERSION"),
@@ -337,12 +342,13 @@ mod tests {
             _ => None,
         };
         let lines = about(system);
-        assert!(lines[0].starts_with("Made: 2"), "{lines:?}");
-        assert!(lines[1].starts_with("App: library 0."), "{lines:?}");
-        let engine = lines[2].split(' ').nth(2).expect("a commit");
+        assert!(lines[0].starts_with("App: library 0."), "{lines:?}");
+        let engine = lines[1].split(' ').nth(2).expect("a commit");
         let hex = engine.chars().all(|c| c.is_ascii_hexdigit());
         assert!(engine.len() == 40 && hex, "{lines:?}");
-        assert_eq!(lines[3], "Android: 16, API 36");
-        assert_eq!(lines[4], "Device: not known TB\u{fffd}336FU");
+        assert_eq!(lines[2], "Android: 16, API 36");
+        assert_eq!(lines[3], "Device: not known TB\u{fffd}336FU");
+        let report = text(Form::Default, &Snapshot::default(), &Kept::new());
+        assert!(report.contains("\nMade: 2"), "{report}");
     }
 }

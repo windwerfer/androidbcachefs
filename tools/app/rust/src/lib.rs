@@ -16,4 +16,5 @@ mod registry;
 pub mod report;
 pub mod resolve;
 pub mod rows;
+pub mod screen;
 pub mod state;
