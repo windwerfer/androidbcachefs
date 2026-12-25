@@ -84,7 +84,7 @@ class. No release build may open an image file through the boundary.
 
 ## Threading
 
-- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9), but for `DiskService.front`, which waits for nothing.
+- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9).
 - **The calls of `UiView`** run on its render thread and wait for no engine call: a frame shows a copy of what the app last knew.
 - Rust may run threads of its own (the engine does); they never call into Java. `UsbVolumes.worse` and `DiskService.notice` each wait on a Java thread of their own instead.
 - **All engine work runs on one native thread that never exits.** The engine's set-up registers its thread with RCU for the life of the
@@ -130,7 +130,7 @@ JNI layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it o
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-25 | a notification for the connected stick and its service (owner, 2026-12-22, Q6), and one that leads to the warning (owner, 2026-12-24; plan-damage D9) | *What crosses*, *The calls*, *Threading*: `DiskService.notice`, `front`, the one call on the main thread, `answered`; the question for a permission |
+| 2026-12-25 | a notification for the connected stick and its service (owner, 2026-12-22, Q6), and one that leads to the warning (owner, 2026-12-24; plan-damage D9) | *What crosses*, *The calls*, *Threading*: `DiskService.notice`, `front`, `answered`; the question for a permission |
 | 2026-12-25 | rescue on request (owner, 2026-12-23, R4 and R6; plan-damage D8) | *What crosses*, *The calls*: `UsbVolumes.worse` also tells of the rescue place; no new call |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *What crosses*: a listing's warning; *The calls*, *Threading*: `UsbVolumes.worse` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet; *The calls*: `UsbVolumes.filesDir` |

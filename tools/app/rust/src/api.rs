@@ -324,7 +324,7 @@ pub fn wait_for_notice(limit: Option<Duration>) -> Option<Notice> {
 
 /// Whether the app's own screen is @in_front: a refused file has its warning there, and no notification. Once
 /// it is, the notification of the disks is given again, as Android may have refused it before. Waits
-/// for nothing, so that the main thread may call it.
+/// for no engine call.
 pub fn front(in_front: bool) {
     let refused = shown().refused;
     notices().front(in_front, refused);
