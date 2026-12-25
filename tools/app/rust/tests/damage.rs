@@ -2923,10 +2923,8 @@ fn check_rescue_by_hand(image: &Path, patches: Vec<Patch>, file: &str) {
     let mut app = ByHand::new();
     assert!(!app.text().contains(texts::NOT_WHOLE_IS));
     let e = shown.read(file).unwrap_err();
-    assert!(
-        e.rescuable() && e.msg.ends_with(texts::APP_TELLS_MORE),
-        "{e}"
-    );
+    // Of a read, whose message no other app gets: it does not name ours.
+    assert!(e.rescuable(), "{e}");
     let text = app.text();
     assert!(text.contains(texts::NOT_WHOLE_RESCUE), "{text}");
     let on = || api::snapshot().rescues[0].on;
@@ -3047,6 +3045,12 @@ fn check_rescued(
     shown.list(&shown.top()).unwrap();
     assert_eq!(shown.read(file).unwrap_err().kind, Kind::Damaged);
     assert_eq!(shown.missing(PATH), None);
+    if no_trace {
+        // The inode's sum tells it, so it does not open.
+        let e = api::open(file.into(), "r").unwrap_err();
+        let tells = e.msg.ends_with(texts::APP_TELLS_MORE);
+        assert!(e.rescuable() && tells, "{e}");
+    }
     let top = shown.rescue_top();
     let not_there = |id: &str| {
         assert_eq!(shown.list(id).unwrap_err().kind, Kind::NotFound);
@@ -3054,7 +3058,7 @@ fn check_rescued(
         assert!(!api::is_child(id.into(), id.into()).unwrap());
     };
     not_there(&top);
-    assert_eq!(roots(), [shown.root.clone()]);
+    assert_eq!(roots(), std::slice::from_ref(&shown.root));
 
     shown.set_rescue(on);
     assert_eq!(
@@ -3085,7 +3089,7 @@ fn check_rescued(
         "only zeroes are not its own"
     );
     let missing = shown.missing(PATH).expect("a number");
-    let (first, last) = (differ().next().unwrap(), differ().last().unwrap());
+    let (first, last) = (differ().next().unwrap(), differ().next_back().unwrap());
     // What is lost is lost by the sector, and no sector of the file is zeroes.
     let lost_until = |end: usize| {
         let sectors: BTreeSet<usize> = differ().map(|at| at / SECTOR).collect();
@@ -3147,7 +3151,11 @@ fn check_rescued(
     assert_eq!(e.kind, Kind::Gone);
     api::release(kept.handle).unwrap();
     let again = Shown::open(image, Faults::default());
-    assert_eq!(roots(), [again.root.clone()], "off after a close");
+    assert_eq!(
+        roots(),
+        std::slice::from_ref(&again.root),
+        "off after a close"
+    );
     assert_eq!(again.list(&top).unwrap_err().kind, Kind::NotFound);
     again.close();
 }

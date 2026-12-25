@@ -15,7 +15,7 @@ const SMALL: Vec2 = vec2(320.0, 480.0);
 const PHONE: Vec2 = vec2(360.0, 740.0);
 const TABLET: Vec2 = vec2(1280.0, 800.0);
 /// So high that nothing has to be scrolled to.
-const HIGH: f32 = 40_000.0;
+const HIGH: f32 = 60_000.0;
 
 /// Screens on a device, with what they show.
 struct Test {

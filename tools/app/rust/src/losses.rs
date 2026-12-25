@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn a_rescued_file_with_gaps_comes_before_what_was_skipped_and_keeps_its_number() {
         let (mut lists, id) = one();
-        let missing = |bytes, more| {
+        let missing = |bytes, more: bool| {
             let whole = !more;
             Some(Missing { bytes, more, whole })
         };
