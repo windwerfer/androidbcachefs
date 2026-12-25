@@ -101,7 +101,7 @@ pub const FOLDER: &str = "folder";
 pub const IS_DAMAGED: &str = "damaged";
 pub const IS_UNVERIFIED: &str = "cannot be verified";
 /// Of a file that the setting [`UNVERIFIED_TOO`] does not open.
-pub const IS_UNCHECKED: &str = "cannot be verified, parts may be missing: it never opens";
+pub const IS_UNCHECKED: &str = "cannot be verified, parts may be missing: it does not open";
 pub const IS_NOT_READ: &str = "not completely read";
 pub const MAY_MISS_ENTRIES: &str = "may miss entries";
 
