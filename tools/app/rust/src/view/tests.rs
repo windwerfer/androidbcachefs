@@ -179,6 +179,13 @@ impl Seen {
         self.device.frame(events, &mut draw)
     }
 
+    /// As the app does at the start: without it the first drag does not scroll.
+    fn touch_screen(&mut self) {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.frame(vec![input::touch_screen()], &mut draw);
+    }
+
     fn settle(&mut self) -> Frame {
         let (screens, shown) = (&mut self.screens, &self.shown);
         let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
@@ -306,14 +313,37 @@ fn what_makes_no_sense_is_no_touch() {
 }
 
 #[test]
+fn a_slow_tap_and_one_that_moves_a_little_press() {
+    // Also where a finger that moves scrolls.
+    for shown in [Seen::new("open").shown, samples::many()] {
+        let mut seen = Seen::of(shown);
+        let at = seen.place(texts::OPEN_FILES).center();
+        seen.touch_screen();
+        assert_eq!(seen.frame(&[(DOWN, at)]).action, None);
+        // Two seconds.
+        for _ in 0..40 {
+            assert_eq!(seen.frame(&[]).action, None);
+        }
+        let action = seen.frame(&[(UP, at)]).action;
+        assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+
+        let at = seen.place(texts::OPEN_FILES).center();
+        // Seven points.
+        let end = at + vec2(3.0, -6.3);
+        seen.frame(&[(DOWN, at)]);
+        assert_eq!(seen.frame(&[(MOVE, at + vec2(1.0, -3.0))]).action, None);
+        assert_eq!(seen.frame(&[(MOVE, end)]).action, None);
+        let action = seen.frame(&[(UP, end)]).action;
+        assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+    }
+}
+
+#[test]
 fn a_finger_that_moves_scrolls_and_presses_nothing() {
     let mut seen = Seen::of(samples::many());
     let before = seen.place(texts::OPEN_FILES);
     let mut at = before.center();
-    let (screens, shown) = (&mut seen.screens, &seen.shown);
-    let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
-    // As the app does at the start: without it the first drag does not scroll.
-    seen.device.frame(vec![input::touch_screen()], &mut draw);
+    seen.touch_screen();
     seen.frame(&[(DOWN, at)]);
     for _ in 0..10 {
         at.y -= 20.0;
@@ -367,7 +397,8 @@ fn a_frame_that_egui_wants_later_comes() {
     test.touch(DOWN, at);
     test.settle();
     let canvas = test.view.canvas.as_ref().expect("created");
-    assert!(canvas.again < test.now + 2.0, "{}", canvas.again);
+    let left = canvas.again - test.now;
+    assert!(left > 0.0 && left < 60.0, "{left}");
 }
 
 #[test]
@@ -396,8 +427,6 @@ fn a_new_context_gets_all_letters_and_the_screen_goes_on() {
     test.view
         .created(Box::new(Fake(Arc::clone(&told))), FONT.to_vec());
     test.told = told;
-    let events = &test.view.events;
-    assert_eq!(*events, [input::touch_screen()], "none of the lost surface");
     assert_eq!(test.due(), Next::Draw);
     test.draw().expect("drawn");
     assert_eq!(test.letters(), 1, "in the first frame");
@@ -406,6 +435,46 @@ fn a_new_context_gets_all_letters_and_the_screen_goes_on() {
     test.settle();
     assert!(test.view.screen.back(), "the settings are still open");
     assert!(!test.view.screen.back());
+}
+
+#[test]
+fn a_touch_that_came_before_the_new_context_is_not_lost() {
+    let mut test = Test::new();
+    test.snapshot = open_disk();
+    test.settle();
+    let mut places = (1..20).map(|y| pos2(180.0, 37.0 * y as f32));
+    let at = places.find(|at| {
+        test.view.screen.back();
+        test.tap(*at);
+        test.view.waiting.take().is_some()
+    });
+    let at = at.expect("a button");
+    // Down, or down and up, when the surface is made anew.
+    for up_before in [false, true] {
+        test.touch(DOWN, at);
+        if up_before {
+            test.touch(UP, at);
+        }
+        test.view
+            .created(Box::new(Fake(Arc::clone(&test.told))), FONT.to_vec());
+        assert_eq!(test.draw(), Ok(Next::Draw), "the touch waits");
+        test.draw().expect("drawn");
+        if !up_before {
+            test.touch(UP, at);
+        }
+        test.settle();
+        assert!(test.view.waiting.take().is_some(), "{up_before}");
+    }
+    // One that the lost context saw begin presses nothing, and the next one does.
+    test.touch(DOWN, at);
+    test.draw().expect("drawn");
+    test.view
+        .created(Box::new(Fake(Arc::clone(&test.told))), FONT.to_vec());
+    test.touch(UP, at);
+    test.settle();
+    assert_eq!(test.view.waiting.take(), None);
+    test.tap(at);
+    assert!(test.view.waiting.take().is_some());
 }
 
 #[test]
@@ -436,6 +505,8 @@ fn a_frame_that_failed_is_drawn_again_with_all_letters_and_three_are_the_end() {
     let letters = test.letters();
     test.draw().expect("drawn");
     assert_eq!(test.letters(), letters + 1);
+    let canvas = test.view.canvas.as_ref().expect("created");
+    assert!(canvas.ctx.input(|i| i.has_touch_screen()), "a drag scrolls");
     test.settle();
     test.told.fail.store(BAD_FRAMES, Ordering::SeqCst);
     for _ in 1..BAD_FRAMES {

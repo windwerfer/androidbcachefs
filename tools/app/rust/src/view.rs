@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The screens on Android's surface (plan-goal6 S5): what `UiView.java` calls, frame by frame, on its
-//! render thread (jni-boundary.md, *The screen*). A frame is made of the newest snapshot and waits for
-//! no engine call. The app's one [`Ui`] outlives every Activity, surface and OpenGL context. If drawing
+//! render thread (jni-boundary.md, *The calls* and *Threading*). A frame is made of the newest snapshot
+//! and waits for no engine call. The app's one [`Ui`] outlives every Activity, surface and OpenGL context. If drawing
 //! fails or panics it is over until the process ends: Java shows the plain text instead, and the
 //! engine goes on.
 
@@ -81,7 +81,7 @@ struct View {
     screen: Screen,
     window: Window,
     finger: Finger,
-    /// Since the last frame.
+    /// Not given to egui yet.
     events: Vec<Event>,
     started: Instant,
     canvas: Option<Canvas>,
@@ -92,6 +92,8 @@ struct View {
 /// What belongs to one OpenGL context.
 struct Canvas {
     ctx: Context,
+    /// Whether nothing was drawn with @ctx yet.
+    fresh: bool,
     font: Vec<u8>,
     painter: Box<dyn Paint>,
     /// The render thread, whose context it is: an earlier view may draw once more on its own.
@@ -137,13 +139,12 @@ impl View {
     }
 
     /// Everything of the OpenGL context before is gone; @painter is for the new one, which belongs
-    /// to this thread.
+    /// to this thread. A touch that no frame has seen yet stays.
     fn created(&mut self, painter: Box<dyn Paint>, font: Vec<u8>) {
         let ctx = context(&font, self.canvas.as_ref().map(|canvas| &canvas.ctx));
-        self.finger = Finger::default();
-        self.events = vec![input::touch_screen()];
         self.canvas = Some(Canvas {
             ctx,
+            fresh: true,
             font,
             painter,
             thread: thread::current().id(),
@@ -172,6 +173,12 @@ impl View {
         let (Some(canvas), Some(size)) = (canvas, input::pixels(size)) else {
             return Ok(Next::Ask(LOOK_EVERY));
         };
+        // egui finds what is touched by the frame before: a new context gets the touches with its second.
+        let events = if std::mem::take(&mut canvas.fresh) {
+            vec![input::touch_screen()]
+        } else {
+            std::mem::take(&mut self.events)
+        };
         let mut input = RawInput {
             // egui draws on all of it: what is left out is what the system's bars cover.
             screen_rect: Some(self.window.area(size)),
@@ -183,7 +190,7 @@ impl View {
                 Theme::Light
             }),
             focused: true,
-            events: std::mem::take(&mut self.events),
+            events,
             ..RawInput::default()
         };
         let root = ViewportInfo {
@@ -200,6 +207,9 @@ impl View {
             self.waiting = Some(action);
         }
         canvas.paint(now, size, output)?;
+        if !self.events.is_empty() {
+            return Ok(Next::Draw);
+        }
         Ok(canvas.next(now))
     }
 
@@ -243,6 +253,7 @@ impl Canvas {
         );
         // It may be letters that did not arrive: all of them are sent again.
         self.ctx = context(&self.font, Some(&self.ctx));
+        self.fresh = true;
         self.again = now;
         Ok(())
     }
@@ -299,8 +310,8 @@ impl Ui {
                 State::NotYet | State::Over => Ok(None),
             }
         }));
-        // The text of a panic can hold what is on the screen, names of files too; the log has where
-        // it was, and Rust's own message goes to stderr.
+        // The text of a panic can hold what is on the screen, names of files too: `caught_apart` puts it
+        // where it may be, and this line has where it was.
         let done = done.unwrap_or_else(|panic| Err(panic.unnamed()));
         done.unwrap_or_else(|why| {
             *state = State::Over;
