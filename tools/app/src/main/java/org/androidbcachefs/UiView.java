@@ -54,6 +54,8 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     UiView(MainActivity owner) {
         super(owner);
         this.owner = owner;
+        // No press through the window of another app that lies over this one.
+        setFilterTouchesWhenObscured(true);
         setEGLContextClientVersion(2);
         setPreserveEGLContextOnPause(true);
         setRenderer(this);

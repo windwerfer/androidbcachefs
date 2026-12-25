@@ -3,9 +3,7 @@ package org.androidbcachefs;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
@@ -121,7 +119,8 @@ public final class MainActivity extends Activity {
      */
     void act(String[] action) {
         boolean taken = switch (action[0]) {
-            case "files" -> browse(action[2], action[3]);
+            case "files" -> start(new Intent(Intent.ACTION_VIEW).setDataAndType(
+                    DocumentsContract.buildRootUri(Provider.AUTHORITY, action[2]), ROOT_TYPE));
             case "share" -> start(Intent.createChooser(new Intent(Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(Intent.EXTRA_TEXT, action[2]), null));
             default -> false;
@@ -131,25 +130,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** The root in the system's file browser, else its top folder in any app that shows folders. */
-    private boolean browse(String rootId, String documentId) {
-        return show(DocumentsContract.buildRootUri(Provider.AUTHORITY, rootId), ROOT_TYPE)
-                || show(DocumentsContract.buildDocumentUri(Provider.AUTHORITY, documentId),
-                        DocumentsContract.Document.MIME_TYPE_DIR);
-    }
-
-    private boolean show(Uri uri, String type) {
-        return start(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-    }
-
-    /** Whether an app took intent. */
+    /** Whether an app took intent: there may be none, or none that lets us, or intent is too large. */
     private boolean start(Intent intent) {
         try {
             startActivity(intent);
             return true;
-        } catch (ActivityNotFoundException | SecurityException e) {
-            Log.w("abfs", "no app for " + intent.getAction(), e);
+        } catch (RuntimeException e) {
+            Log.w("abfs", "no app took " + intent.getAction(), e);
             return false;
         }
     }

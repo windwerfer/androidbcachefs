@@ -33,7 +33,7 @@ From Rust to Java:
 | File data | bytes copied into a buffer Java owns |
 | Whether a document is below another | a boolean |
 | When the screen is drawn next | a `long`: 0 at once, above 0 ask again in so many milliseconds, below 0 never: show the text instead |
-| What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id and its document id, for the file browser; `share`: the report; `say`: nothing) |
+| What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id, for the file browser; `share`: the report) |
 | An error | see *Errors* |
 
 Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared mutable state. Adding a kind of call is a

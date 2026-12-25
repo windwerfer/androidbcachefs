@@ -24,7 +24,6 @@ use abfs_ui::egui::{
 use abfs_ui::{Action, look, texts};
 
 use crate::api;
-use crate::id::{DocId, parse_uuid};
 use crate::losses::Part;
 use crate::screen::Screen;
 use crate::state::Snapshot;
@@ -87,7 +86,7 @@ struct View {
     started: Instant,
     canvas: Option<Canvas>,
     /// What Java has to do for the user, not fetched yet.
-    waiting: Option<Vec<String>>,
+    waiting: Option<[String; 3]>,
 }
 
 /// What belongs to one OpenGL context.
@@ -271,26 +270,18 @@ impl Canvas {
 
 /// What Java does for @action, asked for on a screen of @snapshot: its kind, what to tell the user if no
 /// app takes it, and what it is about. None if the app itself did it. The kinds are
-/// - `files`: the root with this id opened in the system's file browser; and the id of its document;
-/// - `share`: this text given to an app of the user's choice;
-/// - `say`: nothing but tell the user.
-fn for_java(action: Action, snapshot: &Snapshot) -> Option<Vec<String>> {
+/// - `files`: the root with this id opened in the system's file browser;
+/// - `share`: this text given to an app of the user's choice.
+fn for_java(action: Action, snapshot: &Snapshot) -> Option<[String; 3]> {
     match action {
         Action::OpenFiles(root) => {
             let disk = snapshot.disks.iter().find(|disk| disk.root_id == root);
             let name = disk.map_or_else(|| root.clone(), |disk| one_line(&disk.title));
-            let otherwise = texts::open_yourself(&name);
-            Some(match parse_uuid(&root) {
-                Some(uuid) => {
-                    let document = DocId::of_root(uuid).to_string();
-                    vec!["files".into(), otherwise, root, document]
-                }
-                None => vec!["say".into(), otherwise],
-            })
+            Some(["files".into(), texts::open_yourself(&name), root])
         }
         Action::Share(form) => {
             let report = api::report_to_share(form.into());
-            Some(vec!["share".into(), texts::NOT_SHARED.into(), report])
+            Some(["share".into(), texts::NOT_SHARED.into(), report])
         }
         Action::SetUnverifiedToo(_) | Action::SetAppearance(_) | Action::CloseWarning => None,
     }
@@ -383,7 +374,7 @@ impl Ui {
     }
 
     /// What Java has to do for the user, once ([`for_java`]).
-    pub fn action(&self) -> Option<Vec<String>> {
+    pub fn action(&self) -> Option<[String; 3]> {
         self.with(|view| Ok(view.waiting.take())).flatten()
     }
 }

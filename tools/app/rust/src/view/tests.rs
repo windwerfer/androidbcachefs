@@ -129,12 +129,10 @@ impl Test {
     }
 }
 
-const ROOT: &str = "8a3c1e52-6b0d-4c3f-9f1e-0123456789ab";
-
 fn open_disk() -> Snapshot {
     Snapshot {
         disks: vec![Disk {
-            root_id: ROOT.into(),
+            root_id: "id".into(),
             title: "Backup".into(),
             device: "usb:1".into(),
             access: Access::Open,
@@ -530,10 +528,9 @@ fn a_pressed_button_is_told_to_java_once() {
     let files = [
         "files".to_string(),
         "Open the Files app and choose Backup in its side menu.".into(),
-        ROOT.into(),
-        format!("{ROOT}:1:4096"),
+        "id".into(),
     ];
-    assert_eq!(test.view.waiting.take().as_deref(), Some(&files[..]));
+    assert_eq!(test.view.waiting.take(), Some(files));
     test.settle();
     assert_eq!(test.view.waiting, None, "once");
 }
@@ -545,9 +542,9 @@ fn java_gets_what_it_needs_for_each_action() {
     snapshot.disks[0].title = "a\u{202e}b".into();
     let open = |root: &str| for_java(Action::OpenFiles(root.into()), &snapshot).expect("for Java");
     let otherwise = texts::open_yourself("a\u{fffd}b");
-    assert_eq!(open(ROOT)[1], otherwise, "no control character");
-    // No root of ours: nothing is opened.
-    assert_eq!(open("id"), ["say", &texts::open_yourself("id")]);
+    assert_eq!(open("id")[1], otherwise, "no control character");
+    let gone = texts::open_yourself("other");
+    assert_eq!(open("other"), ["files", &gone, "other"]);
     for (form, title) in [
         (Form::Default, "androidbcachefs: report\n"),
         (Form::Full, "androidbcachefs: full report\n"),
@@ -555,7 +552,6 @@ fn java_gets_what_it_needs_for_each_action() {
         let share = for_java(Action::Share(form), &snapshot).expect("for Java");
         assert_eq!(share[..2], ["share", texts::NOT_SHARED]);
         assert!(share[2].starts_with(title), "{}", share[2]);
-        assert_eq!(share.len(), 3);
     }
     for own in [
         Action::CloseWarning,
