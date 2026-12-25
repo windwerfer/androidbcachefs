@@ -35,8 +35,7 @@ GitHub's `main` has everything up to S3 (code: f9e198e); GitHub's own checks pas
    with file paths may reach logcat in release builds; whether a btree node that arrives wrong once is read again (end of G38); the shared `questions.md`.
 
 ## Questions to the owner
-1. Before a screen offers "Open unverified files too": documents-provider.md, *Failure*, says a file that cannot be trusted is always refused; it
-   needs a sentence on the option. Recommended: yes, as the option is the owner's own decision (2026-12-23).
+None.
 
 Before the languages (English, German, Spanish) or the screen reader are built: tell the owner the approximate lines of code.
 

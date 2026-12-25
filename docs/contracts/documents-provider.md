@@ -70,6 +70,9 @@ use with the USB OTG MVP (roadmap goal 5).
   `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
   copy) or `Unread` (that metadata could not be read; the disk may be sound). A wrong checksum in the
   file's data is found only by reading it, and fails that read.
+  One exception, off unless the user has allowed it: with the option "Open unverified files too" a file refused as `Unverified` opens under
+  its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A read that fails is an error with
+  it too.
 - An entry whose row cannot be made because of damage or a failed read is left out of its folder's listing, and
   logged; the other entries are listed. A failure of the whole device fails the listing.
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
@@ -108,6 +111,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |
 | 2026-12-23 | a damaged folder opens (owner, 2026-12-22; review of plan-damage D2) | *Failure*: a bad entry does not fail its folder's listing |
 | 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Failure*: a file that cannot be trusted does not open; *Checks*: the damage test |
 | 2026-12-22 | factual correction | *Checks*: the script has a replug phase |

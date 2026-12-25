@@ -6,6 +6,22 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-24: unverified files open only when the user has allowed it, by a warning with a button
+
+Owner decision (Thomas, 2026-12-24), adds to "an option Open unverified files too" (2026-12-23):
+
+- **Without any setting the user can trust what opens.** Files that cannot be verified open only if the checkbox in the settings is set.
+- **The user need not search for it.** When such a file is refused, a warning says so, and one press there allows it.
+- **The warning tells the risk and how severe it is.** It helps to know that a file system like NTFS would not notice such an error at all;
+  it is bcachefs that makes it known.
+
+The text, written by the manager and approved by the owner the same day: "**This file could not be fully verified.** Part of the disk's index
+is damaged, so bcachefs can't confirm that this file is right. It is probably fine, but it may be wrong or out of date. Many file systems, NTFS
+for example, don't check file contents and would usually open it without telling you." Buttons: "Open such files anyway", "Cancel".
+
+Told to the owner with it: *damaged* files do not open this way, they are for the rescue. Inside another app we can show no window, so there
+the open fails and a notification leads to our screen with the warning; then the file is opened again.
+
 ## 2026-12-24: more than one cloud computer
 
 Owner decision (Thomas, 2026-12-24), adds to "a cloud environment for each project" (2026-12-22): this project may use two or three cloud
