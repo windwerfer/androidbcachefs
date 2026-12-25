@@ -1726,7 +1726,7 @@ mod tests {
 
     #[test]
     fn a_refused_open_is_listed_but_not_for_a_disk_that_is_gone() {
-        let (r, ..) = one_volume(false);
+        let (mut r, ..) = one_volume(false);
         let refuse = |inum, kind| {
             let e = AppError::new(kind, "failed");
             r.doubted(1, ino(inum), None, &e);
