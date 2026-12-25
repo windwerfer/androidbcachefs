@@ -221,3 +221,22 @@ pub fn with_list(shown: Shown, first: usize, total: usize) -> Shown {
         ..shown
     }
 }
+
+/// A report with lines made to break a layout, and as many of a log as fit in @bytes. No line is there
+/// twice, but the empty ones.
+pub fn report(bytes: usize) -> String {
+    let mut text = format!(
+        "androidbcachefs: report\n\nDisks\n{} ({UUID}) on {DEVICE}: open, read-only\n{}\n{}\n\nLog\n",
+        "W".repeat(1000),
+        "\u{fffd}".repeat(300),
+        "a\u{301}\u{fe0f}\u{200d}".repeat(150),
+    );
+    for i in 0.. {
+        let line = format!("2026-12-25T10:00:00.000Z W message {i}\n");
+        if text.len() + line.len() > bytes {
+            break;
+        }
+        text += &line;
+    }
+    text
+}

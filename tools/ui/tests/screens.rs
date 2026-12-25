@@ -64,6 +64,25 @@ impl Test {
         let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
         self.device.press(name, &mut draw)
     }
+
+    fn scroll(&mut self, by: f32) -> Frame {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.scroll(by, &mut draw)
+    }
+
+    /// The button to the report pressed, and @text shown as the app does it.
+    fn read(&mut self, form: Form, text: &str) {
+        assert_eq!(self.press(texts::READ), [Action::Read(form)]);
+        self.screens.read(form, text.into());
+    }
+}
+
+/// The lines of the report on the screen, without the empty ones.
+fn lines_of(frame: &Frame) -> Vec<&str> {
+    let texts = frame.texts.iter().map(|t| t.text.as_str());
+    let other = [texts::REPORT, texts::SHARE, texts::ABOUT_FULL];
+    texts.filter(|text| !other.contains(text)).collect()
 }
 
 /// @test for each size, look and size of text, all at the same time: a frame takes long in a debug
@@ -364,6 +383,100 @@ fn the_report_is_shared_without_the_engines_messages_unless_asked_for() {
             "{at}"
         );
     });
+}
+
+#[test]
+fn the_report_is_read_as_it_is_shared() {
+    let text = samples::report(8 << 10);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    on_every_device(&state("damage-found"), true, |mut test, at| {
+        test.press(texts::SETTINGS);
+        for form in [Form::Default, Form::Full] {
+            if form == Form::Full {
+                test.press(texts::REPORT_FULL);
+            }
+            test.read(form, &text);
+            let frame = test.settle();
+            check_layout(&frame, test.device.ctx.content_rect().width(), at);
+            assert_eq!(lines_of(&frame), lines, "{at}");
+            assert_eq!(names(&frame), [texts::BACK, texts::SHARE], "{at}");
+            let top = |text: &str| {
+                let one = frame.texts.iter().find(|t| t.text == text);
+                one.map(|t| t.rect.top())
+            };
+            let warning = top(texts::ABOUT_FULL);
+            assert_eq!(warning.is_some(), form == Form::Full, "{at}");
+            assert!(
+                warning.is_none_or(|top_of| Some(top_of) < top(lines[0])),
+                "{at}"
+            );
+            let shared = [Action::ShareText(text.as_str().into())];
+            assert_eq!(test.press(texts::SHARE), shared, "{at}");
+            assert_eq!(test.press(texts::BACK), [], "{at}");
+        }
+    });
+}
+
+#[test]
+fn the_longest_report_draws_only_what_is_on_the_screen() {
+    /// The size of the letters, in points: no line is lower.
+    const LETTERS: f32 = 13.0;
+    let text = samples::report(96 << 10);
+    assert!(text.lines().count() > 2000);
+    let last = text.lines().next_back().expect("a line");
+    on_every_device(&state("no-disk"), false, |mut test, at| {
+        test.press(texts::SETTINGS);
+        test.read(Form::Default, &text);
+        let height = test.device.ctx.content_rect().height();
+        // With one cut off at each end, the title and the button.
+        let most = (height / (LETTERS * test.shown.text_scale)) as usize + 4;
+        let few = |frame: &Frame| {
+            let painted = frame.texts.len();
+            assert!(painted > 2 && painted <= most, "{at}: {painted} of {most}");
+        };
+        test.frame(Vec::new());
+        for _ in 0..30 {
+            few(&test.frame(Vec::new()));
+        }
+        assert!(begins_with(&test.settle(), "androidbcachefs: report"));
+        let middle = test.scroll(-20_000.0);
+        few(&middle);
+        assert!(!middle.has_text(last), "{at}");
+        let end = test.scroll(-1_000_000.0);
+        few(&end);
+        assert!(end.has_text(last), "{at}: {}", end.text());
+    });
+}
+
+#[test]
+fn back_from_the_report_leads_to_where_it_was_opened() {
+    let text = samples::report(8 << 10);
+    let mut test = Test::new(SMALL, Theme::Light, state("no-disk"));
+    test.shown.text_scale = 2.0;
+    test.press(texts::SETTINGS);
+    test.press(texts::REPORT_FULL);
+    let place = test.scroll_to(texts::READ);
+    for by_arrow in [true, false] {
+        test.read(Form::Full, &text);
+        let frame = test.settle();
+        assert!(begins_with(&frame, texts::ABOUT_FULL), "{}", frame.text());
+        let frame = test.scroll(-1000.0);
+        assert!(!begins_with(&frame, texts::ABOUT_FULL), "it scrolled");
+        // A warning comes over it and goes.
+        test.screens.resumed();
+        test.screens.warn_unverified(Warning::Unverified);
+        assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        assert_eq!(lines_of(&test.settle()), lines_of(&frame));
+        if by_arrow {
+            assert_eq!(test.press(texts::BACK), []);
+        } else {
+            assert!(test.screens.back());
+        }
+        let read = test.settle().control(texts::READ).map(|c| c.rect.center());
+        assert_eq!(read, Some(place), "the settings, where they were");
+    }
+    assert!(test.screens.back(), "the settings");
+    assert!(!test.screens.back());
 }
 
 #[test]

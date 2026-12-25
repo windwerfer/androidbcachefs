@@ -509,7 +509,7 @@ Withdrawn: it concerned tooling outside this repository.
   the app. And a view whose OpenGL context is not the newest one draws nothing, but `GLSurfaceView` still shows its buffer, whatever is in
   it. Neither was seen; both found by reading (review of S5).
 - **Actions, built and never seen on a device:** whether the tablet's Files app opens at the disk; the share sheet, and whether each app
-  takes a report of 96 KiB.
+  takes a report of 96 KiB. How long a frame of the longest report takes on a device is not measured.
 - **The warning about unverified files waits in our app:** nothing brings the user there but the message of the failed open, and the other
   app may not show that. The notification that leads to it is decided (2026-12-22 Q6, 2026-12-24) and not part of S6: it comes with
   plan-damage D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
@@ -524,6 +524,8 @@ Withdrawn: it concerned tooling outside this repository.
   the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4); it reads the
   status text for the whole view, as it was when a disk was last opened, refused or closed or the app came to the front.
 - **The licences' own texts** are not in the app, only the names of the parts and their licences.
-- **The report** cannot be read on the screen before it is shared, though its warning asks for that.
+- **The report on a page** (decision of 2026-12-25, `tools/ui/src/report.rs`): written, not yet compiled or run. No search in it, by the
+  decision. If the width changes while it is read, by turning the device, its lines are measured anew and the place is lost: it begins
+  near its top. The button "Share the report" in the settings is still there and shares a new report that nobody has read.
 - **News** of a disk is seen within half a second, not at once: the screen at rest looks for it, as Rust does not call Java.
 - **The tests' font** is Ubuntu Light: widths on a device differ, and nothing was measured there.

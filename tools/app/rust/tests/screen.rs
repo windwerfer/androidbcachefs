@@ -634,6 +634,55 @@ fn a_disk_that_goes_while_the_warning_is_shown_changes_the_screen_behind_it() {
 }
 
 #[test]
+fn the_report_that_is_shared_is_the_one_that_was_read() {
+    use abfs_android_glue::{Priority, log};
+    /// The report on the screen as it is shared, held against what is shown.
+    fn shared(test: &mut Test) -> String {
+        let frame = test.settle();
+        let other = [texts::REPORT, texts::SHARE, texts::ABOUT_FULL];
+        let shown = frame.texts.iter().map(|t| t.text.as_str());
+        let shown: Vec<&str> = shown.filter(|t| !other.contains(t)).collect();
+        let asked = test.press(texts::SHARE);
+        let [Action::ShareText(text)] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        let lines = text.lines().filter(|line| !line.is_empty());
+        assert_eq!(shown, lines.collect::<Vec<_>>());
+        text.to_string()
+    }
+    let mut test = Test::new(Snapshot::default());
+    log(Priority::Info, "written before the report");
+    test.press(texts::SETTINGS);
+    for (form, asked, title) in [
+        (
+            texts::REPORT_DEFAULT,
+            abfs_ui::Form::Default,
+            "androidbcachefs: report\n",
+        ),
+        (
+            texts::REPORT_FULL,
+            abfs_ui::Form::Full,
+            "androidbcachefs: full report\n",
+        ),
+    ] {
+        test.press(form);
+        assert_eq!(test.press(texts::READ), [Action::Read(asked)]);
+        let later = format!("written while {title:?} was read");
+        log(Priority::Info, &later);
+        test.wait(1.0);
+        let text = shared(&mut test);
+        assert!(text.starts_with(title), "{text}");
+        assert!(text.contains("written before the report"), "{text}");
+        assert!(!text.contains(&later), "{text}");
+        test.press(texts::BACK);
+        // Opened again it is a new one.
+        test.press(texts::READ);
+        assert!(shared(&mut test).contains(&later));
+        test.press(texts::BACK);
+    }
+}
+
+#[test]
 fn the_form_of_the_report_is_the_one_chosen() {
     use abfs_app::report::Form;
     assert_eq!(Form::from(abfs_ui::Form::Default), Form::Default);

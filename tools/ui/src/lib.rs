@@ -7,15 +7,19 @@ mod list;
 pub mod look;
 mod model;
 mod parts;
+mod report;
 mod settings;
 mod status;
 pub mod texts;
 mod warning;
 
+use std::sync::Arc;
+
 pub use egui;
 use egui::{CentralPanel, Context, FullOutput, Panel, RawInput, ScrollArea, Ui};
 
 pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Shown, Warning, Weight};
+use report::Report;
 
 /// The most entries of a [`List`] on one page of it.
 pub const PAGE: usize = 50;
@@ -34,6 +38,10 @@ enum Page {
 pub struct Screens {
     page: Page,
     form: Form,
+    /// Shown over the page, which keeps its place.
+    report: Option<Report>,
+    /// How many reports were shown, as [`Self::opened`].
+    reports: u64,
     warning: Option<Warning>,
     /// Since when it is drawn, on egui's clock; None if it was not on the screen yet.
     since: Option<f64>,
@@ -108,10 +116,19 @@ impl Screens {
         self.warning.and(self.since)
     }
 
-    /// The system's Back: the warning closed with nothing changed, else the first screen shown.
-    /// Whether there was anything to go back from.
+    /// The answer to [`Action::Read`]: @text, the report of the kind @form, is shown until the user
+    /// goes back to what was there before. It stays as it is, and is what the button there shares.
+    pub fn read(&mut self, form: Form, text: Arc<str>) {
+        self.reports += 1;
+        self.report = Some(Report::new(form, text, self.reports));
+    }
+
+    /// The system's Back: the warning closed with nothing changed, else the report closed, else the
+    /// first screen shown. Whether there was anything to go back from.
     pub fn back(&mut self) -> bool {
-        self.close() || std::mem::take(&mut self.page) != Page::Status
+        self.close()
+            || self.report.take().is_some()
+            || std::mem::take(&mut self.page) != Page::Status
     }
 
     /// @page from its top on; only the first screen keeps its place.
@@ -194,6 +211,17 @@ impl Screens {
             // Nothing is left to allow.
             self.later = None;
         }
+        if let Some(report) = &mut self.report {
+            let back = parts::back_bar(ui, texts::REPORT);
+            let key = (texts::SHARE, report.number);
+            let share = bottom_bar(ui, |ui| parts::button(ui, key, texts::SHARE));
+            page(ui, ("report", report.number), |ui| report.draw(ui));
+            let action = share.then(|| report.share());
+            if back {
+                self.report = None;
+            }
+            return action;
+        }
         match self.page {
             Page::Status => {
                 if parts::gear_bar(ui, texts::APP) {
@@ -250,5 +278,11 @@ fn page<R>(ui: &mut Ui, salt: impl egui::AsIdSalt, add: impl FnOnce(&mut Ui) -> 
 /// The bar at the top of a screen.
 fn bar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let panel = Panel::top("bar").show(ui, |ui| parts::column(ui, add));
+    panel.inner
+}
+
+/// What stays at the bottom of a screen.
+fn bottom_bar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let panel = Panel::bottom("bottom bar").show(ui, |ui| parts::column(ui, add));
     panel.inner
 }

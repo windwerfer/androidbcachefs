@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use abfs_ui::egui::{Context, RawInput, Theme, Vec2, vec2};
-use abfs_ui::{Screens, Shown, Warning, texts};
+use abfs_ui::{Action, Screens, Shown, Warning, texts};
 use abfs_ui_sim::{Device, samples};
 
 /// Of a phone and a tablet, in points.
@@ -14,7 +14,7 @@ const PHONE: Vec2 = vec2(360.0, 740.0);
 const TABLET: Vec2 = vec2(1280.0, 800.0);
 const DENSITY: f32 = 1.5;
 
-/// What is pressed, or the warning asked for, to come to a screen.
+/// What is pressed, or the warning asked for, to come to a screen; a report to be read is a sample.
 #[derive(Clone, Copy)]
 enum Way {
     Press(&'static [&'static str]),
@@ -39,7 +39,7 @@ fn main() -> std::io::Result<()> {
         .collect();
     let list = samples::with_list(damaged.clone(), 0, 120);
     // One of each kind, for the other looks and sizes.
-    let each: [Screen; 6] = [
+    let each: [Screen; 7] = [
         ("damaged-disk", damaged.clone(), first),
         ("list", list, Way::Press(&[texts::SHOW_LIST])),
         ("settings", damaged.clone(), Way::Press(&[texts::SETTINGS])),
@@ -47,6 +47,11 @@ fn main() -> std::io::Result<()> {
             "settings-full-report",
             damaged.clone(),
             Way::Press(&[texts::SETTINGS, texts::REPORT_FULL]),
+        ),
+        (
+            "report",
+            damaged.clone(),
+            Way::Press(&[texts::SETTINGS, texts::REPORT_FULL, texts::READ]),
         ),
         ("warning", damaged.clone(), Way::Warn(Warning::Unverified)),
         ("warning-unchecked", damaged, Way::Warn(Warning::Unchecked)),
@@ -79,7 +84,13 @@ fn picture(shown: &Shown, way: Way, size: Vec2, theme: Theme) -> Vec<u8> {
     if let Way::Warn(which) = way {
         screens.warn_unverified(which);
     }
-    let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+    let mut draw = |ctx: &Context, input: RawInput| {
+        let (output, action) = screens.frame(ctx, input, shown);
+        if let Some(Action::Read(form)) = action {
+            screens.read(form, samples::report(8 << 10).into());
+        }
+        (output, action)
+    };
     if let Way::Press(names) = way {
         for name in names {
             device.press(name, &mut draw);

@@ -23,7 +23,7 @@ the USB stick
 `UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust. What the app knows is one snapshot:
 each disk with its state (`tools/app/rust/src/state.rs`) and how many files were refused or not completely read (`losses.rs`, kept until the process ends). A disk without bcachefs is
 named by a few marks at its start (`foreign.rs`). `report.rs` puts the disks, the newest lines of the log and the versions into the
-text of a report; no screen shows it yet.
+text of a report, which a page of the app shows and Android's share sheet takes.
 
 **The screens** (ROADMAP goal 6; written, never run on a device): `MainActivity.java` shows `UiView.java`, whose render thread calls
 `tools/app/rust/src/view.rs`: it checks touches and window, decides when a frame is due, and paints with OpenGL ES (`view/gl.rs`) in

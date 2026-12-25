@@ -227,27 +227,31 @@ impl Device {
             if in_bar.contains(&name) || rect.top() >= top && rect.bottom() <= self.size.y {
                 return rect.center();
             }
-            // At once and with an end: egui spreads the turn of a wheel over several frames, and
-            // what is left of it at the end of a page would move the next one.
-            let wheel = |phase, y| Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
-                delta: vec2(0.0, y),
-                phase,
-                source: MouseWheelSource::Unknown,
-                modifiers: Modifiers::NONE,
-            };
-            let by = middle.y - rect.center().y;
-            let moved = Event::PointerMoved(middle);
-            let turn = vec![
-                moved,
-                wheel(TouchPhase::Start, 0.0),
-                wheel(TouchPhase::Move, by),
-            ];
-            self.frame(turn, draw);
-            self.frame(vec![wheel(TouchPhase::End, 0.0)], draw);
-            frame = self.settle(draw);
+            frame = self.scroll(middle.y - rect.center().y, draw);
         }
         panic!("{name:?} cannot be scrolled to");
+    }
+
+    /// What is in the middle of the screen moved down by @by points, as far as it can be; the frame
+    /// once it rests.
+    pub fn scroll(&mut self, by: f32, draw: &mut Draw<'_>) -> Frame {
+        // At once and with an end: egui spreads the turn of a wheel over several frames, and what is
+        // left of it at the end of a page would move the next one.
+        let wheel = |phase, y| Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, y),
+            phase,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        };
+        let turn = vec![
+            Event::PointerMoved((self.size / 2.0).to_pos2()),
+            wheel(TouchPhase::Start, 0.0),
+            wheel(TouchPhase::Move, by),
+        ];
+        self.frame(turn, draw);
+        self.frame(vec![wheel(TouchPhase::End, 0.0)], draw);
+        self.settle(draw)
     }
 
     /// @frame, the last one drawn, as a picture.

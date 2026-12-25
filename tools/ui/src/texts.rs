@@ -194,6 +194,7 @@ pub const ABOUT_DEFAULT: &str = "It can hold the names and UUIDs of your disks, 
 pub const REPORT_FULL: &str = "Full, with the engine's messages";
 pub const ABOUT_FULL: &str = "Warning: it can hold the names of your files and folders and small pieces of \
     what is in them. Read it before you give it to anybody.";
+pub const READ: &str = "Read the report";
 pub const SHARE: &str = "Share the report";
 
 pub const ABOUT: &str = "About";

@@ -113,9 +113,9 @@ impl Screen {
     }
 
     /// One frame of @snapshot with text of the size @text_scale, and what the user asked for with
-    /// it; a setting is changed already then. @losses copies a part of a list
-    /// ([`crate::api::losses_part`]): asked for when a page of one is opened, and again when the
-    /// list changed, at most once in [`COPY_EVERY`].
+    /// it; a setting is changed already then, and a report to be read is made, for the next frame.
+    /// @losses copies a part of a list ([`crate::api::losses_part`]): asked for when a page of one is
+    /// opened, and again when the list changed, at most once in [`COPY_EVERY`].
     pub fn frame(
         &mut self,
         ctx: &Context,
@@ -159,7 +159,17 @@ impl Screen {
         match action {
             Some(Action::SetUnverifiedToo(on)) => api::set_unverified_too(on),
             Some(Action::SetAppearance(appearance)) => api::set_appearance(appearance),
-            Some(Action::OpenFiles(_) | Action::Share(_) | Action::CloseWarning) | None => {}
+            Some(Action::Read(form)) => {
+                let text = api::report_to_share(form.into());
+                self.screens.read(form, text.into());
+            }
+            Some(
+                Action::OpenFiles(_)
+                | Action::Share(_)
+                | Action::ShareText(_)
+                | Action::CloseWarning,
+            )
+            | None => {}
         }
         (output, action)
     }

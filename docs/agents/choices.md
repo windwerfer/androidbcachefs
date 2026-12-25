@@ -12,6 +12,13 @@ moved unchanged.
   closed.
 - **The app's name in the bar is drawn smaller if it does not fit on one line,** in place of a break inside the word. Only this title: the
   others have words to break between, or are short.
+- **The report scrolls as one text, not in pages:** it is read from top to bottom, and a page of 50 lines would be about 50 of them. Lines wrap,
+  so egui's rows of one height do not fit: where each line is gets measured once, 8 KiB of text in a frame, and then only the lines on the
+  screen are laid out. The longest report is measured after 12 frames.
+- **The page lies over the settings,** as a warning does, so Back finds them where they were. The share button stays at its bottom.
+- **The text goes with the press** (`Action::ShareText`), so that what is shared can only be what is shown.
+- **No "Refresh":** Back and "Read the report" make a new one.
+- **"Share the report" stays in the settings** beside the new button: the decision says that the report can be read first, not that it must.
 
 ## 2026-12-25: taken by session damage-d5 (what other apps are told of damage)
 

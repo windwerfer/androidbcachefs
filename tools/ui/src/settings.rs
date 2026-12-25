@@ -4,8 +4,8 @@
 use egui::{Checkbox, RadioButton, ThemePreference, Ui};
 
 use crate::look::GAP;
-use crate::parts::{button, card, line, small, text, title, unsaved};
-use crate::{Action, Form, Line, Shown, Weight, texts};
+use crate::parts::{button, card, full_report_warning, small, text, title, unsaved};
+use crate::{Action, Form, Shown, texts};
 
 pub(crate) fn draw(ui: &mut Ui, shown: &Shown, form: &mut Form) -> Option<Action> {
     let files = card(ui, |ui| files(ui, shown.unverified_too));
@@ -60,15 +60,11 @@ fn report(ui: &mut Ui, form: &mut Form) -> Option<Action> {
     }
     match form {
         Form::Default => small(ui, texts::ABOUT_DEFAULT),
-        Form::Full => line(
-            ui,
-            &Line {
-                weight: Weight::Damage,
-                text: texts::ABOUT_FULL.into(),
-            },
-        ),
+        Form::Full => full_report_warning(ui),
     }
-    button(ui, texts::SHARE, texts::SHARE).then_some(Action::Share(*form))
+    let read = button(ui, texts::READ, texts::READ).then_some(Action::Read(*form));
+    let share = button(ui, texts::SHARE, texts::SHARE).then_some(Action::Share(*form));
+    read.or(share)
 }
 
 fn about(ui: &mut Ui, versions: &[String]) {

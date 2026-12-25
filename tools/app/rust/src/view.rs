@@ -314,7 +314,13 @@ fn for_java(action: Action, snapshot: &Snapshot) -> Option<[String; 3]> {
             let report = api::report_to_share(form.into());
             Some(["share".into(), texts::NOT_SHARED.into(), report])
         }
-        Action::SetUnverifiedToo(_) | Action::SetAppearance(_) | Action::CloseWarning => None,
+        Action::ShareText(report) => {
+            Some(["share".into(), texts::NOT_SHARED.into(), report.to_string()])
+        }
+        Action::Read(_)
+        | Action::SetUnverifiedToo(_)
+        | Action::SetAppearance(_)
+        | Action::CloseWarning => None,
     }
 }
 

@@ -3,6 +3,7 @@
 //! disk has a part in comes without control and bidirectional characters; who makes it sees to
 //! that.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui::ThemePreference;
@@ -128,8 +129,12 @@ pub enum Warning {
 pub enum Action {
     /// The disk with this root's id opened in the system's file browser.
     OpenFiles(String),
-    /// The report given to another app of the user's choice.
+    /// The report made and shown ([`crate::Screens::read`]).
+    Read(Form),
+    /// The report made and given to another app of the user's choice.
     Share(Form),
+    /// This text, the report that is shown, given to another app.
+    ShareText(Arc<str>),
     /// The setting "Open unverified files too" changed, in the settings or from the warning, which
     /// is closed then.
     SetUnverifiedToo(bool),

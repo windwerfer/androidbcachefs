@@ -102,6 +102,15 @@ pub(crate) fn unsaved(ui: &mut Ui, unsaved: bool) {
     }
 }
 
+/// What a full report can hold.
+pub(crate) fn full_report_warning(ui: &mut Ui) {
+    let told = Line {
+        weight: Weight::Damage,
+        text: texts::ABOUT_FULL.into(),
+    };
+    line(ui, &told);
+}
+
 fn triangle(rect: Rect, color: Color32) -> Shape {
     let corners = vec![rect.center_top(), rect.right_bottom(), rect.left_bottom()];
     Shape::convex_polygon(corners, color, Stroke::NONE)

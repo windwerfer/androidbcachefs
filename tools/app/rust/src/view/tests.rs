@@ -743,7 +743,13 @@ fn java_gets_what_it_needs_for_each_action() {
         assert_eq!(share[..2], ["share", texts::NOT_SHARED]);
         assert!(share[2].starts_with(title), "{}", share[2]);
     }
+    let read = for_java(Action::ShareText("a\nb\n".into()), &snapshot);
+    assert_eq!(
+        read.expect("for Java"),
+        ["share", texts::NOT_SHARED, "a\nb\n"]
+    );
     for own in [
+        Action::Read(Form::Full),
         Action::CloseWarning,
         Action::SetUnverifiedToo(true),
         Action::SetAppearance(abfs_ui::egui::ThemePreference::Dark),
