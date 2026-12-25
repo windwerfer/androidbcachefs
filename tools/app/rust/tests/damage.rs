@@ -1667,9 +1667,8 @@ fn check_kinds(
         }
     }
     assert!(inner > 0, "many: no node above the leaves");
-    // How the images are laid out decides in which one a key can be taken out.
+    // How an image is laid out decides of which file a key can be taken out.
     let name = "extents, a key gone and the checksum right";
-    let mut nr_gone = 0;
     for (image, reads) in small {
         let bytes = std::fs::read(image).unwrap();
         let nodes = nodes(&bytes, reads);
@@ -1685,6 +1684,7 @@ fn check_kinds(
         shown.close();
         let file = image.file_name().unwrap().to_str().unwrap();
         let name = format!("{file} {name}");
+        assert!(!gone.is_empty(), "{name}: of no file");
         let (held, _) = run(&name, image, Rule::Damaged, &gone, &mut total);
         let one_each = Tally {
             wrong: gone.len(),
@@ -1692,9 +1692,7 @@ fn check_kinds(
         };
         assert_eq!(held[damaged], one_each, "{name}");
         assert_eq!(held[unverified], Tally::default(), "{name}");
-        nr_gone += gone.len();
     }
-    assert!(nr_gone > 0, "no extent of a file could be taken out");
     for end in [End::WrongFile, End::WrongSilent, End::Crash] {
         let n = total.ends.get(&end).copied().unwrap_or(0);
         assert_eq!(n, 0, "{}", end_text(end));
@@ -2767,6 +2765,7 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         let name = image.file_name().unwrap().to_str().unwrap();
         let nr = cases.len();
         println!("damage: unverified too: {name}, an extent gone or lost: counted: {nr} cases");
+        assert!(nr > 0, "{name}: no extent gone or lost");
         for patches in cases {
             for marks in [Marks::none(), marks.clone()] {
                 for on in [false, true] {
@@ -2831,7 +2830,6 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
             }
         }
     }
-    assert!(nr_damaged > 0, "no extent of a file gone or lost");
     println!(
         "damage: unverified files too: ok: {} images, {nr_damaged} with a damaged file",
         small.len()

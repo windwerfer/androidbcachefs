@@ -2,13 +2,16 @@
 //! The btree nodes of an image and their keys, and changes to them with the checksums made again: how
 //! the tests damage what the disk says of itself, naming each byte.
 
+use std::mem::offset_of;
 use std::ops::Range;
 
-use bcachefs_kernel::data::checksum::csum_vstruct;
+use bcachefs_kernel::data::checksum::{CHACHA_BLOCK_SIZE, NONCE_POLY, chacha20, csum_vstruct};
 use bcachefs_kernel::format::{
-    Bkey, BkeyP, BkeyType, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, SbHead,
+    Bkey, BkeyP, BkeyType, Bset, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, CsumType,
+    EncryptedKey, Key, Nonce, SbHead,
 };
-use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain, plain_bytes};
+use bcachefs_kernel::os::crypto::{KeyInit, Poly1305};
+use bcachefs_kernel::util::vstructs::{Head, Unvalidated, cast_plain, plain_bytes};
 
 pub const SB_AT: usize = 4096;
 pub const SECTOR: usize = 512;
@@ -159,8 +162,9 @@ pub fn keys_gone(
         let length = start - from - size_of::<u16>();
         let left = ((end - start) / size_of::<u64>()) as u16;
         bytes[length..length + size_of::<u16>()].copy_from_slice(&left.to_le_bytes());
-        let made = summed(&bytes, from == node.at, from - node.at).unwrap();
-        assert_eq!(made.len(), bytes.len());
+        // None: the sum is over what is encrypted, so [`in_the_clear`] makes it.
+        let made = summed(&bytes, from == node.at, from - node.at).unwrap_or(bytes);
+        assert_eq!(from + made.len(), end);
         patches.push((from as u64, made));
     }
     (!patches.is_empty()).then_some(patches)
@@ -176,20 +180,22 @@ pub fn leaves(nodes: &[Node], btree: Btree) -> impl Iterator<Item = &Node> {
 /// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]) without a bset
 /// being empty then: the engine calls that damage, but for the node's first.
 pub fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
-    let block = block_of(image);
-    leaves(nodes, Btree::extents).find_map(|node| {
-        let of = node.bsets.iter().flat_map(|bset| keys(image, node, *bset));
-        let mut of = of.filter(|(_, key)| key.p.inode == inum && key.size > 0);
-        of.find_map(|(_, key)| {
-            let gone = |k: &Bkey| (k.p.inode, k.p.offset) == (inum, key.p.offset);
-            let emptied = node.bsets.iter().any(|&(from, to)| {
-                let keys = keys(image, node, (from, to));
-                from != node.at && !keys.is_empty() && keys.iter().all(|(_, k)| gone(k))
-            });
-            if emptied {
-                return None;
-            }
-            keys_gone(image, node, block, gone)
+    in_the_clear(image, nodes, |image, nodes| {
+        let block = block_of(image);
+        leaves(nodes, Btree::extents).find_map(|node| {
+            let of = node.bsets.iter().flat_map(|bset| keys(image, node, *bset));
+            let mut of = of.filter(|(_, key)| key.p.inode == inum && key.size > 0);
+            of.find_map(|(_, key)| {
+                let gone = |k: &Bkey| (k.p.inode, k.p.offset) == (inum, key.p.offset);
+                let emptied = node.bsets.iter().any(|&(from, to)| {
+                    let keys = keys(image, node, (from, to));
+                    from != node.at && !keys.is_empty() && keys.iter().all(|(_, k)| gone(k))
+                });
+                if emptied {
+                    return None;
+                }
+                keys_gone(image, node, block, gone)
+            })
         })
     })
 }
@@ -198,7 +204,10 @@ pub fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>
 /// nodes hold none that can be told.
 pub fn extents_lost(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
     let of = |key: &Bkey| key.p.inode == inum && key.size > 0;
-    retyped(image, nodes, Btree::extents, of, BkeyType::error)
+    let lost = in_the_clear(image, nodes, |image, nodes| {
+        Some(retyped(image, nodes, Btree::extents, of, BkeyType::error))
+    });
+    lost.unwrap_or_default()
 }
 
 /// The keys of @btree that are @which, made ones of the type @to_type, the checksums right.
@@ -222,11 +231,87 @@ pub fn retyped(
             for (at, _) in of {
                 bytes[at.start - from + TYPE] = to_type.0 as u8;
             }
-            let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+            let made = summed(&bytes, from == node.at, from - node.at).unwrap_or(bytes);
             patches.push((from as u64, made));
         }
     }
     patches
+}
+
+/// What @make makes of @image and its @nodes; those of an encrypted one, whose key must be stored in the
+/// clear, decrypted for it, and its patches encrypted again, the checksums right.
+fn in_the_clear(
+    image: &[u8],
+    nodes: &[Node],
+    make: impl Fn(&[u8], &[Node]) -> Option<Vec<Patch>>,
+) -> Option<Vec<Patch>> {
+    let Some(key) = clear_key(image) else {
+        return make(image, nodes);
+    };
+    let mut clear = image.to_vec();
+    for node in nodes {
+        for &(from, to) in &node.bsets {
+            crypt(&key, &mut clear[from..to], from == node.at, from - node.at);
+        }
+    }
+    // Again, as which btree a node is of was encrypted too.
+    let reads: Vec<u64> = nodes.iter().map(|n| n.at as u64).collect();
+    let nodes = self::nodes(&clear, &reads);
+    let mut patches = make(&clear, &nodes)?;
+    for (from, bytes) in &mut patches {
+        let from = *from as usize;
+        let node = nodes.iter().find(|n| n.bsets.iter().any(|b| b.0 == from));
+        let at = node.unwrap().at;
+        seal(&key, bytes, from == at, from - at);
+    }
+    Some(patches)
+}
+
+/// The key of an encrypted filesystem, if the superblock has it in the clear.
+fn clear_key(image: &[u8]) -> Option<Key> {
+    let sb = cast_plain::<SbHead>(&image[SB_AT..]).unwrap();
+    let sb = &image[SB_AT..][..size_of::<SbHead>() + sb.u64s() * size_of::<u64>()];
+    let at = sb.windows(8).position(|w| w == EncryptedKey::MAGIC)?;
+    let key = &sb[at..][..size_of::<EncryptedKey>()];
+    Some(cast_plain::<EncryptedKey>(key).unwrap().clone().into_key())
+}
+
+/// Of the bset @bytes of a node, its first or not: where its own header is, its checksum's type and its
+/// nonce.
+fn header(bytes: &[u8], first: bool, offset: usize) -> (usize, CsumType, Nonce) {
+    let at = if first {
+        offset_of!(Head<BtreeNodeFirstEntry>, keys)
+    } else {
+        offset_of!(Head<BtreeNodeEntry>, keys)
+    };
+    let head = cast_plain::<Head<Bset>>(&bytes[at..]).unwrap();
+    (at, head.csum_type(), head.nonce(offset as u32))
+}
+
+/// The bset @bytes decrypted, or encrypted again, as the engine does it.
+fn crypt(key: &Key, bytes: &mut [u8], first: bool, offset: usize) {
+    const FLAGS: usize = offset_of!(Head<BtreeNodeFirstEntry>, flags);
+    let (at, kind, mut nonce) = header(bytes, first, offset);
+    assert!(kind.is_encryption());
+    if first {
+        chacha20(key, nonce, &mut bytes[FLAGS..at]);
+        nonce = nonce + ((at - FLAGS) as u32).next_multiple_of(CHACHA_BLOCK_SIZE);
+    }
+    chacha20(key, nonce, &mut bytes[at + size_of::<Head<Bset>>()..]);
+}
+
+/// The decrypted bset @bytes as it is on the disk: encrypted, and with the checksum of that.
+fn seal(key: &Key, bytes: &mut [u8], first: bool, offset: usize) {
+    crypt(key, bytes, first, offset);
+    let (_, kind, mut nonce) = header(bytes, first, offset);
+    nonce.d[3] = (nonce.d[3].get() ^ NONCE_POLY).into();
+    let mut once = [0; 32];
+    chacha20(key, nonce, &mut once);
+    let (csum, of) = bytes.split_at_mut(size_of::<Csum>());
+    let made = Poly1305::new((&once).into()).compute_unpadded(of);
+    let len = kind.bytes().unwrap() as usize;
+    csum.fill(0);
+    csum[..len].copy_from_slice(&made[..len]);
 }
 
 pub fn block_of(image: &[u8]) -> usize {
