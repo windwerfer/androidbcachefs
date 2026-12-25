@@ -6,6 +6,11 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-25: no request in the app to keep a damaged disk for a report
+
+Owner decision (Thomas, 2026-12-25): the app does not ask the user to keep a damaged disk as it is until someone has looked at it. What
+we find goes to upstream first, by the owner.
+
 ## 2026-12-25: a page to read the full report, a clearer advice, the rescue behind the last warning
 
 Owner decision (Thomas, 2026-12-25), the open questions of plan-goal6 S4 to S6:
