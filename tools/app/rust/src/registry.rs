@@ -202,10 +202,7 @@ fn given(
             size,
             doubted: Some(e),
         }),
-        (Ok(_), Some(e)) => Err(AppError {
-            liftable: admits,
-            ..e
-        }),
+        (Ok(_), Some(e)) => Err(e.with_liftable(admits)),
         (Err(_), Some(e)) | (Err(e), None) => Err(e),
     }
 }
@@ -1127,10 +1124,7 @@ impl Registry {
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
                 if !still_reads_on(h, &doubt) {
-                    return Err(AppError {
-                        liftable: admits(&doubt),
-                        ..e
-                    });
+                    return Err(e.with_liftable(admits(&doubt)));
                 }
                 doubted = Some(e);
             }

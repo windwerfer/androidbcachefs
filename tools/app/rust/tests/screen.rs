@@ -407,10 +407,7 @@ fn refusal(kind: DoubtKind, unchecked: bool) -> AppError {
         unchecked,
         ..Doubt::new(kind, "why")
     };
-    AppError {
-        liftable: kind == DoubtKind::Unverified && !unchecked,
-        ..AppError::doubted("id", &doubt)
-    }
+    AppError::doubted("id", &doubt).with_liftable(kind == DoubtKind::Unverified && !unchecked)
 }
 
 #[test]

@@ -331,10 +331,7 @@ fn of_open_file(e: AppError, on: bool) -> AppError {
     if !e.liftable {
         return e;
     }
-    AppError {
-        liftable: !on,
-        ..e.and(texts::OPEN_AGAIN)
-    }
+    e.and(texts::OPEN_AGAIN).with_liftable(!on)
 }
 
 /// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
@@ -447,10 +444,7 @@ mod tests {
 
     #[test]
     fn a_file_open_from_before_the_option_is_to_be_opened_again() {
-        let refused = AppError {
-            liftable: true,
-            ..AppError::new(Kind::Unverified, "why")
-        };
+        let refused = AppError::new(Kind::Unverified, "why").with_liftable(true);
         let mut counted = Refusals::default();
         for (on, warns) in [(false, true), (true, false)] {
             let e = of_open_file(refused.clone(), on);

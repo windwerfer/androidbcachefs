@@ -111,6 +111,11 @@ impl AppError {
         }
     }
 
+    /// The same refusal, with @liftable for whether the option would have opened the file.
+    pub fn with_liftable(self, liftable: bool) -> AppError {
+        AppError { liftable, ..self }
+    }
+
     /// What it was, without the names of files.
     pub fn unnamed(&self) -> &str {
         self.unnamed.as_deref().unwrap_or(&self.msg)
