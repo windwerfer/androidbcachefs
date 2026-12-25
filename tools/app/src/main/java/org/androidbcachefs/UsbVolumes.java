@@ -111,9 +111,13 @@ final class UsbVolumes {
         });
     }
 
-    /** now run after every open, refusal and close from here on, not the one before; or null. */
+    /**
+     * now run after every open, refusal and close from here on, not the one before; or null, if the
+     * activity is not on the screen.
+     */
     static void watch(Runnable now) {
         watcher = now;
+        work(() -> DiskService.front(now != null));
     }
 
     /** As {@link #work}, for a job after which the disks may be others. */
@@ -169,6 +173,7 @@ final class UsbVolumes {
                 app.getContentResolver().notifyChange(folders, null);
             }
         }, "abfs-news").start();
+        DiskService.init(app);
     }
 
     /** receiver for filter, not exported where Android has the flag (API 33). */

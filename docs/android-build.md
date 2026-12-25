@@ -147,7 +147,8 @@ attached mass-storage devices (class 8; Rust refuses other subclasses and protoc
 hands Rust the connection's fd, and on `USB_DEVICE_DETACHED` closes the root, then the connection,
 every native call of its own on one worker thread; `Provider` is the DocumentsProvider, each method
 one native call, documents opened as proxy descriptors (decision E5) read by `ProxyRead` on one
-handler thread. No foreground service (decision E10).
+handler thread; `DiskService` shows the two notifications Rust words, the one of the open disks as a foreground
+service of the type `connectedDevice` (decision of 2026-12-22, Q6, in place of E10; [plan-damage](agents/plan-damage.md) section 11).
 
 **The report** (plan-goal6 S3), for tests over adb: the debug APK writes the full one to `files/report.txt` each time `DebugImageActivity`
 is started with an image. The name `.` is refused, so nothing is opened and the disks stay as they are. Remove an old file first and
