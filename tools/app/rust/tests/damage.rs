@@ -42,7 +42,13 @@
 //! keeps the option it was opened with. The flips in the smoke image are made with the option on too: what
 //! opens and differs is counted and named, as that is what the option allows.
 //!
-//! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
+//! What other apps are told (plan-damage D5): above every folder's entries that the disk is damaged, or that a
+//! part of it could not be read, if that is known of the index; in the line under its name also if only a file's
+//! data is concerned; and nothing of a sound disk. A listing that is wrong without such words counts as
+//! silent. Each time more is to be told there is news of it, once.
+//!
+//! An entry whose row cannot be made does not hide the others: its folder says that it misses one. Nor does a
+//! node of a folder that cannot be read: the entries in the others are listed. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
 //! back the files below. A size change that its writer did not finish is made by the engine on copies
 //! of the image: the file is given out only whole.
@@ -242,6 +248,8 @@ struct Walk<'a> {
     ids: BTreeMap<String, String>,
     /// A file whose wrong bytes were given out, or that the undamaged image does not have.
     wrong_file: Option<String>,
+    /// The folders listed with a warning.
+    warned: Vec<String>,
 }
 
 /// The kinds a file that cannot be trusted is refused with.
@@ -288,6 +296,9 @@ impl Walk<'_> {
             Value::Str(s) => s.clone(),
             v => panic!("{path}: {v:?}"),
         };
+        if table.warning.is_some() {
+            self.warned.push(format!("{path}/"));
+        }
         let rows: Vec<String> = table.rows.iter().map(|r| format!("{r:?}")).collect();
         if let Some(base) = self.base.and_then(|b| b.dirs.get(path))
             && *base != rows
@@ -298,7 +309,11 @@ impl Walk<'_> {
                 base.len(),
                 rows.len()
             );
-            self.wrong(WRONG_FOLDER, self.known_of_folder(&id), &what);
+            let known = match table.warning {
+                Some(_) => self.known_of_folder(&id),
+                None => State::NothingMet,
+            };
+            self.wrong(WRONG_FOLDER, known, &what);
         }
         self.tree.dirs.insert(path.to_string(), rows);
         self.above.push(id);
@@ -435,6 +450,9 @@ struct Seen {
     held: Vec<(String, Kind)>,
     wrong_file: Option<String>,
     damage: Damage,
+    warned: Vec<String>,
+    /// The line under the disk's name in other apps.
+    summary: String,
 }
 
 /// @image with @faults, as a device.
@@ -482,10 +500,12 @@ fn walk(
         held: Vec::new(),
         ids: BTreeMap::new(),
         wrong_file: None,
+        warned: Vec::new(),
     };
     walk.dir(format!("{root}:1:4096"), "");
     walk.check_list();
     let damage = damage(&root);
+    let summary = summary().unwrap_or_default();
     api::close(root).unwrap_or_else(|e| panic!("{e}"));
     Ok(Seen {
         tree: walk.tree,
@@ -493,7 +513,25 @@ fn walk(
         held: walk.held,
         wrong_file: walk.wrong_file,
         damage,
+        warned: walk.warned,
+        summary,
     })
+}
+
+/// The line under the name of the one disk open; None if it is gone.
+fn summary() -> Option<String> {
+    let rows = api::roots(Some(vec!["summary".into()])).unwrap().rows;
+    assert!(rows.len() <= 1, "{rows:?}");
+    let row = rows.into_iter().next()?;
+    match &row[0] {
+        Value::Str(s) => Some(s.clone()),
+        v => panic!("{v:?}"),
+    }
+}
+
+/// Whether there is news of a disk that is worse, since this was asked last.
+fn news() -> bool {
+    api::wait_for_worse(Some(Duration::ZERO))
 }
 
 /// Every directory and regular file of @dir on this computer is in @tree with its bytes.
@@ -524,6 +562,9 @@ fn undamaged(name: &str, image: &Path, patches: Vec<Patch>, source: &Path) -> (T
     assert!(seen.errors.is_empty(), "{name}: {:?}", seen.errors);
     check_tree(name, &seen.tree, source, "");
     assert_eq!(seen.damage, Damage::default(), "{name}: undamaged");
+    assert_eq!(seen.warned, Vec::<String>::new(), "{name}: undamaged");
+    assert_eq!(seen.summary, "damage", "{name}: the device alone");
+    assert!(!news(), "{name}: undamaged");
     let closed = api::snapshot().closed.pop().expect("the disk just closed");
     let counts = closed.listed.expect("a list").counts;
     assert_eq!(counts, losses::Counts::default(), "{name}: undamaged");
@@ -551,6 +592,7 @@ fn check_unclean(image: &Path, source: &Path) -> Vec<u64> {
         .unwrap_or_else(|e| panic!("unclean: {e}"));
     assert!(seen.errors.is_empty(), "unclean: {:?}", seen.errors);
     assert_eq!(seen.damage, Damage::default(), "unclean: undamaged");
+    assert_eq!(seen.warned, Vec::<String>::new(), "unclean: undamaged");
     assert!(!seen.tree.files.is_empty(), "unclean: no file in it");
     let mut unfinished = 0;
     for (path, data) in &seen.tree.files {
@@ -1692,6 +1734,12 @@ impl Shown {
             .collect())
     }
 
+    /// What is told above the entries of the folder @id, listed for it.
+    fn warning(&self, id: &str) -> Option<String> {
+        let table = api::children(id.to_string(), None);
+        table.unwrap_or_else(|e| panic!("{id}: {e}")).warning
+    }
+
     /// The id of the document at @path from the root, each folder on the way listed.
     fn id(&self, path: &str) -> String {
         path.split('/').fold(self.top(), |dir, name| {
@@ -1770,6 +1818,7 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
             LINK,
             patched(flipped.collect()),
             DoubtKind::Damaged,
+            None,
         ),
         (
             "a symlink's target unreadable",
@@ -1779,10 +1828,13 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
                 ..Faults::default()
             },
             DoubtKind::Unread,
+            None,
         ),
     ];
+    // The index is what is wrong in these, so every folder of the disk may be.
+    let whole = Some(texts::DISK_DAMAGED);
     let what = "an entry whose inode is gone, checksum right";
-    cases.push((what, NO_INODE, patched(no_inode), DoubtKind::Damaged));
+    cases.push((what, NO_INODE, patched(no_inode), DoubtKind::Damaged, whole));
     // Its bset may end with a block's end: the damage of one key is then no single damage.
     match no_text {
         Some(patches) => cases.push((
@@ -1790,13 +1842,31 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
             LINK,
             patched(patches),
             DoubtKind::Damaged,
+            whole,
         )),
         None => println!("damage: left out, the extent of {LINK}: counted: 0, it ends a block"),
     }
-    for (what, lost, faults, kind) in cases {
-        let shown = Shown::open(image, faults);
+    for (what, lost, faults, kind, disk) in cases {
+        news();
+        let shown = Shown::open(image, with_own_list(image, faults));
+        assert!(!news(), "{what}: an open is told by who asked for it");
         let top = shown.top();
         let rows = shown.list(&top).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(news(), "{what}");
+        let damaged = kind == DoubtKind::Damaged;
+        let of_folder = texts::left_out(Some(1), damaged);
+        let want = [Some(of_folder.as_str()), disk];
+        let want: Vec<&str> = want.into_iter().flatten().collect();
+        assert_eq!(shown.warning(&top), Some(want.join(" ")), "{what}");
+        let other = shown.warning(&shown.id("nested"));
+        assert_eq!(other.as_deref(), disk, "{what}: another folder");
+        let of_disk = if damaged {
+            texts::ROOT_DAMAGED
+        } else {
+            texts::ROOT_UNREAD
+        };
+        assert_eq!(summary(), Some(format!("{of_disk}; shown")), "{what}");
+        assert!(!news(), "{what}: listed again, and nothing is worse");
         let left = |rows: &[Row]| -> Vec<String> { rows.iter().map(|r| r.0.clone()).collect() };
         let mut want = left(&base);
         want.retain(|name| name != lost);
@@ -1860,6 +1930,118 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
         "damage: gone during a listing: ok: no list at any of {} reads",
         listed_after - opened_after
     );
+}
+
+/// What is wrong only in the data of a file: said beside the disk's name and above no folder, and once
+/// however often it is read. What the disk itself says of its index: above each folder from the open on.
+fn check_data_alone(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FILE: &str = "random-1m.bin";
+    let shown = Shown::open(image, Faults::default());
+    let id = shown.id(FILE);
+    let before = shown.reads.lock().unwrap().len();
+    shown.read(&id).unwrap();
+    let is_node = |at: u64| nodes.iter().any(|node| node.at as u64 == at);
+    let data = shown.reads.lock().unwrap()[before..].to_vec();
+    let data = data.into_iter().find(|at| !is_node(*at)).expect("a read");
+    shown.close();
+    let wrong = vec![(data, vec![bytes[data as usize] ^ 1])];
+    for (patches, bad, said) in [
+        (wrong, vec![], texts::ROOT_DAMAGED),
+        (vec![], vec![data], texts::ROOT_UNREAD),
+    ] {
+        let shown = open_own(image, patches, bad);
+        let id = shown.id(FILE);
+        assert_eq!(summary().as_deref(), Some("shown"), "{said}: not met yet");
+        news();
+        shown.read(&id).expect_err("its data");
+        assert!(news(), "{said}");
+        for _ in 0..3 {
+            shown.read(&id).expect_err("its data");
+        }
+        assert!(!news(), "{said}: once");
+        assert_eq!(summary(), Some(format!("{said}; shown")));
+        for folder in [shown.top(), shown.id("nested")] {
+            assert_eq!(shown.warning(&folder), None, "{said}: {folder}");
+        }
+        shown.close();
+        println!("damage: a file's data alone: ok: {said:?} beside the name, no folder warns");
+    }
+
+    let recorded = superblocks(bytes, |sb| sb.set_has_errors(true));
+    let mut disks = vec![("recorded", recorded)];
+    for btree in BTREES {
+        let marks = Marks::all(bytes, nodes, btree);
+        disks.push((marks.btree, marks.patches));
+    }
+    for (what, patches) in disks {
+        let shown = open_own(image, patches, Vec::new());
+        for folder in [shown.top(), shown.id("nested")] {
+            let warning = shown.warning(&folder).expect("a warning");
+            assert!(warning.ends_with(texts::DISK_DAMAGED), "{what}: {warning}");
+        }
+        assert_eq!(summary(), Some(format!("{}; shown", texts::ROOT_DAMAGED)));
+        shown.close();
+        println!("damage: above each folder, {what}: ok: the disk is called damaged");
+    }
+}
+
+/// A folder of the many image of which one node cannot be read: the entries in its other nodes are listed, also
+/// those behind it, and the words are of what could not be read, never of damage.
+fn check_gap(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    let shown = Shown::open(image, Faults::default());
+    let id = shown.id("many");
+    let folder = shown.inum("many");
+    let all = shown.list(&id).unwrap();
+    shown.close();
+    let in_node = |node: &Node| -> Vec<u64> {
+        let of = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+        of.map(|(_, key)| key.p.inode).collect()
+    };
+    let only_its = |keys: &Vec<u64>| !keys.is_empty() && keys.iter().all(|inum| *inum == folder);
+    let known: BTreeSet<&Row> = all.iter().collect();
+    let of_folder: Vec<(&Node, usize)> = leaves(nodes, Btree::dirents)
+        .map(|node| (node, in_node(node)))
+        .filter(|(_, keys)| only_its(keys))
+        .map(|(node, keys)| (node, keys.len()))
+        .collect();
+    assert!(!of_folder.is_empty(), "no node with entries of /many alone");
+    for (node, has) in &of_folder {
+        let shown = open_own(image, Vec::new(), vec![node.at as u64]);
+        assert_eq!(shown.id("many"), id);
+        let rows = shown
+            .list(&id)
+            .unwrap_or_else(|e| panic!("{}: {e}", node.at));
+        assert!(rows.len() < all.len(), "{}: nothing missing", node.at);
+        assert!(rows.iter().all(|row| known.contains(row)), "{}", node.at);
+        // One more may have its place at the node's end.
+        assert!(
+            rows.len() + has + 1 >= all.len(),
+            "{}: {} of {} entries, {has} keys in the node",
+            node.at,
+            rows.len(),
+            all.len()
+        );
+        let want = format!("{} {}", texts::left_out(None, false), texts::DISK_UNREAD);
+        assert_eq!(shown.warning(&id), Some(want));
+        assert_eq!(shown.doubt(&id), Some(DoubtKind::Unread));
+        assert_eq!(shown.state(), DiskState::Unread);
+        shown.close();
+    }
+    println!(
+        "damage: a folder with an unreadable node: ok: {} nodes, the entries in the others listed",
+        of_folder.len()
+    );
+}
+
+/// The unclean image without the newest flush of its journal, at @flush: an older state, which is said.
+fn check_older_state(image: &Path, flush: usize) {
+    let shown = open_own(image, Vec::new(), vec![flush as u64]);
+    let warning = shown.warning(&shown.top()).expect("a warning");
+    assert!(warning.ends_with(texts::DISK_UNREAD), "{warning}");
+    assert!(!warning.contains("damage"), "{warning}");
+    assert_eq!(summary(), Some(format!("{}; shown", texts::ROOT_UNREAD)));
+    shown.close();
+    println!("damage: the journal not read whole: ok: above the folder: {warning}");
 }
 
 /// The entry of a symlink to a folder in the many image leads to another such symlink, so it is
@@ -1957,17 +2139,25 @@ fn check_state_follows(small: &[(PathBuf, Vec<u64>)]) {
         let lost = extents_lost(&bytes, &nodes, inum);
         let lost = (!lost.is_empty()).then_some(lost);
         nr_lost += usize::from(lost.is_some());
-        for patches in gone.into_iter().chain(lost) {
-            let faults = Faults {
-                patches,
-                ..Faults::default()
-            };
-            let shown = Shown::open(image, faults);
+        // An extent that is not there speaks against the index, one marked as lost only against the file.
+        let whole = Some(texts::DISK_DAMAGED);
+        let gone = gone.map(|patches| (patches, whole));
+        for (patches, disk) in gone.into_iter().chain(lost.map(|patches| (patches, None))) {
+            let shown = open_own(image, patches, Vec::new());
             let [id, other] = FILES.map(|file| shown.id(file));
             shown.read(&other).unwrap();
             assert_eq!(shown.state(), DiskState::NoDamageRecorded, "not met yet");
+            assert_eq!(shown.warning(&shown.top()), None, "not met yet");
+            news();
             let e = shown.read(&id).unwrap_err();
             assert_eq!(e.kind, Kind::Damaged, "{e}");
+            // A folder that is open is listed again for it, and then says so.
+            assert!(news(), "{e}");
+            let warning = shown.warning(&shown.top());
+            assert_eq!(warning.as_deref(), disk, "{e}");
+            assert_eq!(summary(), Some(format!("{}; shown", texts::ROOT_DAMAGED)));
+            shown.read(&id).unwrap_err();
+            assert!(!news(), "refused again: {e}");
             assert_eq!(shown.state(), DiskState::DamageFound, "{e}");
             let text = api::status();
             assert!(text.contains("Damage found"), "{text}");
@@ -2204,16 +2394,20 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     assert_eq!(shown.state(), DiskState::Unread);
     shown.close();
 
-    // A subvolume that an entry names and that is not there: the folder does not list.
+    // A subvolume that an entry names and that is not there: the folder lists without that entry.
     let shown = open_own(image, subvolume_gone(bytes, nodes, FOLDER), Vec::new());
-    let e = shown.list(&root_id).unwrap_err();
-    assert_eq!(e.kind, Kind::Damaged, "{e}");
+    let rows = shown.list(&root_id).unwrap_or_else(|e| panic!("{e}"));
+    let has = |name: &str| rows.iter().any(|row| row.0 == name);
+    assert!(!has(FOLDER) && has(FILE), "{rows:?}");
     assert_eq!(list(), [(What::Folder, Kind::Damaged, at("/"))]);
     assert_eq!(shown.state(), DiskState::DamageFound);
-    // Where the listing failed at one name, the app is told it and the log is not.
-    assert!(!e.unnamed().contains(FOLDER), "{e}");
+    let want = format!("{} {}", texts::left_out(Some(1), true), texts::DISK_DAMAGED);
+    assert_eq!(shown.warning(&root_id), Some(want));
+    // It goes to the log, which gets no names.
+    let why = api::doubt(root_id.clone()).unwrap().expect("a doubt").why;
+    assert!(!why.contains(FOLDER), "{why}");
     shown.close();
-    println!("damage: missing: ok: after a failed read unread; a subvolume: {e}");
+    println!("damage: missing: ok: after a failed read unread; a subvolume: {why}");
 
     // Sound, and with the node on the way marked: no loss.
     let shown = open_own(image, Vec::new(), Vec::new());
@@ -3133,6 +3327,7 @@ fn main() -> ExitCode {
     check_errors_option(&smoke, &smoke_bytes, &smoke_nodes, &smoke_base);
     check_relabelled(&smoke, &smoke_bytes);
     check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
+    check_data_alone(&smoke, &smoke_bytes, &smoke_nodes);
     check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
     check_missing(&smoke, &smoke_bytes, &smoke_nodes);
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
@@ -3182,6 +3377,7 @@ fn main() -> ExitCode {
         &small,
     );
     check_folder_link(&many, &many_bytes, &many_nodes);
+    check_gap(&many, &many_bytes, &many_nodes);
     check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
     drop(smoke_bytes);
@@ -3218,6 +3414,7 @@ fn main() -> ExitCode {
     let entries = journal(&unclean_bytes);
     check_torn(&unclean, &entries);
     let newest = entries.iter().rfind(|e| e.flush).unwrap();
+    check_older_state(&unclean, newest.at);
     let flush = format!("newest flush of the journal at {}", newest.at);
     let cases: Vec<Case> = nodes(&unclean_bytes, &unclean_reads)
         .iter()

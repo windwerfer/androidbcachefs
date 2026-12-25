@@ -8,6 +8,7 @@ use std::ffi::CString;
 use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
@@ -17,6 +18,7 @@ use abfs_ui::texts;
 
 use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, Part, locked};
+use crate::news::News;
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
@@ -26,6 +28,9 @@ use crate::state::{Failure, Refusals, Snapshot};
 
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
 static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
+
+/// That a disk is known to be worse than was told.
+static WORSE: News = News::new();
 
 thread_local! {
     /// The open volumes: used on the engine thread only.
@@ -52,7 +57,8 @@ fn shown() -> MutexGuard<'static, Snapshot> {
 }
 
 /// @f on the registry, on the engine thread, and the disks as they are after it put in the snapshot,
-/// before the caller has its answer; a panic there is `Internal` and poisons the engine.
+/// before the caller has its answer, and told if one is worse; a panic there is `Internal` and poisons
+/// the engine.
 fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
     f: impl FnOnce(&mut Registry) -> std::result::Result<T, E> + Send + 'static,
 ) -> std::result::Result<T, E> {
@@ -60,8 +66,13 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
         REGISTRY.with_borrow_mut(|r| {
             let answer = f(r);
             let (disks, closed) = (r.disks(), r.closed());
-            let mut shown = shown();
-            (shown.disks, shown.closed) = (disks, closed);
+            {
+                let mut shown = shown();
+                (shown.disks, shown.closed) = (disks, closed);
+            }
+            if r.got_worse() {
+                WORSE.tell();
+            }
             answer
         })
     })
@@ -234,8 +245,8 @@ pub fn close(root_id: String) -> Result<()> {
 }
 
 /// What is known of the damage of the volume @root_id, up to now; asked after a call, its `state()`
-/// says whether the answer can be trusted. For Rust only: no JNI call has it, and no row says it; the
-/// screen has it as the disk's state ([`snapshot`]).
+/// says whether the answer can be trusted. For Rust only: no JNI call has it. The screen has it as the
+/// disk's state ([`snapshot`]), other apps as words in the [`roots`] and above the [`children`].
 pub fn damage(root_id: String) -> Result<Damage> {
     on_engine(move |r| r.damage(&root_id))
 }
@@ -247,7 +258,16 @@ pub fn doubt(id: String) -> Result<Option<Doubt>> {
     on_engine(move |r| r.doubt(&id))
 }
 
-/// A row per open volume, in @projection (null: the default columns).
+/// Waits until a disk is known to be damaged or unread where that was not told before, or more so: the
+/// words in the [`roots`] and above the [`children`] of its folders are then others. What comes before the
+/// next wait counts once, and a disk at most a few times, as its state only gets worse. False: nothing
+/// within @limit; without one it waits on. Waits for no engine call; for one thread.
+pub fn wait_for_worse(limit: Option<Duration>) -> bool {
+    WORSE.wait(limit)
+}
+
+/// A row per open volume, in @projection (null: the default columns). Its summary begins with the damage
+/// known of the disk, that in the data of files among it.
 pub fn roots(projection: Option<Vec<String>>) -> Result<Table> {
     on_engine(move |r| Ok(root_table(&r.roots(), projection.as_deref())))
 }
@@ -257,9 +277,16 @@ pub fn document(id: String, projection: Option<Vec<String>>) -> Result<Table> {
     on_engine(move |r| Ok(doc_table(&[r.document(&id)?], projection.as_deref())))
 }
 
-/// The rows of the directory @id's entries that are shown, in @projection.
+/// The rows of the directory @id's entries that are shown, in @projection, with a warning if some may be
+/// missing or wrong: entries of it were left out, or the disk's index is damaged or could not be read whole.
 pub fn children(id: String, projection: Option<Vec<String>>) -> Result<Table> {
-    on_engine(move |r| Ok(doc_table(&r.children(&id)?, projection.as_deref())))
+    on_engine(move |r| {
+        let rows = r.children(&id)?;
+        Ok(Table {
+            warning: r.warning(&id),
+            ..doc_table(&rows, projection.as_deref())
+        })
+    })
 }
 
 /// Whether the document @id is the document @parent or below it (`Provider.isChildDocument`,

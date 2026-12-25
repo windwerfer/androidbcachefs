@@ -11,6 +11,7 @@ import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
+import android.net.Uri;
 import android.os.Build;
 import android.provider.DocumentsContract;
 import java.io.File;
@@ -43,6 +44,9 @@ final class UsbVolumes {
 
     /** The app's files directory, where the settings are; read before this returns. */
     private static native void filesDir(String path);
+
+    /** Waits until other apps are to be told more of a disk's damage; false: never again. */
+    private static native boolean worse();
 
     private static final String ACTION_PERMISSION = "org.androidbcachefs.USB_PERMISSION";
 
@@ -156,6 +160,15 @@ final class UsbVolumes {
         IntentFilter filter = new IntentFilter(ACTION_PERMISSION);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         register(app, receiver, filter);
+        // The addresses of all folders (Provider.queryChildDocuments) are below it.
+        Uri folders = Uri.parse("content://" + Provider.AUTHORITY + "/document");
+        new Thread(() -> {
+            load();
+            while (worse()) {
+                notifyRoots(app);
+                app.getContentResolver().notifyChange(folders, null);
+            }
+        }, "abfs-news").start();
     }
 
     /** receiver for filter, not exported where Android has the flag (API 33). */

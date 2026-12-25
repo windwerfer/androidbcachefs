@@ -388,12 +388,11 @@ Withdrawn: it concerned tooling outside this repository.
   lockfiles to agree, so such a bump is made in both.
 
 ## G35: one damaged directory entry fails its whole listing
-- **Status:** open (review-goal5 finding 16, found by reading the code; recorded by session
-  g5-fix-fs-read, 2026-12-21; no damaged image tried).
-- `Volume::read_dir` (`tools/fs-read/src/lib.rs`) looks each name up and fails the listing on the
-  first lookup that fails, so a directory with one bad dirent cannot be opened at all, and the
-  provider shows none of its entries. Skipping and logging the bad entry instead would be a
-  partial listing; whether the app may show one is the owner's call.
+- **Status:** closed 2026-12-25 (session damage-d5; the owner decided on 2026-12-22 that a damaged folder opens); not compiled or
+  run when this was written.
+- `Volume::list_dir` (`tools/fs-read/src/lib.rs`) leaves out a name whose lookup fails, goes on behind a node of the folder that
+  cannot be read, and says what is missing; the app marks the folder and warns above its entries. It is an error only if nothing of
+  the folder can be read or the device fails as a whole. `Volume::read_dir` gives all entries or an error, as before.
 
 ## G36: `known` map in `registry.rs` grows unbounded while a volume stays open
 - **Status:** open (review-goal5 finding 9; tracked as a gap per owner decision 2026-12-22; not
@@ -411,7 +410,8 @@ Withdrawn: it concerned tooling outside this repository.
 ## G38: which damage the app notices, and what it cannot notice
 - **Status:** a file that cannot be trusted does not open (plan-damage D2), a folder that misses entries is marked, and the
   app's screen tells the state of the whole disk (plan-goal6 S1). The app keeps a list of the files and folders refused or not
-  completely read, and the screen has their numbers (plan-damage D4); no text names them yet (D5, D10).
+  completely read, and the screen has their numbers (plan-damage D4); no text names them yet (D10). Other apps are warned in
+  the listings and beside the disk's name (plan-damage D5; not compiled or run when this was written).
 - **What is known of a volume** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
   looked at after the open and after every call). `Damage::state()` is one of three, and from *unread* on an
   answer may be incomplete or wrong:
@@ -439,6 +439,17 @@ Withdrawn: it concerned tooling outside this repository.
     15 microseconds, each of its entries about as much. Not measured on the tablet.
 - **One bad transfer can still look like damage:** file data and a refused open are read once more, a btree node of an open
   volume is not. One that arrives wrong once counts as damage until the volume closes. Reading it again is not built.
+- **What other apps are told** (plan-damage D5), and what they are not:
+  - **A copy of a folder that misses entries reports success:** Android's Files app does not look at the warning while it copies
+    (plan-damage section 5). A provider could only refuse the whole listing, and the owner decided that a damaged folder opens. Only our
+    own notification can say it: D9.
+  - The warning above a folder's entries is of what is known when it is listed. If the disk gets worse, open folders are listed again;
+    an entry left out of one folder alone, by damage in a file's data, is told in the next listing of that folder.
+  - Of a disk plugged in again, damage known from before is beside its name at once, above its folders only once it is met again or if
+    the disk itself says so.
+  - A made-up document id with a subvolume that does not exist makes a sound disk count as damaged, now in its folders too: the engine
+    counts it as an error, whoever asked. Only an app with access to the disk can ask.
+  - Not seen on a device: how the lines look and whether they are cut off, and how soon an open folder shows a new one.
 - **What the app cannot notice:**
   - **damage under a checksum that fits:** it is what the disk says, so only what makes no sense is noticed. A name, a date,
     a size or a file's content can then be another one. The damage test holds each such case to four named limits;
@@ -498,7 +509,7 @@ Withdrawn: it concerned tooling outside this repository.
   takes a report of 96 KiB.
 - **The warning about unverified files waits in our app:** nothing brings the user there but the message of the failed open, and the other
   app may not show that. The notification that leads to it is decided (2026-12-22 Q6, 2026-12-24) and not part of S6: it comes with
-  plan-damage D5 and D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
+  plan-damage D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process

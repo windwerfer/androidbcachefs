@@ -21,7 +21,7 @@ use jni_sys::{
 
 use crate::api;
 use crate::error::{AppError, Kind, Result};
-use crate::rows::{Table, Value};
+use crate::rows::{EXTRA_ERROR, Table, Value};
 use crate::view::gl::Gl;
 use crate::view::{UI, Window};
 
@@ -203,6 +203,25 @@ impl Env {
         Ok(array)
     }
 
+    /// @warning as the [`EXTRA_ERROR`] of @cursor, a `MatrixCursor` (its class @matrix).
+    fn warn(&self, matrix: jclass, cursor: jobject, warning: &str) -> Jni<()> {
+        let bundle = self.class(c"android/os/Bundle")?;
+        let ctor = self.method(bundle, c"<init>", c"()V")?;
+        let sig = c"(Ljava/lang/String;Ljava/lang/String;)V";
+        let put = self.method(bundle, c"putString", sig)?;
+        let set = self.method(matrix, c"setExtras", c"(Landroid/os/Bundle;)V")?;
+        let extras = self.new_object(bundle, ctor, &[])?;
+        let (key, text) = (self.string(EXTRA_ERROR)?, self.string(warning)?);
+        let args = [jvalue { l: key }, jvalue { l: text }];
+        // SAFETY: `Bundle.putString(String, String)` on a Bundle.
+        unsafe { (self.f().CallVoidMethodA)(self.0, extras, put, args.as_ptr()) };
+        self.check()?;
+        let args = [jvalue { l: extras }];
+        // SAFETY: `MatrixCursor.setExtras(Bundle)` on a MatrixCursor.
+        unsafe { (self.f().CallVoidMethodA)(self.0, cursor, set, args.as_ptr()) };
+        self.check()
+    }
+
     /// @t as a new `MatrixCursor`.
     fn cursor(&self, t: &Table) -> Jni<jobject> {
         let columns = self.string_array(&t.columns)?;
@@ -257,6 +276,9 @@ impl Env {
             };
             self.drop_local(cells);
             self.check()?;
+        }
+        if let Some(warning) = &t.warning {
+            self.warn(matrix, cursor, warning)?;
         }
         Ok(cursor)
     }
@@ -441,6 +463,24 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_notOpened(
     if let Err(e) = told {
         e.log_of("notOpened");
     }
+}
+
+/// `UsbVolumes.worse(): boolean`: waits until a disk is known to be damaged or unread where that was not told
+/// before, or more so ([`api::wait_for_worse`]); then the roots and the open folders are to be read
+/// again. False: it cannot wait, now or later. Throws nothing.
+///
+/// # Safety
+/// Called by the JVM only, on a thread that does nothing else.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_worse(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) -> jboolean {
+    abfs_android_glue::start(TAG);
+    caught(|| Ok(api::wait_for_worse(None))).unwrap_or_else(|e| {
+        e.log_of("worse");
+        false
+    })
 }
 
 /// `UiView.created()`: the render thread has a new OpenGL context, and what lived in an earlier one
@@ -629,7 +669,8 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_Provider_document(
 }
 
 /// `Provider.children(String id, String[] projection): Cursor`: the rows of the directory's
-/// entries that are shown. Throws `FileNotFoundException`.
+/// entries that are shown, and in the cursor's extras the warning that some may be missing. Throws
+/// `FileNotFoundException`.
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_Provider_document`]'s.

@@ -44,6 +44,15 @@ impl DiskState {
         self >= DiskState::DamageRecorded
     }
 
+    /// The same without what is no news of damage, and whether it was recorded or found.
+    pub(crate) fn met(self) -> Known {
+        match self {
+            DiskState::NoDamageRecorded | DiskState::CheckDue => Known::NothingMet,
+            DiskState::Unread => Known::Unread,
+            DiskState::DamageRecorded | DiskState::DamageFound => Known::Damaged,
+        }
+    }
+
     fn text(self) -> &'static str {
         match self {
             DiskState::NoDamageRecorded => texts::NO_DAMAGE_RECORDED,
@@ -308,6 +317,7 @@ mod tests {
             assert_eq!(is, state, "{known:?}, found {found}, due {check_due}");
             let damage = matches!(known, Known::Damaged);
             assert_eq!(is.is_damage(), damage, "{is:?}");
+            assert_eq!(is.met(), known, "{is:?}");
         }
     }
 

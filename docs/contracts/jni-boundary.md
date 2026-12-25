@@ -28,10 +28,10 @@ From Rust to Java:
 |---|---|
 | The smoke test's outcome | the text for the screen; the result itself is in a file Rust wrote |
 | An open filesystem | its root id (the filesystem's UUID); Java never sees a pointer |
-| Roots, a document, a directory listing | a `MatrixCursor` Rust builds in the projection Java passed: name, MIME type, size, time, flags, a stable id |
+| Roots, a document, a directory listing | a `MatrixCursor` Rust builds in the projection Java passed: name, MIME type, size, time, flags, a stable id; for a listing also a warning, a text in its extras |
 | An open document | a handle (a `long`) and its size; Java never sees a pointer |
 | File data | bytes copied into a buffer Java owns |
-| Whether a document is below another | a boolean |
+| Whether a document is below another; that a disk is known to be worse than was told | a boolean |
 | When the screen is drawn next | a `long`: 0 at once, above 0 ask again in so many milliseconds, below 0 never: show the text instead |
 | What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id, for the file browser; `share`: the report) |
 | An error | see *Errors* |
@@ -47,6 +47,7 @@ change to this contract.
 | `UsbVolumes.open(fd, device)` | open the USB disk, register its filesystem; its root id | `IOException` |
 | `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
 | `UsbVolumes.notOpened(device, allowed)` | why a plugged-in device is not open | nothing |
+| `UsbVolumes.worse()` | waits until a disk is known to be worse than was told; then Java notifies the roots and the open folders. False: it cannot wait | nothing: logged |
 | `MainActivity.status()` | the plain text: shown if the screens cannot be drawn, and the view's description | nothing |
 | `UiView.created()`, `resumed()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; the app is on the screen again; what Android says of the window; one touch | nothing |
 | `UiView.goBack()` | Back; false: leave the app | nothing |
@@ -85,11 +86,10 @@ class. No release build may open an image file through the boundary.
 
 - Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9).
 - **The calls of `UiView`** run on its render thread and wait for no engine call: a frame shows a copy of what the app last knew.
-- Rust may run threads of its own (the engine does); they never call into Java.
-- **All engine work runs on one native thread that never exits.** The engine's set-up registers
-  its thread with RCU for the life of the process, and a registered thread that exits crashes
-  the process later ([gaps](../gaps.md) G18). A call from Java hands its work to that thread and
-  waits for the answer; no engine call runs on a Java thread.
+- Rust may run threads of its own (the engine does); they never call into Java. `UsbVolumes.worse` waits on a Java thread of its own instead.
+- **All engine work runs on one native thread that never exits.** The engine's set-up registers its thread with RCU for the life of the
+  process, and a registered thread that exits crashes the process later ([gaps](../gaps.md) G18). A call from Java hands its work to that
+  thread and waits for the answer; no engine call runs on a Java thread.
 - A root may be used from several Java threads; Rust serializes what needs it.
 
 ## Errors
@@ -120,9 +120,8 @@ The boundary has no call that writes, creates, renames or deletes anything on th
 ## Checks
 
 The Android smoke test (roadmap goal 3), `scripts/android-smoke.sh`: the app passes its files
-directory through the boundary (`tools/android-smoke`), Rust opens the image read-only and hands the engine its descriptor, and the
-manifest of every directory and file read must match the host's.
-It checks the threading rule (the app must still be alive after its result), not the error kinds or the poisoning (G11).
+directory through the boundary (`tools/android-smoke`), Rust opens the image read-only and hands the engine its descriptor, and the manifest of
+every directory and file read must match the host's. It checks the threading rule (the app must still be alive after its result), not the error kinds or the poisoning (G11).
 
 On the host: `tools/android-glue/tests/poison.rs` forces a panic on the engine thread and on the
 calling thread (the poisoning); `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`)
@@ -134,6 +133,7 @@ in `tools/app/rust/src/view/` check the screen's calls below JNI, without OpenGL
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *What crosses*: a listing's warning; *The calls*, *Threading*: `UsbVolumes.worse` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet; *The calls*: `UsbVolumes.filesDir` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing code does not stop other apps from reading" (owner, 2026-12-22, Q2 = a) | the screen: *What crosses*, *The calls* (`UiView`, `UsbVolumes.notOpened`), *Threading*, *Errors*, *Checks* |
 | 2026-12-24 | "tests must be able to fetch the log without the owner, from logcat or from a file in the app's own folder" (owner, 2026-12-22, Q4) | *The calls*: `DebugImageActivity.openImage`, debug builds only, also writes `report.txt`; no new call, nothing on the disk |

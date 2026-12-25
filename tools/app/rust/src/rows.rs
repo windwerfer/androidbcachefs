@@ -15,7 +15,12 @@ pub enum Value {
 pub struct Table {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
+    /// What the other app shows above the rows, with a warning sign: [`EXTRA_ERROR`] of the cursor.
+    pub warning: Option<String>,
 }
+
+/// `DocumentsContract.EXTRA_ERROR`.
+pub const EXTRA_ERROR: &str = "error";
 
 /// `Root.FLAG_LOCAL_ONLY`.
 pub const ROOT_FLAG_LOCAL_ONLY: i64 = 1 << 1;
@@ -106,7 +111,11 @@ pub fn root_table(roots: &[RootRow], projection: Option<&[String]>) -> Table {
         .iter()
         .map(|r| columns.iter().map(|c| r.value(c)).collect())
         .collect();
-    Table { columns, rows }
+    Table {
+        columns,
+        rows,
+        warning: None,
+    }
 }
 
 /// @docs in @projection; a column no document has is null.
@@ -116,7 +125,11 @@ pub fn doc_table(docs: &[DocRow], projection: Option<&[String]>) -> Table {
         .iter()
         .map(|d| columns.iter().map(|c| d.value(c)).collect())
         .collect();
-    Table { columns, rows }
+    Table {
+        columns,
+        rows,
+        warning: None,
+    }
 }
 
 /// @sec and @nsec since the epoch in milliseconds, as `last_modified` holds them (rounded down).

@@ -33,7 +33,7 @@ JNI_EXPORTS=(Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
   Java_org_androidbcachefs_smoke_SmokeActivity_usbNotOpened)
 # The native methods the app's Java declares (tools/app/rust/src/jni.rs).
 APP_EXPORTS=(Java_org_androidbcachefs_UsbVolumes_open Java_org_androidbcachefs_UsbVolumes_close
-  Java_org_androidbcachefs_UsbVolumes_filesDir
+  Java_org_androidbcachefs_UsbVolumes_filesDir Java_org_androidbcachefs_UsbVolumes_worse
   Java_org_androidbcachefs_UsbVolumes_notOpened Java_org_androidbcachefs_UiView_created
   Java_org_androidbcachefs_UiView_resumed
   Java_org_androidbcachefs_UiView_window Java_org_androidbcachefs_UiView_touch

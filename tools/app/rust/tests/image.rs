@@ -139,7 +139,9 @@ fn shown_names(tree: &Path, dir: &Path) -> Vec<String> {
 /// The directory @id against @dir of @tree, recursively, @above the ids of the directories that
 /// hold it; the number of documents.
 fn check_dir(id: &str, above: &[String], tree: &Path, dir: &Path) -> usize {
-    let listed = rows(&api::children(id.to_string(), None).unwrap_or_else(|e| panic!("{e}")));
+    let table = api::children(id.to_string(), None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(table.warning, None, "{id}: sound");
+    let listed = rows(&table);
     let mut want: Vec<(String, fs::Metadata)> = fs::read_dir(dir)
         .unwrap()
         .filter_map(|e| {

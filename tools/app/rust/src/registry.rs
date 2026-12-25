@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use abfs_android_glue::{Priority, breaks_a_line, log};
 use abfs_fs_read::{
-    Cause, Damage, Doubt, DoubtKind, Kind as Ino, NamedSource, Origin, Stat, SubvolInum, Super,
-    Volume,
+    Cause, Damage, Doubt, DoubtKind, Kind as Ino, NamedSource, Origin, Stat, State, SubvolInum,
+    Super, Volume,
 };
-use abfs_ui::texts::LOCKED;
+use abfs_ui::texts::{self, LOCKED};
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 
 use crate::error::{AppError, Kind, Result, source_kind};
@@ -218,6 +218,30 @@ struct Link {
     missed: Option<SubvolInum>,
 }
 
+/// What the last listing of a folder left out that should perhaps be there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LeftOut {
+    /// None: a part of the folder could not be read, and nobody knows how many it has.
+    entries: Option<u64>,
+    /// Why, the worst of all.
+    doubt: Doubt,
+}
+
+/// What is said of a disk in other apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Said {
+    /// Above the entries of each folder: what is known of the index.
+    folders: State,
+    /// Beside the disk's name: of all of it.
+    root: State,
+}
+
+impl Said {
+    fn is_worse_than(self, before: Said) -> bool {
+        self.folders > before.folders || self.root > before.root
+    }
+}
+
 /// One open filesystem.
 struct Open {
     /// This open's number in the process, never reused: the handles of its documents name it.
@@ -243,9 +267,10 @@ struct Open {
     /// The symlinks that resolved to each directory: they are listed with its id, so each is a way
     /// to it.
     leading: HashMap<SubvolInum, Vec<SubvolInum>>,
-    /// The directories whose last listing left entries out that should perhaps be there, and why.
-    /// It says nothing against the entries listed.
-    incomplete: HashMap<SubvolInum, Doubt>,
+    /// The directories whose last listing left entries out. It says nothing against the entries listed.
+    incomplete: HashMap<SubvolInum, LeftOut>,
+    /// As of the last call; None before the end of the open.
+    told: Option<Said>,
 }
 
 /// An open volume's tree as [`resolve`] reads it; entries it lists are remembered as known, and
@@ -344,6 +369,23 @@ fn missing(vol: &Volume, e: AppError) -> AppError {
     e.told_as(doubt.kind.into())
 }
 
+/// @e, the failure of an entry; Err if it is not the entry's own.
+fn own(e: AppError) -> Result<AppError> {
+    match e.kind {
+        Kind::Gone | Kind::Timeout | Kind::Refused | Kind::KeyNeeded | Kind::Internal => Err(e),
+        _ => Ok(e),
+    }
+}
+
+/// What the failure @e, an entry's [`own`], says of it.
+fn doubt_of(vol: &Volume, e: &AppError) -> Doubt {
+    match e.kind {
+        // Known, whatever else could not be read.
+        Kind::Damaged => Doubt::new(DoubtKind::Damaged, e.unnamed()),
+        _ => vol.doubt_of_failure(e.unnamed()),
+    }
+}
+
 /// The inode @inum. `NotFound` only if nothing refers to it ([`refers_to`]).
 fn stat(vol: &Volume, known: &HashMap<SubvolInum, Known>, inum: SubvolInum) -> Result<Stat> {
     vol.stat(inum).map_err(|e| {
@@ -361,6 +403,29 @@ impl Open {
     fn damage(&self) -> Damage {
         let vol = self.vol.as_ref();
         vol.map_or_else(|| self.said.damage.clone(), Volume::damage)
+    }
+
+    /// What is known of its index, on which its folders depend ([`Volume::index`]).
+    fn index(&self) -> State {
+        let vol = self.vol.as_ref();
+        vol.map_or_else(|| self.said.damage.index(), Volume::index)
+    }
+
+    /// What is told above the entries of the folder @dir, after its listing. A locked disk shows none,
+    /// damaged or not, so nothing is said of them.
+    fn warning(&self, dir: SubvolInum) -> Option<String> {
+        self.vol.as_ref()?;
+        let left_out = self.incomplete.get(&dir).map(|left| {
+            let damage = left.doubt.kind != DoubtKind::Unread;
+            texts::left_out(left.entries, damage)
+        });
+        let disk = match self.index() {
+            State::NothingMet => None,
+            State::Unread => Some(texts::DISK_UNREAD.to_string()),
+            State::Damaged => Some(texts::DISK_DAMAGED.to_string()),
+        };
+        let parts: Vec<String> = left_out.into_iter().chain(disk).collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     fn disk(&self) -> Disk {
@@ -506,9 +571,9 @@ impl Open {
         })
     }
 
-    /// The rows of the directory @dir. An entry whose row fails, or that is left out though it cannot
-    /// be trusted, does not fail the others: @dir is noted as incomplete. A device that no longer
-    /// reads does.
+    /// The rows of the directory @dir. An entry that cannot be read or whose row fails, or that is left out
+    /// though it cannot be trusted, does not fail the others, nor does a part of the directory: @dir is
+    /// noted as incomplete. A device that no longer reads does.
     fn children(&mut self, dir: SubvolInum) -> Result<Vec<DocRow>> {
         if self.vol.is_none() && dir == ROOT {
             return Ok(Vec::new());
@@ -524,13 +589,15 @@ impl Open {
             ));
         }
         // The directory is there: what is not is something it names.
-        let entries = vol
-            .read_dir(dir)
-            .map_err(|e| missing(vol, AppError::fs(&e, Kind::Io)))?;
-        let mut rows = Vec::with_capacity(entries.len());
-        let mut lost = 0;
+        let failed = |e: &abfs_fs_read::Error| missing(vol, AppError::fs(e, Kind::Io));
+        let listing = vol.list_dir(dir).map_err(|e| failed(&e))?;
         let mut worst = None;
-        for e in entries {
+        for e in listing.gaps.iter().chain(&listing.lost) {
+            worst = Doubt::worst(worst, Some(doubt_of(vol, &own(failed(e))?)));
+        }
+        let mut lost = listing.lost.len() as u64;
+        let mut rows = Vec::with_capacity(listing.entries.len());
+        for e in listing.entries {
             let name = e.name.into_encoded_bytes();
             remember(&mut self.known, e.inum, name.clone(), dir);
             let failed = match self.row(e.inum, &name) {
@@ -554,11 +621,9 @@ impl Open {
                 format!("{}: {e}", self.device),
             ));
         }
-        let mark = worst.map(|d: Doubt| Doubt {
-            why: format!("{lost} of its entries left out: {}", d.why),
-            ..d
-        });
-        self.note_incomplete(dir, mark);
+        let entries = listing.gaps.is_empty().then_some(lost);
+        let left_out = worst.map(|doubt| LeftOut { entries, doubt });
+        self.note_incomplete(dir, left_out);
         Ok(rows)
     }
 
@@ -569,10 +634,6 @@ impl Open {
         inum: SubvolInum,
         failed: Option<AppError>,
     ) -> Result<Option<Doubt>> {
-        let own = |e: AppError| match e.kind {
-            Kind::Gone | Kind::Timeout | Kind::Refused | Kind::KeyNeeded | Kind::Internal => Err(e),
-            _ => Ok(e),
-        };
         let failed = failed.map(own).transpose()?;
         let failed = match self.doubt(inum) {
             Ok(Some(doubt)) => return Ok(Some(doubt)),
@@ -580,31 +641,27 @@ impl Open {
             Err(e) => Some(own(e)?),
         };
         let vol = self.vol()?;
-        Ok(failed.map(|e| match e.kind {
-            // Known, whatever else could not be read.
-            Kind::Damaged => Doubt::new(DoubtKind::Damaged, e.unnamed()),
-            _ => vol.doubt_of_failure(e.unnamed()),
-        }))
+        Ok(failed.map(|e| doubt_of(vol, &e)))
     }
 
-    /// @mark, of the listing of @dir just made, in place of the last one's; logged if it is new.
-    fn note_incomplete(&mut self, dir: SubvolInum, mark: Option<Doubt>) {
-        let Some(mark) = mark else {
+    /// What the listing of @dir just made has @left_out, in place of the last one's; logged if it is new.
+    fn note_incomplete(&mut self, dir: SubvolInum, left_out: Option<LeftOut>) {
+        let Some(mut left_out) = left_out else {
             self.incomplete.remove(&dir);
             return;
         };
-        if self.incomplete.get(&dir) != Some(&mark) {
+        let what = match left_out.entries {
+            Some(n) => format!("{n} of its entries left out"),
+            None => "a part of it left out".to_string(),
+        };
+        left_out.doubt.why = format!("{what}: {}", left_out.doubt.why);
+        if self.incomplete.get(&dir) != Some(&left_out) {
+            let (title, id, doubt) = (&self.title, self.doc_id(dir), &left_out.doubt);
             log(
                 Priority::Warn,
-                &format!(
-                    "{}: {}: {:?}: {}",
-                    self.title,
-                    self.doc_id(dir),
-                    mark.kind,
-                    mark.why
-                ),
+                &format!("{title}: {id}: {:?}: {}", doubt.kind, doubt.why),
             );
-            self.incomplete.insert(dir, mark);
+            self.incomplete.insert(dir, left_out);
         }
     }
 
@@ -655,7 +712,7 @@ impl Open {
             read.insert(*at);
             read.extend(link.missed);
         }
-        let mut worst = self.incomplete.get(&inum).cloned();
+        let mut worst = self.incomplete.get(&inum).map(|left| left.doubt.clone());
         for at in read {
             let doubt = match vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io)) {
                 Err(e) if e.kind == Kind::NotFound && refers_to(&self.known, at) => {
@@ -754,7 +811,7 @@ impl Open {
             Some(e) => is_loss(e.kind).then(|| e.clone()),
             None => {
                 let missed = self.incomplete.get(&dir);
-                missed.map(|doubt| AppError::of_doubt(doubt, doubt.why.as_str()))
+                missed.map(|left| AppError::of_doubt(&left.doubt, left.doubt.why.as_str()))
             }
         };
         why.map(|e| Loss::new(What::Folder, dir, path(&self.known, dir), &e))
@@ -876,6 +933,7 @@ impl Registry {
             links: HashMap::new(),
             leading: HashMap::new(),
             incomplete: HashMap::new(),
+            told: None,
         };
         open.log_damage();
         self.volumes.push(open);
@@ -919,21 +977,57 @@ impl Registry {
         Ok(())
     }
 
-    /// One row per volume that is not gone.
+    /// One row per volume that is not gone. What is known of its damage comes first in its summary, as the
+    /// line may be cut off at its end.
     pub fn roots(&self) -> Vec<RootRow> {
         self.volumes
             .iter()
             .filter(|v| v.gone.is_none())
-            .map(|v| RootRow {
-                root_id: uuid_text(&v.uuid),
-                title: v.title.clone(),
-                summary: match v.vol {
-                    Some(_) => v.device.clone(),
-                    None => format!("{}; {LOCKED}", v.device),
-                },
-                document_id: DocId::of_root(v.uuid).to_string(),
+            .map(|v| {
+                let damage = match self.said(v).root {
+                    State::NothingMet => None,
+                    State::Unread => Some(texts::ROOT_UNREAD),
+                    State::Damaged => Some(texts::ROOT_DAMAGED),
+                };
+                let locked = v.vol.is_none().then_some(LOCKED);
+                let parts = damage.into_iter().chain([v.device.as_str()]).chain(locked);
+                RootRow {
+                    root_id: uuid_text(&v.uuid),
+                    title: v.title.clone(),
+                    summary: parts.collect::<Vec<_>>().join("; "),
+                    document_id: DocId::of_root(v.uuid).to_string(),
+                }
             })
             .collect()
+    }
+
+    /// What other apps are told of @open now; beside its name also what was known when it was closed
+    /// before, as on the screen ([`Disk::known`]).
+    fn said(&self, open: &Open) -> Said {
+        let folders = open.index();
+        Said {
+            folders,
+            root: folders.max(self.disk(open).known().met()),
+        }
+    }
+
+    /// Whether other apps are to be told more of a volume than after the last call. Not of one that was
+    /// opened by this call or is gone: that its root comes or goes is told by who opens and closes it.
+    pub(crate) fn got_worse(&mut self) -> bool {
+        let said: Vec<Said> = self.volumes.iter().map(|open| self.said(open)).collect();
+        let mut worse = false;
+        for (open, said) in self.volumes.iter_mut().zip(said) {
+            let before = open.told.replace(said);
+            worse |= open.gone.is_none() && before.is_some_and(|before| said.is_worse_than(before));
+        }
+        worse
+    }
+
+    /// What is told above the entries of the folder @id, after [`Self::children`] gave them.
+    pub(crate) fn warning(&self, id: &str) -> Option<String> {
+        let doc = DocId::parse(id)?;
+        let open = self.volumes.iter().find(|v| v.uuid == doc.uuid)?;
+        open.warning(doc.inum)
     }
 
     /// @f on the volume of the document @id. An error that says `Gone` marks the volume gone. After
@@ -1138,11 +1232,15 @@ impl Registry {
 
     /// Every volume as it is now, for the [`crate::state::Snapshot`].
     pub fn disks(&self) -> Vec<Disk> {
-        let disks = self.volumes.iter().map(|open| Disk {
+        self.volumes.iter().map(|open| self.disk(open)).collect()
+    }
+
+    /// @open with its list.
+    fn disk(&self, open: &Open) -> Disk {
+        Disk {
             listed: lists_of(&self.lists).listed(open.list),
             ..open.disk()
-        });
-        disks.collect()
+        }
     }
 
     /// Every disk closed and not opened again.
@@ -1258,12 +1356,76 @@ mod tests {
     #[test]
     fn an_entry_left_out_marks_its_folder_until_a_listing_has_it() {
         let mut open = one_volume(false).0.volumes.remove(0);
-        let mark = Doubt::new(DoubtKind::Damaged, "1 of its entries left out");
-        open.note_incomplete(ino(2), Some(mark.clone()));
-        assert_eq!(open.incomplete.get(&ino(2)), Some(&mark));
-        assert_eq!(open.incomplete.len(), 1);
+        for (entries, why) in [
+            (Some(1), "1 of its entries left out: lost"),
+            (None, "a part of it left out: lost"),
+        ] {
+            open.note_incomplete(ino(2), Some(left_out(entries, DoubtKind::Damaged)));
+            let left = &open.incomplete[&ino(2)];
+            assert_eq!((left.entries, left.doubt.why.as_str()), (entries, why));
+            assert_eq!(open.incomplete.len(), 1);
+        }
         open.note_incomplete(ino(2), None);
         assert!(open.incomplete.is_empty());
+    }
+
+    fn left_out(entries: Option<u64>, kind: DoubtKind) -> LeftOut {
+        LeftOut {
+            entries,
+            doubt: Doubt::new(kind, "lost"),
+        }
+    }
+
+    #[test]
+    fn a_locked_disk_has_no_warning_above_its_folder_and_a_sound_one_nothing_beside_its_name() {
+        let (mut r, _, id) = one_volume(false);
+        r.volumes[0].note_incomplete(ROOT, Some(left_out(Some(1), DoubtKind::Damaged)));
+        assert_eq!(r.warning(&id), None);
+        assert_eq!(r.warning("no id"), None);
+        assert_eq!(r.roots()[0].summary, format!("d; {LOCKED}"));
+    }
+
+    #[test]
+    fn what_was_known_before_a_replug_is_beside_the_name_and_a_new_disk_is_no_news() {
+        let (mut r, ..) = one_volume(false);
+        assert!(!r.got_worse(), "just opened");
+        assert!(!r.got_worse(), "as before");
+        let id = uuid_text(&r.volumes[0].uuid);
+        let mut again = one_volume(false).0.volumes.remove(0);
+        let mut last = r.disks().remove(0);
+        last.state = DiskState::DamageFound;
+        lists_of(&r.lists).close(r.volumes[0].list, last);
+        again.list = lists_of(&r.lists).begin(Key::of(&again.said));
+        r.volumes = vec![again];
+        assert!(!r.got_worse(), "opened again");
+        let root = r.roots().remove(0);
+        assert_eq!(root.root_id, id);
+        assert_eq!(root.summary, format!("Damaged; d; {LOCKED}"));
+    }
+
+    #[test]
+    fn only_a_worse_state_of_a_disk_that_is_there_is_news() {
+        use State as S;
+        let said = |folders, root| Said { folders, root };
+        let none = said(S::NothingMet, S::NothingMet);
+        for (before, now, worse) in [
+            (none, none, false),
+            (none, said(S::NothingMet, S::Damaged), true),
+            (none, said(S::Unread, S::Unread), true),
+            (
+                said(S::NothingMet, S::Damaged),
+                said(S::Damaged, S::Damaged),
+                true,
+            ),
+            (
+                said(S::Unread, S::Damaged),
+                said(S::Unread, S::Damaged),
+                false,
+            ),
+            (said(S::Damaged, S::Damaged), none, false),
+        ] {
+            assert_eq!(now.is_worse_than(before), worse, "{before:?}, {now:?}");
+        }
     }
 
     #[test]
@@ -1334,6 +1496,7 @@ mod tests {
             links: HashMap::new(),
             leading: HashMap::new(),
             incomplete: HashMap::new(),
+            told: None,
         };
         let id = open.doc_id(ROOT);
         let registry = Registry {
@@ -1628,8 +1791,7 @@ mod tests {
             let loss = open.lost_folder(ino(2), Some(&failed(kind)));
             assert_eq!(loss.map(|l| l.kind), is.then_some(kind));
         }
-        let mark = Doubt::new(DoubtKind::Unread, "1 of its entries left out");
-        open.note_incomplete(ino(2), Some(mark));
+        open.note_incomplete(ino(2), Some(left_out(Some(1), DoubtKind::Unread)));
         let loss = open.lost_folder(ino(2), None).unwrap();
         assert_eq!((loss.what, loss.kind), (What::Folder, Kind::Unread));
         assert_eq!(loss.path.as_deref(), Some("/n2"));

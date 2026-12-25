@@ -19,6 +19,7 @@ use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_block_source::FileSource;
 use abfs_block_source::usb::disk::UsbDisk;
 use abfs_fs_read::{Cause, DoubtKind, NamedSource, Origin, State};
+use abfs_ui::texts;
 use abfs_usb_sim::{Fault, MEDIUM_ERROR, UsbSim, When};
 use bcachefs_kernel::os::block_source::{Aligned, IoCause, SourceError};
 
@@ -349,15 +350,19 @@ fn check_open_fails(kind: &str) {
     println!("errors: {kind}: ok: failed opens: {before} with no superblock, {after} after it");
 }
 
-/// A folder of the image with many files, a node of it wrong, or not read in time. A read of a file
-/// failed before: that is no reason for it.
+/// A folder of the image with many files, a node of it wrong: the entries in the others are listed, and a
+/// warning says that some may be missing. Or it is not read in time: no list. A read of a file failed before:
+/// that is no reason for it.
 fn check_folder() {
     const NODES: usize = 4;
     let folder = |case: &Case| find(&case.root, "many");
     let case = Case::open("many", "large-5m.bin");
     let id = folder(&case);
     case.set(every(Act::Pass));
-    let first = api::children(id.clone(), None).unwrap().rows.remove(0);
+    let mut whole = api::children(id.clone(), None).unwrap();
+    assert_eq!(whole.warning, None);
+    let all = whole.rows.len();
+    let first = whole.rows.remove(0);
     let abfs_app::rows::Value::Str(first) = first[0].clone() else {
         panic!("{first:?}");
     };
@@ -365,7 +370,7 @@ fn check_folder() {
     places.dedup();
     case.close();
     assert!(places.len() >= NODES, "{places:?}");
-    let mut unlisted = 0;
+    let (mut unlisted, mut in_part) = (0, 0);
     for place in places.into_iter().take(NODES) {
         let case = Case::open("many", "large-5m.bin");
         let id = folder(&case);
@@ -378,9 +383,14 @@ fn check_folder() {
                 assert_eq!((e.kind, e.cause), (Kind::Damaged, Cause::Damaged), "{e}");
                 unlisted += 1;
             }
-            Ok(_) => {
+            Ok(table) => {
                 let doubt = api::doubt(id).unwrap().map(|d| d.kind);
                 assert_eq!(doubt, Some(DoubtKind::Damaged), "{place}");
+                assert!(table.rows.len() < all, "{place}: nothing missing");
+                assert!(!table.rows.is_empty(), "{place}: no error, and no entry");
+                let warning = table.warning.expect("a warning");
+                assert!(warning.ends_with(texts::DISK_DAMAGED), "{warning}");
+                in_part += usize::from(warning.starts_with(&texts::left_out(None, true)));
             }
         }
         assert_eq!(case.state(), State::Damaged, "{place}");
@@ -390,8 +400,11 @@ fn check_folder() {
         assert_eq!(is, (What::Folder, Kind::Damaged, Some("/many")), "{place}");
         case.close();
     }
-    assert!(unlisted > 0, "no listing failed");
-    println!("errors: many: ok: a node of a folder wrong, after a failed read: damaged");
+    assert!(in_part > 0, "no folder listed in part");
+    println!(
+        "errors: many: ok: a node of a folder wrong, after a failed read: damaged, {in_part} times \
+         listed in part, {unlisted} times not at all"
+    );
 
     let case = Case::open("many", "large-5m.bin");
     let id = folder(&case);

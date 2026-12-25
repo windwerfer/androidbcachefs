@@ -65,6 +65,35 @@ pub fn so_far(counts: &[String]) -> String {
     format!("{SO_FAR}: {}.", counts.join(", "))
 }
 
+/// Before the device in the line under a disk's name, in the side menu of Android's Files app and in
+/// other apps: what is known of its damage, that in the data of files among it.
+pub const ROOT_DAMAGED: &str = "Damaged";
+pub const ROOT_UNREAD: &str = "Not everything could be read";
+
+/// Above the entries of every folder there, of a disk whose index is damaged or could not be read whole.
+pub const DISK_DAMAGED: &str =
+    "This disk is damaged. Some files or folders may be missing or wrong.";
+pub const DISK_UNREAD: &str =
+    "Part of this disk could not be read. Some files or folders may be missing or wrong.";
+
+/// Before that, above the entries of a folder of which some are left out: how many, or None if nobody
+/// knows; for @damage, or else because they could not be read.
+pub fn left_out(entries: Option<u64>, damage: bool) -> String {
+    let (left_out, unread) = match entries {
+        Some(1) => ("1 entry of this folder is not shown".to_string(), "it"),
+        Some(n) => (format!("{n} entries of this folder are not shown"), "they"),
+        None => (
+            "Entries of this folder may be missing".to_string(),
+            "a part of it",
+        ),
+    };
+    if damage {
+        format!("{left_out} because of damage.")
+    } else {
+        format!("{left_out}: {unread} could not be read.")
+    }
+}
+
 pub const OPEN_FILES: &str = "Open in the file browser";
 pub const SHOW_LIST: &str = "Show these files and folders";
 
@@ -189,3 +218,46 @@ pub const UNCHECKED_IS: &str = "Part of the disk's index is damaged or could not
     missing, and bcachefs can't tell whether they are. That is why it does not open, even if files that can't be \
     verified are allowed.";
 pub const CLOSE: &str = "Close";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_folder_left_out_is_called_damage_only_if_it_is() {
+        for (entries, damage, want) in [
+            (
+                Some(1),
+                true,
+                "1 entry of this folder is not shown because of damage.",
+            ),
+            (
+                Some(2),
+                true,
+                "2 entries of this folder are not shown because of damage.",
+            ),
+            (
+                None,
+                true,
+                "Entries of this folder may be missing because of damage.",
+            ),
+            (
+                Some(1),
+                false,
+                "1 entry of this folder is not shown: it could not be read.",
+            ),
+            (
+                Some(2),
+                false,
+                "2 entries of this folder are not shown: they could not be read.",
+            ),
+            (
+                None,
+                false,
+                "Entries of this folder may be missing: a part of it could not be read.",
+            ),
+        ] {
+            assert_eq!(left_out(entries, damage), want);
+        }
+    }
+}

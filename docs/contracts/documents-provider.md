@@ -12,6 +12,8 @@ use with the USB OTG MVP (roadmap goal 5).
   the filesystem has opened, and disappears when the disk is unplugged or closed; the provider
   notifies the roots URI each time.
 - A root's title is the filesystem's label, or its UUID if it has none.
+- A root's summary is the device's name. Before it stands what is known of the disk's damage, also if only the data of files is
+  concerned and if it was known before a replug: that it is damaged, or that not everything could be read. After it, that it is locked.
 - Root flags: `FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD` (2 | 16 = 18), no other. Never
   `FLAG_SUPPORTS_CREATE`. Without `FLAG_SUPPORTS_IS_CHILD` the system picker hides the root from
   `ACTION_OPEN_DOCUMENT_TREE` (the request apps such as Total Commander make; owner, 2026-12-20).
@@ -76,8 +78,14 @@ use with the USB OTG MVP (roadmap goal 5).
   its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A file that is open keeps
   to the option as it was at its open: it has to be opened again. A read that fails is an error with
   it too.
-- An entry whose row cannot be made because of damage or a failed read is left out of its folder's listing, and
-  logged; the other entries are listed. A failure of the whole device fails the listing.
+- An entry that cannot be read, or whose row cannot be made, because of damage or a failed read is left out of its folder's listing, and
+  logged; the other entries are listed, also those behind a part of the folder that cannot be read. The listing fails only if nothing of the
+  folder can be read, or if the whole device fails.
+- A listing carries a warning (`EXTRA_ERROR` in the cursor's extras) if entries of the folder were left out, and in every folder if the
+  disk's metadata is damaged or could not be read whole. It says *damaged* only of damage, else that something could not be read. Damage
+  only in the data of files gives no warning in folders; a sound disk gives none anywhere. No other app is told more while it copies a folder.
+- When the disk is known to be worse than was told, the provider notifies the roots URI and, for the open folders, the URI set on each
+  listing's cursor. Only then: a few times for each open of a disk, however many reads fail.
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
 - After the disk is unplugged, open descriptors fail every further read with an IO error, the root
   disappears, and queries on its documents throw `FileNotFoundException`. A descriptor opened before
@@ -98,7 +106,8 @@ fails, the same id opens anew; on the links image (`make-test-image.sh --kind li
 to a directory (direct, chained, to the root) by its target's id and children, and the broken,
 escaping, absolute and looping ones left out. Unit tests in `registry.rs` cover hard links and a
 loop, in `resolve.rs` the symlink rules. `tools/app/rust/tests/damage.rs` checks on damaged images that no
-file is opened that cannot be trusted. `scripts/android-build.sh` checks that both APKs' manifests
+file is opened that cannot be trusted, that a listing which is wrong has its warning and the summary its word, that a sound disk has neither,
+and that a change is told once. `scripts/android-build.sh` checks that both APKs' manifests
 guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
 
 On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
@@ -114,6 +123,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *Roots*: the summary; *Failure*: a folder listed in part, the warning on a listing, when a change is told; *Checks*: the damage test |
 | 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: when the message for `Unverified` names our app, and where that tells of it; a file open from before the option |
 | 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |
 | 2026-12-23 | a damaged folder opens (owner, 2026-12-22; review of plan-damage D2) | *Failure*: a bad entry does not fail its folder's listing |

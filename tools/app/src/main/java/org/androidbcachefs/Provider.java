@@ -32,7 +32,7 @@ public final class Provider extends DocumentsProvider {
     private static native Cursor document(String id, String[] projection)
             throws FileNotFoundException;
 
-    /** The rows of the directory id's entries that are shown. */
+    /** The rows of the directory id's entries that are shown; a warning in the extras. */
     private static native Cursor children(String id, String[] projection)
             throws FileNotFoundException;
 
@@ -82,7 +82,11 @@ public final class Provider extends DocumentsProvider {
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder)
             throws FileNotFoundException {
         UsbVolumes.load();
-        return children(parentDocumentId, projection);
+        Cursor rows = children(parentDocumentId, projection);
+        rows.setNotificationUri(
+                context().getContentResolver(),
+                DocumentsContract.buildChildDocumentsUri(AUTHORITY, parentDocumentId));
+        return rows;
     }
 
     @Override
