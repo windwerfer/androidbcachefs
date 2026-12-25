@@ -194,3 +194,9 @@ Compare two opens only on an image that was initialised, as `make-test-image.sh`
 ## A test image that could not be made
 If `scripts/host-smoke.sh` stops while it makes an image, keep the log, report it and run it again: our reader had not begun.
 One such failure alone is no reason to change the test.
+
+## A key taken out of an image was the only one of its set
+- **Seen:** 2026-12-25, host-smoke at ca54a2b on a cloud computer: the damage test held 11 good files back as unverified.
+- **Cause:** the test takes one extent out of a btree node and makes the checksum right. In that image, new for each run, it was the only
+  key of its set, and the engine reports an empty set as damage, as it should.
+- **Fix:** `extent_gone` in `tools/app/rust/tests/nodes/mod.rs` leaves such an extent alone.

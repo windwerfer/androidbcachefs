@@ -173,16 +173,23 @@ pub fn leaves(nodes: &[Node], btree: Btree) -> impl Iterator<Item = &Node> {
         .filter(move |n| n.btree == btree && n.level == 0)
 }
 
-/// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]).
+/// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]) without a bset
+/// being empty then: the engine calls that damage, but for the node's first.
 pub fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
     let block = block_of(image);
     leaves(nodes, Btree::extents).find_map(|node| {
         let of = node.bsets.iter().flat_map(|bset| keys(image, node, *bset));
         let mut of = of.filter(|(_, key)| key.p.inode == inum && key.size > 0);
         of.find_map(|(_, key)| {
-            keys_gone(image, node, block, |k| {
-                (k.p.inode, k.p.offset) == (inum, key.p.offset)
-            })
+            let gone = |k: &Bkey| (k.p.inode, k.p.offset) == (inum, key.p.offset);
+            let emptied = node.bsets.iter().any(|&(from, to)| {
+                let keys = keys(image, node, (from, to));
+                from != node.at && !keys.is_empty() && keys.iter().all(|(_, k)| gone(k))
+            });
+            if emptied {
+                return None;
+            }
+            keys_gone(image, node, block, gone)
         })
     })
 }
