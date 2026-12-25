@@ -101,6 +101,7 @@ image_tests '^test result: ok\. 1 passed' 1 --lib -- --ignored --exact \
 image_tests '^(image|errors|state|report|damage): passed$' 6 \
   --test image --test errors --test state --test report --test damage -- --ignored --nocapture
 image_tests '^test result: ok\. 1 passed' 1 --test foreign -- --ignored
+image_tests '^rescue: passed$' 1 --test rescue -- --ignored
 
 cargo llvm-cov report --locked --release --lcov --output-path "$OUT/lcov.info"
 awk -F: -v root="$ROOT/" '
