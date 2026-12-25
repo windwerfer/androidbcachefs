@@ -162,6 +162,21 @@ fn admits(doubt: &Doubt) -> bool {
     doubt.kind == DoubtKind::Unverified && !doubt.unchecked
 }
 
+/// Whether the handle @h still reads its file, now that @doubt speaks against it: only if the option was on at
+/// its open, whatever it is now.
+fn still_reads_on(h: &Handle, doubt: &Doubt) -> bool {
+    h.unverified_too && admits(doubt)
+}
+
+/// What a read of a file puts it in the list for: its failure, or what speaks against it if the bytes are given
+/// out all the same.
+fn to_list(read: &Result<(Vec<u8>, Option<AppError>)>) -> Option<&AppError> {
+    match read {
+        Ok((_, doubted)) => doubted.as_ref(),
+        Err(e) => Some(e),
+    }
+}
+
 /// A regular file that an open gives out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Given {
@@ -740,7 +755,7 @@ impl Open {
             Some(e) => is_loss(e.kind).then(|| e.clone()),
             None => {
                 let missed = self.incomplete.get(&dir);
-                missed.map(|doubt| AppError::new(doubt.kind.into(), doubt.why.as_str()))
+                missed.map(|doubt| AppError::of_doubt(doubt, doubt.why.as_str()))
             }
         };
         why.map(|e| Loss::new(What::Folder, dir, path(&self.known, dir), &e))
@@ -1073,11 +1088,7 @@ impl Registry {
         let h = self.handles.get(&handle).cloned();
         let h = h.ok_or_else(|| not_open(handle))?;
         let read = self.read_open(handle, &h, offset, len);
-        let doubted = match &read {
-            Ok((_, doubted)) => doubted.as_ref(),
-            Err(e) => Some(e),
-        };
-        if let Some(e) = doubted {
+        if let Some(e) = to_list(&read) {
             let loss = Loss::new(What::File, h.file, h.path, e);
             lists_of(&self.lists).add(h.list, loss);
         }
@@ -1117,7 +1128,7 @@ impl Registry {
                 && let Some(doubt) = vol.doubt(file).map_err(|e| AppError::fs(&e, Kind::Io))?
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
-                if !(h.unverified_too && admits(&doubt)) {
+                if !still_reads_on(h, &doubt) {
                     return Err(e);
                 }
                 doubted = Some(e);
@@ -1545,6 +1556,40 @@ mod tests {
             let both = Doubt::worst(unread, Some(doubt)).unwrap();
             assert!(!admits(&both), "{kind:?}, and something unread");
         }
+    }
+
+    #[test]
+    fn a_handle_keeps_the_option_of_its_open_when_its_file_becomes_doubtful() {
+        let handle = |unverified_too| Handle {
+            serial: 1,
+            inum: ino(4097),
+            list: 1,
+            file: ino(4097),
+            path: None,
+            judged: 0,
+            unverified_too,
+        };
+        let unverified = Doubt::new(DoubtKind::Unverified, "doubted");
+        let unchecked = Doubt {
+            unchecked: true,
+            ..unverified.clone()
+        };
+        let damaged = Doubt::new(DoubtKind::Damaged, "doubted");
+        assert!(still_reads_on(&handle(true), &unverified));
+        assert!(!still_reads_on(&handle(false), &unverified));
+        for doubt in [unchecked, damaged] {
+            for on in [false, true] {
+                assert!(!still_reads_on(&handle(on), &doubt), "{doubt:?}, {on}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_lists_its_failure_and_a_doubt_it_was_given_out_in_spite_of() {
+        let e = AppError::new(Kind::Unverified, "doubted");
+        assert_eq!(to_list(&Ok((vec![1], None))), None);
+        assert_eq!(to_list(&Ok((vec![1], Some(e.clone())))), Some(&e));
+        assert_eq!(to_list(&Err(e.clone())), Some(&e));
     }
 
     #[test]

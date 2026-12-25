@@ -48,6 +48,9 @@ pub struct AppError {
     /// Of a failed read, finer than @kind: a bad sector is `Io`, as is what is not known. For Rust
     /// only, it does not cross the boundary.
     pub cause: Cause,
+    /// It is the refusal of a file of which not all could be checked ([`Doubt::unchecked`]): the option "Open
+    /// unverified files too" does not open it, also if it is `Unverified`. For Rust only, as @cause.
+    pub unchecked: bool,
     pub msg: String,
     /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
@@ -65,6 +68,7 @@ impl AppError {
                 Kind::Gone => Cause::Gone,
                 _ => Cause::Other,
             },
+            unchecked: kind == Kind::Unread,
             msg: msg.into(),
             unnamed: None,
         }
@@ -85,9 +89,11 @@ impl AppError {
 
     /// The same failure as one of @kind.
     pub fn told_as(self, kind: Kind) -> AppError {
+        let told = AppError::new(kind, self.msg);
         AppError {
             unnamed: self.unnamed,
-            ..AppError::new(kind, self.msg)
+            unchecked: self.unchecked || told.unchecked,
+            ..told
         }
     }
 
@@ -129,7 +135,15 @@ impl AppError {
 
     /// The refusal of the document @id for @doubt.
     pub fn doubted(id: &str, doubt: &Doubt) -> AppError {
-        AppError::new(doubt.kind.into(), format!("{id}: {}", doubt.why))
+        AppError::of_doubt(doubt, format!("{id}: {}", doubt.why))
+    }
+
+    /// The failure @msg that @doubt is the reason of.
+    pub fn of_doubt(doubt: &Doubt, msg: impl Into<String>) -> AppError {
+        AppError {
+            unchecked: doubt.unchecked,
+            ..AppError::new(doubt.kind.into(), msg)
+        }
     }
 }
 
@@ -241,6 +255,23 @@ mod tests {
         }
         let gone = AppError::new(Kind::Io, "failed").gone();
         assert_eq!((gone.kind, gone.cause), (Kind::Gone, Cause::Gone));
+    }
+
+    #[test]
+    fn a_refusal_says_whether_all_was_checked_and_reads_the_same() {
+        for kind in [DoubtKind::Unread, DoubtKind::Unverified, DoubtKind::Damaged] {
+            let [checked, unchecked] = [false, true].map(|unchecked| {
+                let doubt = Doubt {
+                    unchecked,
+                    ..Doubt::new(kind, "why")
+                };
+                AppError::doubted("id", &doubt)
+            });
+            assert!(!checked.unchecked && unchecked.unchecked, "{kind:?}");
+            assert_eq!(checked.kind, unchecked.kind);
+            assert_eq!(checked.to_string(), unchecked.to_string());
+            assert!(unchecked.told_as(Kind::Damaged).unchecked, "{kind:?}");
+        }
     }
 
     #[test]

@@ -27,9 +27,20 @@ moved unchanged.
   extents are seen, on the inode, whose older version can have a larger size, on the list of unfinished operations, and a part of the
   journal, which can hold any of them. Not the names, which say nothing of the content, nor shared extents: a missing one is *damaged*
   without the sum. The pinned engine tests this flag and never sets it, so such files come from other versions, if there are any.
+- **Space reserved or not written yet inside a file** (the manager's word): it counts in the sector sum and reads as zeroes, so where a newer
+  extent lost with a marked node was written over it, or one flipped bit calls an extent not written, the sum still fits. A mark
+  makes such a file `unchecked`; the marks that count are the same. Past the file's end it does not matter. The price: a preallocated
+  file that is right does not open with the option either.
+- **A list of unfinished operations that is destroyed leaves a file checked** (the manager's word): it is `Unverified` and opens with the
+  option. All files ask that one list, so one lost node would else close every file of the disk. A file whose insert or collapse was
+  half done may open then. A list that could not be read makes the file `unchecked`, as anything unread does.
+- **`unchecked` goes with the refusal** (`AppError`) and with the entry in the list, so that a screen can tell when the button would do
+  nothing; kind and text stay the same. In the list it goes with the worst kind, and is the last known of that kind.
 - **Decided at the open.** The option is looked at when the open begins on the engine thread, and the handle keeps it until its release: a copy
   that runs goes on after a switch-off, and new opens are refused. An app that opens the file again for each read gets an
   error in the middle. A handle opened while it was off stays refused if its file becomes doubtful, also after a switch-on.
+- **A handle opened with the option goes on after a switch-off,** also if its file becomes doubtful only then (the manager's word): the copy
+  began under the option, and the file is in the list.
 - **What the registry remembers does not depend on it** (names, symlinks, folders that miss entries), so a switch empties nothing.
 - **Counted and listed as without it,** when the file is opened; also a file that becomes doubtful while such a handle reads it. An error
   in its data then makes the same entry a damaged one.
@@ -38,7 +49,8 @@ moved unchanged.
 - **No lock:** one atomic value. The switch does not wait for the engine, so a screen may call it.
 - **The words** are `state::ABOUT_UNVERIFIED_TOO`, one text for beside the switch, with the three kinds of place in the index and without a
   number. The warning for one file is the owner's, word for word: `state::UNVERIFIED_WARNING`, its buttons `OPEN_UNVERIFIED` and `CANCEL`.
-  A file that is `unchecked` does not open with the option either, so a screen must not offer it the first button.
+  A file that is `unchecked` does not open with the option either: for it there is `state::UNCHECKED_WARNING`, without the first button. That
+  text is a session's; the owner has not seen it yet.
 - **A mark in the damage test must be met.** In the encrypted image a node's own header does not tell its btree without the key, so the
   test found none to mark there, also in the older check of the disk's state, and nothing said so. Now the superblock's place of a
   btree's root tells it; no node to mark fails the test, each open prints what is marked, and the engine must have counted a wrong

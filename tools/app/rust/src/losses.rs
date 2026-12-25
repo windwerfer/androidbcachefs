@@ -45,6 +45,9 @@ pub struct Entry {
     /// Why, the worst met: of it [`Entry::doubt`] says what it is counted as.
     pub kind: Kind,
     pub cause: Cause,
+    /// The option "Open unverified files too" does not open it ([`AppError::unchecked`]), as far as the last
+    /// failure of @kind says.
+    pub unchecked: bool,
     /// The bytes that are missing; None: not known.
     pub missing: Option<u64>,
 }
@@ -58,6 +61,7 @@ impl Entry {
             path,
             kind: e.kind,
             cause: e.cause,
+            unchecked: e.unchecked,
             missing: None,
         }
     }
@@ -242,6 +246,9 @@ impl List {
             self.path_bytes -= old.path_len();
             old_path = old.path.clone();
             if old.doubt() >= found.doubt() {
+                if old.kind != found.kind {
+                    found.unchecked = old.unchecked;
+                }
                 (found.kind, found.cause) = (old.kind, old.cause);
             }
         }
@@ -400,6 +407,7 @@ impl Lists {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abfs_fs_read::Doubt;
 
     fn entry(inum: u64, kind: Kind) -> Entry {
         let e = AppError::new(kind, "failed");
@@ -521,6 +529,34 @@ mod tests {
             Cause::Damaged,
             "the cause goes with the kind"
         );
+    }
+
+    #[test]
+    fn whether_all_was_checked_goes_with_the_kind_and_is_the_last_known_of_it() {
+        let (mut lists, id) = one();
+        for (kind, unchecked, stays) in [
+            (Kind::Unread, true, (Kind::Unread, true)),
+            (Kind::Unverified, false, (Kind::Unverified, false)),
+            (Kind::Unread, true, (Kind::Unverified, false)),
+            (Kind::Unverified, true, (Kind::Unverified, true)),
+            (Kind::Io, false, (Kind::Unverified, true)),
+            (Kind::Unverified, false, (Kind::Unverified, false)),
+        ] {
+            let found = Entry {
+                unchecked,
+                ..entry(1, kind)
+            };
+            lists.add(id, found);
+            let is = lists.losses(id).unwrap().entries.remove(0);
+            assert_eq!((is.kind, is.unchecked), stays, "{kind:?}, {unchecked}");
+        }
+        let doubt = Doubt {
+            unchecked: true,
+            ..Doubt::new(DoubtKind::Unverified, "failed")
+        };
+        let e = AppError::of_doubt(&doubt, "failed");
+        let of = Entry::new(What::File, SubvolInum { subvol: 1, inum: 2 }, None, &e);
+        assert!(of.unchecked);
     }
 
     #[test]

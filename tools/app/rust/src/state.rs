@@ -14,12 +14,16 @@ pub const ABOUT_UNVERIFIED_TOO: &str = "Files that cannot be verified: a damaged
     files are probably fine, a few may be wrong. Files known to be damaged still do not open.";
 
 /// The warning for one file that cannot be verified, in the owner's words (2026-12-24), with
-/// [`OPEN_UNVERIFIED`] and [`CANCEL`] as its buttons. Not for a file whose doubt is
-/// [`unchecked`](abfs_fs_read::Doubt::unchecked): that one does not open with the option either.
+/// [`OPEN_UNVERIFIED`] and [`CANCEL`] as its buttons. For a file that is
+/// [`unchecked`](crate::error::AppError::unchecked) it is [`UNCHECKED_WARNING`].
 pub const UNVERIFIED_WARNING: &str = "This file could not be fully verified. Part of the disk's index is \
     damaged, so bcachefs can't confirm that this file is right. It is probably fine, but it may be wrong or \
     out of date. Many file systems, NTFS for example, don't check file contents and would usually open it \
     without telling you.";
+/// The same for a file that does not open with the option either, so without [`OPEN_UNVERIFIED`].
+pub const UNCHECKED_WARNING: &str = "This file could not be fully verified. Part of the disk's index is \
+    damaged or could not be read. Parts of this file may be missing, and bcachefs can't tell whether they are. \
+    That is why it does not open, even if files that can't be verified are allowed.";
 /// The button that turns the option on ([`crate::api::set_unverified_too`]).
 pub const OPEN_UNVERIFIED: &str = "Open such files anyway";
 /// The button that leaves everything as it is.
@@ -263,6 +267,16 @@ mod tests {
             "Many file systems, NTFS for example, don't check file contents and would usually open it without telling you.",
         ];
         assert_eq!(UNVERIFIED_WARNING, sentences.join(" "));
+    }
+
+    #[test]
+    fn the_warning_without_a_button_says_why_and_offers_nothing() {
+        let text = UNCHECKED_WARNING;
+        assert!(text.contains("may be missing") && text.contains("does not open"));
+        assert!(!text.contains("  ") && !text.contains('\n'), "{text}");
+        for part in [OPEN_UNVERIFIED, "rescue", "probably"] {
+            assert!(!text.contains(part), "{part}: {text}");
+        }
     }
 
     #[test]

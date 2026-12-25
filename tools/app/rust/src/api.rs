@@ -257,8 +257,9 @@ pub fn check_mode(mode: &str) -> Result<()> {
 /// a file that would be refused as `Unverified` opens under its own name, unless not all of the way to it
 /// could be checked ([`Doubt::unchecked`]); one that is `Damaged` or `Unread` never does. [`doubt`],
 /// the counts and [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on
-/// the engine thread, and its handle stays with that until its release. Waits for no engine call; any
-/// thread may call it. For Rust only, as [`damage`]; its text is
+/// the engine thread, and its handle stays with that until its release, also if its file becomes doubtful only
+/// after the option was switched off. Waits for no engine call; any thread may call it. For Rust only, as
+/// [`damage`]; its text is
 /// [`ABOUT_UNVERIFIED_TOO`](crate::state::ABOUT_UNVERIFIED_TOO).
 pub fn set_unverified_too(on: bool) {
     if UNVERIFIED_TOO.swap(on, Ordering::SeqCst) != on {
