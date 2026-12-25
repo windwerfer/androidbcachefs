@@ -434,10 +434,16 @@ Withdrawn: it concerned tooling outside this repository.
   - **A size change that its writer did not finish:** a half-moved insert or collapse of a range is *damaged*; a truncate
     opens, its data past the new end left alone.
   - **An open file is judged again** when an error was met since, before the bytes of that read are given out.
+  - **A key of a snapshot that there is not** (of an entry, an inode or an extent) counts as damage of the disk. The folder with such an
+    entry is *damaged*, as names may be missing; a file with such a key is *unverified*, as the key may be a newer one than what is seen
+    or one that only another subvolume saw. A folder whose inode has one may be listed with an older date: the disk's line is above the
+    entries of that listing. A file's row with an older date or size has no line before the file is judged. It is not looked for
+    where the journal could not be read whole, as the snapshot may then be a newer one; nor in the extended attributes.
   - **An entry that leads to another file** is noticed when the file remembers another name; not if it remembers none.
   - **Cost**, on the PC, at each open and not kept: a 1 GiB file in
     64k extents 10 to 11 ms, with 262,144 extents 147 ms (the review measured 12 to 21 and 159 to 252 ms); a small file about
-    15 microseconds, each of its entries about as much. Not measured on the tablet.
+    15 microseconds, each of its entries about as much. The look for keys of a snapshot that there is not added about 2 ms to the
+    52 ms of a file with 262,144 extents (another PC than the numbers before); a file with keys of several snapshots is walked twice. Not measured on the tablet.
 - **One bad transfer can still look like damage:** file data and a refused open are read once more, a btree node of an open
   volume is not. One that arrives wrong once counts as damage until the volume closes. Reading it again is not built.
 - **What other apps are told** (plan-damage D5), and what they are not:
@@ -454,10 +460,10 @@ Withdrawn: it concerned tooling outside this repository.
   - Not seen on a device: how the lines look and whether they are cut off, and how soon an open folder shows a new one.
 - **What the app cannot notice:**
   - **damage under a checksum that fits:** it is what the disk says, so only what makes no sense is noticed. A name, a date,
-    a size or a file's content can then be another one. The damage test holds each such case to four named limits;
+    a size or a file's content can then be another one, also by a key that names another snapshot that is there. The damage test holds each such case to four named limits;
   - **data stored without checksums:** wrong bytes give no error. A disk without metadata checksums (not the default) says
     as little of its metadata;
-  - a name missing from a folder when nothing speaks of it: a snapshot or subvolume whose own key is gone is one;
+  - a name missing from a folder when nothing speaks of it: an entry whose key is gone is one;
   - a file asked for by its id before any folder listed it is judged without its folder entry;
   - damage in what was not read yet, and what shows only while the filesystem is closed (it is in the log);
   - a superblock read from its backup copy, and kinds of error that the superblock says to be silent about;

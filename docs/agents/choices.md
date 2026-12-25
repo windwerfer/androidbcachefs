@@ -5,6 +5,11 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session check-a (keys of a snapshot that there is not, G38)
+
+- **A key of a snapshot that there is not makes its folder *damaged* and its file only *unverified*:** of a file the answers were right in 152 of 2166
+  tried cases of inodes and extents, as the key was an older version or another subvolume's; the disk counts as damaged with either.
+
 ## 2026-12-25: taken by the manager session (what the first run of the screens on the tablet showed)
 
 - **"Open in the file browser" names the system's file browser** (`MainActivity.files`), and leaves it open only where neither of its two
