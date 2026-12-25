@@ -4,9 +4,10 @@
 
 use abfs_ui::egui::accesskit::Role;
 use abfs_ui::egui::{
-    Context, Event, MissingGlyphPolicy, Pos2, RawInput, Theme, ThemePreference, Vec2, vec2,
+    Context, Event, Key, MissingGlyphPolicy, Modifiers, Pos2, RawInput, Theme, ThemePreference,
+    Vec2, vec2,
 };
-use abfs_ui::{Action, Form, PAGE, Screens, Shown, Warning, look, texts};
+use abfs_ui::{Action, Disk, Form, PAGE, Screens, Shown, Warning, look, texts};
 use abfs_ui_sim::{Control, Device, Frame, finger, samples};
 
 const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
@@ -576,14 +577,111 @@ fn hold(
     (actions, below.map(|c| c.name.clone()))
 }
 
+/// A damaged disk whose list and root are its own.
+fn numbered(name: &str) -> Disk {
+    Disk {
+        list: Some(u64::from(name.as_bytes()[0])),
+        root: Some(name.into()),
+        ..samples::damaged(name)
+    }
+}
+
 fn on_a_high_screen(shown: &Shown) -> Test {
     Test::new(vec2(PHONE.x, HIGH), Theme::Light, shown.clone())
+}
+
+/// The disks with @names, on a high screen.
+fn disks(names: &[&str]) -> Shown {
+    Shown {
+        disks: names.iter().map(|name| numbered(name)).collect(),
+        ..Shown::default()
+    }
+}
+
+/// What the button @name of the disk @of asks for: an action, or a list.
+fn own(name: &str, of: &str) -> (Vec<Action>, Option<(u64, usize)>) {
+    if name == texts::SHOW_LIST {
+        (Vec::new(), Some((u64::from(of.as_bytes()[0]), 0)))
+    } else {
+        (vec![Action::OpenFiles(of.into())], None)
+    }
+}
+
+#[test]
+fn a_button_is_that_of_its_own_disk_by_finger_and_by_keyboard() {
+    let all = ["X", "A", "B"];
+    for name in [texts::OPEN_FILES, texts::SHOW_LIST] {
+        for (nth, of) in all.into_iter().enumerate() {
+            let mut test = on_a_high_screen(&disks(&all));
+            let (asked, _) = hold(&mut test, (name, nth), &disks(&all), true);
+            let got = (asked, test.screens.wanted());
+            assert_eq!(got, own(name, of), "{name} of {of}, by finger");
+
+            // The gear is first, then two buttons of each disk: its list, its files.
+            let tabs = 2 + 2 * nth + usize::from(name == texts::OPEN_FILES);
+            let key = |key, pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let mut test = on_a_high_screen(&disks(&all));
+            test.settle();
+            let mut asked = Vec::new();
+            for of in vec![Key::Tab; tabs].into_iter().chain([Key::Enter]) {
+                asked.extend(test.frame(vec![key(of, true)]).action);
+                asked.extend(test.frame(vec![key(of, false)]).action);
+            }
+            let got = (asked, test.screens.wanted());
+            assert_eq!(got, own(name, of), "{name} of {of}, by keyboard");
+        }
+    }
+}
+
+#[test]
+fn a_held_button_whose_disk_goes_and_comes_back_asks_for_nothing() {
+    for name in [texts::OPEN_FILES, texts::SHOW_LIST] {
+        for without in [&["X", "B"][..], &[]] {
+            for frames_gone in [1, 5] {
+                for frames_back in [0, 5] {
+                    for finger_gone in [false, true] {
+                        let mut test = on_a_high_screen(&disks(&["X", "A", "B"]));
+                        let frame = test.settle();
+                        let of_name = |c: &&Control| c.name == name;
+                        let a = frame.controls.iter().filter(of_name).nth(1);
+                        let at = a.expect("the button").rect.center();
+                        test.frame(vec![Event::PointerMoved(at), finger(at, true)]);
+                        let mut asked = Vec::new();
+                        test.shown = disks(without);
+                        for _ in 0..frames_gone {
+                            asked.extend(test.frame(Vec::new()).action);
+                        }
+                        test.shown = disks(&["X", "A", "B"]);
+                        for _ in 0..frames_back {
+                            asked.extend(test.frame(Vec::new()).action);
+                        }
+                        let mut up = vec![finger(at, false)];
+                        if finger_gone {
+                            up.push(Event::PointerGone);
+                        }
+                        asked.extend(test.frame(up).action);
+                        for _ in 0..3 {
+                            asked.extend(test.frame(Vec::new()).action);
+                        }
+                        let what = format!("{name}, {without:?}, {frames_gone}, {frames_back}");
+                        assert_eq!((asked, test.screens.wanted()), (vec![], None), "{what}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
 fn a_button_held_while_the_disks_change_is_not_another_disks() {
     let of = |names: &[&str], opening: &[&str]| Shown {
-        disks: names.iter().map(|name| samples::damaged(name)).collect(),
+        disks: names.iter().map(|name| numbered(name)).collect(),
         opening: opening.iter().map(|device| (*device).to_string()).collect(),
         ..Shown::default()
     };
