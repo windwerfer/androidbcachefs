@@ -228,6 +228,23 @@ fn the_gear_opens_the_settings_and_the_arrow_closes_them() {
 }
 
 #[test]
+fn the_apps_name_is_on_one_line_and_as_large_as_there_is_room() {
+    /// The size of a title at the usual size of text, in points.
+    const TITLE: f32 = 21.0;
+    on_every_device(&state("open"), false, |mut test, at| {
+        let frame = test.settle();
+        let width = test.device.ctx.content_rect().width();
+        check_layout(&frame, width, at);
+        let name = frame.texts.iter().find(|t| t.text == texts::APP);
+        let height = name.expect("the app's name").rect.height();
+        let title = TITLE * test.shown.text_scale;
+        assert!(height < 1.5 * title, "{at}: on more than one line");
+        let least = if width < TABLET.x { 0.5 * title } else { title };
+        assert!(height >= least, "{at}: too small: {height}");
+    });
+}
+
+#[test]
 fn back_closes_what_is_over_the_first_screen_and_no_more() {
     let mut test = Test::new(PHONE, Theme::Light, state("open"));
     let first = names(&test.settle()).join(", ");

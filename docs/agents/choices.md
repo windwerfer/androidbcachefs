@@ -10,6 +10,8 @@ moved unchanged.
 - **The advice is a sentence of its own** (`texts::COPY_FIRST`), put behind the damage of every disk but one that cannot be opened: there
   the damage is said alone. A locked disk keeps it, as its files can be copied where the key is known; so does one that is unplugged or
   closed.
+- **The app's name in the bar is drawn smaller if it does not fit on one line,** in place of a break inside the word. Only this title: the
+  others have words to break between, or are short.
 
 ## 2026-12-25: taken by session damage-d5 (what other apps are told of damage)
 

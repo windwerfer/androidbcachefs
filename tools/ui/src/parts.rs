@@ -148,6 +148,22 @@ fn arrow(rect: Rect, stroke: Stroke) -> Vec<Shape> {
         .into()
 }
 
+/// @of, one word, as a title in what is left of a row: smaller if it would not fit, never on two lines.
+fn word_title(ui: &mut Ui, of: &str) {
+    let font = TextStyle::Heading.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(of.to_string(), font.clone(), color);
+    let (width, room) = (galley.size().x, ui.available_width());
+    let size = if width > room {
+        (font.size * room / width).floor().max(1.0)
+    } else {
+        font.size
+    };
+    ui.add(Label::new(RichText::new(of).heading().size(size)).extend());
+}
+
 /// The bar of the first screen; whether the gear was pressed.
 pub(crate) fn gear_bar(ui: &mut Ui, name: &str) -> bool {
     crate::bar(ui, |ui| {
@@ -155,7 +171,9 @@ pub(crate) fn gear_bar(ui: &mut Ui, name: &str) -> bool {
         let row = ui.horizontal(|ui| {
             let from_right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let pressed = icon(ui, texts::SETTINGS, gear).clicked();
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| title(ui, name));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    word_title(ui, name);
+                });
                 pressed
             });
             from_right.inner
