@@ -2154,8 +2154,9 @@ fn check_gap(image: &Path, bytes: &[u8], nodes: &[Node]) {
         })
         .collect();
     shown.close();
-    // Where each leaf begins, and how many keys each folder has in it.
-    let mut in_leaf: Vec<((u64, u64), &Node, BTreeMap<u64, usize>)> = Vec::new();
+    // Where the leaf begins, and how many keys each folder has in it.
+    type Leaf<'a> = ((u64, u64), &'a Node, BTreeMap<u64, usize>);
+    let mut in_leaf: Vec<Leaf> = Vec::new();
     for node in leaves(nodes, Btree::dirents) {
         let mut of = BTreeMap::new();
         let mut first = (u64::MAX, u64::MAX);
