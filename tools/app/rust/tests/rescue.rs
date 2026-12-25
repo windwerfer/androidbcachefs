@@ -18,13 +18,14 @@
 //!   very many extents.
 //!
 //! Ignored unless run with `--ignored`, as it needs the images: scripts/host-smoke.sh makes them
-//! and runs this with `ABFS_APP_IMAGES` set to their directory.
+//! and runs this with `ABFS_APP_IMAGES` set to their directory. Every part runs, also after one that
+//! failed; names of parts after `--ignored` run only those ([`PARTS`]).
 
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use abfs_block_source::FileSource;
@@ -55,6 +56,8 @@ use nodes::{
 
 /// Set for the child that writes: the image, a copy made for it.
 const WRITER_ENV: &str = "ABFS_RESCUE_WRITER";
+/// Set for the child that runs one part: its name.
+const PART_ENV: &str = "ABFS_RESCUE_PART";
 /// As much as Android's proxy asks for.
 const PIECE: usize = 128 * 1024;
 /// How many bytes at the start of a read are made wrong: a compressed extent's header among them.
@@ -293,8 +296,9 @@ impl Open {
         self.vol.close().result.unwrap();
     }
 
-    /// As [`Self::close`], of a disk whose index lost a root: the engine may tell that when it stops.
-    fn close_without_root(self) {
+    /// As [`Self::close`], of a disk whose btrees the engine had to put right in memory, as one that lost a root:
+    /// it may tell that when it stops.
+    fn close_repaired(self) {
         if let Err(e) = self.vol.close().result {
             let told = Errcode::shutdown_with_errors_fixed;
             assert!(e.engine_error().is_some_and(|e| e.matches(told)), "{e}");
@@ -558,7 +562,7 @@ fn check_root(image: &Image) {
         let gaps = open.check(how, LARGE, &want);
         assert_eq!(gaps.unknown.bytes(), want.len() as u64, "{how}: {gaps:?}");
         assert!(gaps.lost.as_slice().is_empty(), "{how}: {gaps:?}");
-        open.close_without_root();
+        open.close_repaired();
         println!("rescue: the root of the extents {how}: ok: all unknown");
     }
 }
@@ -608,12 +612,12 @@ fn check_middle(image: &Image) {
 }
 
 /// The start of an extent is wrong at one read and fails at the next, or fails once and is then right.
-fn check_turns(image: &Image) {
+fn check_turns(image: &Image, path: &str) {
     let mut open = Open::new(&image.path, Faults::default());
-    let inum = open.find(LARGE);
-    let place = open.place(LARGE, 0);
+    let inum = open.find(path);
+    let place = open.place(path, 0);
     open.close();
-    let want = image.file(LARGE);
+    let want = image.file(path);
     for (turns, fine) in [
         ([Turn::Wrong, Turn::Fails(SourceError::Timeout)], false),
         ([Turn::Fails(SourceError::Timeout), Turn::Wrong], false),
@@ -636,8 +640,8 @@ fn check_turns(image: &Image) {
             Err(e) => assert!(!fine && e.device_error().is_some(), "{turns:?}: {e}"),
         }
         println!(
-            "rescue: by turns {turns:?}: ok: no gap, an error: {}",
-            !fine
+            "rescue: {} by turns {turns:?}: ok: no gap, an error: {}",
+            image.what, !fine
         );
     }
 }
@@ -820,7 +824,9 @@ fn writer(image: &Path) {
 
 /// The second of the nodes that have the extents of [`CUT`], whose inode is @inum, is lost: what it had is
 /// unknown and no more, also when read in steps of 4 KiB, one of which ends where the node begins.
-fn check_second(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u8]) {
+fn check_second(w: &Written) {
+    let (path, bytes, nodes) = (&w.path, &w.bytes, &w.nodes);
+    let (inum, want) = (w.inum(CUT), &w.cut());
     let mut parts: Vec<(Range<u64>, u64)> = Vec::new();
     for node in leaves(nodes, Btree::extents) {
         let of = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
@@ -857,7 +863,9 @@ fn check_second(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u8
 
 /// The keys of [`EMPTY`], whose inode is @inum, marked: their shared data was once not found. It is unknown,
 /// [`ODD`] has the same data and is whole.
-fn check_doubted(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u8]) {
+fn check_doubted(w: &Written) {
+    let (path, bytes, nodes) = (&w.path, &w.bytes, &w.nodes);
+    let (inum, want) = (w.inum(EMPTY), &w.odd());
     let mut marked: Vec<Patch> = Vec::new();
     for node in leaves(nodes, Btree::extents) {
         for &(from, to) in &node.bsets {
@@ -889,32 +897,76 @@ fn check_doubted(path: &Path, bytes: &[u8], nodes: &[Node], inum: u64, want: &[u
 /// What is in [`SMALL`] (scripts/make-test-image.sh).
 const SMALL_DATA: &[u8] = b"Hello from androidbcachefs.\n";
 
-/// The files that [`writer`] makes, undamaged and damaged. The copy is made in the directory @dir.
-fn check_written(smoke: &Image, dir: &Path) {
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join("written.img");
-    std::fs::copy(&smoke.path, &path).unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
-        .env(WRITER_ENV, &path)
-        .stdout(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "the writer: {status}");
-    let bytes = std::fs::read(&path).unwrap();
-    let nodes = nodes_read(&path, &bytes, &[LARGE, EMPTY, ODD, SMALL, CUT]);
+/// The image that [`writer`] made.
+struct Written {
+    smoke: Image,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    nodes: Vec<Node>,
+}
 
-    let mut open = Open::new(&path, Faults::default());
-    let large = smoke.file(LARGE);
-    let (before, after) = large.split_at(MIB as usize);
-    let sparse = [before, &vec![0; MIB as usize], after].concat();
-    let odd = smoke.file(ODD);
-    let cut = odd[..PIECE_BYTES as usize].repeat(PIECES as usize);
+impl Written {
+    fn dir() -> PathBuf {
+        images().join("rescue")
+    }
+
+    fn path() -> PathBuf {
+        Written::dir().join("written.img")
+    }
+
+    /// A copy of the smoke image, written to by a child: whether that went well.
+    fn make() -> bool {
+        std::fs::create_dir_all(Written::dir()).unwrap();
+        std::fs::copy(smoke().path, Written::path()).unwrap();
+        child(WRITER_ENV, Written::path().as_os_str())
+    }
+
+    fn new() -> Written {
+        let path = Written::path();
+        let bytes = std::fs::read(&path).unwrap();
+        let nodes = nodes_read(&path, &bytes, &[LARGE, EMPTY, ODD, SMALL, CUT]);
+        Written {
+            smoke: smoke(),
+            path,
+            bytes,
+            nodes,
+        }
+    }
+
+    fn inum(&self, path: &str) -> u64 {
+        let open = Open::new(&self.path, Faults::default());
+        let inum = open.find(path).inum;
+        open.close();
+        inum
+    }
+
+    /// What [`ODD`] and [`EMPTY`] hold.
+    fn odd(&self) -> Vec<u8> {
+        self.smoke.file(ODD)
+    }
+
+    /// What [`CUT`] holds.
+    fn cut(&self) -> Vec<u8> {
+        self.odd()[..PIECE_BYTES as usize].repeat(PIECES as usize)
+    }
+
+    /// What [`LARGE`] holds.
+    fn sparse(&self) -> Vec<u8> {
+        let large = self.smoke.file(LARGE);
+        let (before, after) = large.split_at(MIB as usize);
+        [before, &vec![0; MIB as usize], after].concat()
+    }
+}
+
+/// The files that [`writer`] makes, undamaged.
+fn check_written(w: &Written) {
+    let mut open = Open::new(&w.path, Faults::default());
     for (file, want) in [
-        (LARGE, &sparse[..]),
-        (ODD, &odd[..]),
-        (EMPTY, &odd[..]),
+        (LARGE, &w.sparse()[..]),
+        (ODD, &w.odd()[..]),
+        (EMPTY, &w.odd()[..]),
         (SMALL, SMALL_DATA),
-        (CUT, &cut[..]),
+        (CUT, &w.cut()[..]),
     ] {
         let gaps = open.check("written", file, want);
         assert!(gaps.is_empty(), "{file}: {gaps:?}");
@@ -922,11 +974,9 @@ fn check_written(smoke: &Image, dir: &Path) {
     }
     println!("rescue: written: ok: a hole, shared data and data in the btree are no gaps");
 
-    let cut_inum = open.find(CUT).inum;
-    let empty_inum = open.find(EMPTY).inum;
     let huge = open.find(RANDOM);
     let mut gaps = Gaps::default();
-    assert!(open.rescue(huge, 0..MIB, &mut gaps) == smoke.file(RANDOM));
+    assert!(open.rescue(huge, 0..MIB, &mut gaps) == w.smoke.file(RANDOM));
     for (range, len) in [
         (PIB / 2 + 1..PIB / 2 + 3 * MIB, 3 * MIB - 1),
         (PIB - 100..PIB + 100, 100),
@@ -938,70 +988,202 @@ fn check_written(smoke: &Image, dir: &Path) {
         assert!(read.iter().all(|b| *b == 0), "{range:?}");
     }
     assert!(gaps.is_empty(), "{gaps:?}");
-    // A bad extent beside the hole: the hole is still none.
+    open.close();
+    println!("rescue: written: ok: a file of 1 PiB");
+}
+
+/// The hole was put into the middle of an extent. Its two ends still are one piece of data with one
+/// checksum, so a bad sector in it costs both; the hole between them is none.
+fn check_beside_hole(w: &Written) {
+    let nodes = w.smoke.nodes(&[LARGE]);
+    let before = extent(&w.smoke, &nodes, w.inum(LARGE), MIB);
+    let ends = [before.start..MIB, 2 * MIB..before.end + MIB];
+    let ends: Vec<_> = ends.into_iter().filter(|end| !end.is_empty()).collect();
+    let mut open = Open::new(&w.path, Faults::default());
     let place = open.place(LARGE, 2 * MIB);
     open.disk.set(unreadable(&[place]));
-    let gaps = open.check("beside a hole", LARGE, &sparse);
-    let lost = gaps.lost.as_slice();
-    assert_eq!((lost.len(), lost[0].start), (1, 2 * MIB), "{lost:?}");
+    let gaps = open.check("beside a hole", LARGE, &w.sparse());
+    assert_eq!(gaps.lost.as_slice(), ends);
+    assert!(gaps.unknown.as_slice().is_empty(), "{gaps:?}");
     open.close();
-    println!("rescue: written: ok: a file of 1 PiB, and a bad extent beside a hole: {lost:?}");
+    println!("rescue: beside a hole: ok: both ends of the extent lost, not the hole: {ends:?}");
+}
 
-    check_second(&path, &bytes, &nodes, cut_inum, &cut);
-    check_doubted(&path, &bytes, &nodes, empty_inum, &odd);
-
-    // The shared data is gone from the reflink btree, the files still point to it.
-    let gone: Vec<Patch> = leaves(&nodes, Btree::reflink)
+/// The shared data is gone from the reflink btree, the files still point to it.
+fn check_shared_gone(w: &Written) {
+    let gone: Vec<Patch> = leaves(&w.nodes, Btree::reflink)
         .filter_map(|node| {
             let shared = |key: &Bkey| key.size > 0;
-            keys_gone(&bytes, node, block_of(&bytes), shared)
+            keys_gone(&w.bytes, node, block_of(&w.bytes), shared)
         })
         .flatten()
         .collect();
     assert!(!gone.is_empty(), "no shared extent that can be taken out");
-    let mut open = Open::patched(&path, gone);
+    let mut open = Open::patched(&w.path, gone);
     for file in [ODD, EMPTY] {
-        let gaps = open.check("shared data gone", file, &odd);
+        let gaps = open.check("shared data gone", file, &w.odd());
         assert_eq!(gaps.lost.bytes(), ODD_SIZE, "{file}: {gaps:?}");
     }
-    assert!(open.check("beside it", LARGE, &sparse).is_empty());
-    open.close();
+    assert!(open.check("beside it", LARGE, &w.sparse()).is_empty());
+    // A set of keys may have none now, which the engine puts right in memory.
+    open.close_repaired();
     println!("rescue: shared data gone: ok: {ODD_SIZE} bytes lost in each file");
+}
 
-    // Nothing of the shared data can be looked up: that there was data the files' own keys say.
-    let root = leaves(&nodes, Btree::reflink).next().unwrap().at as u64;
+/// Nothing of the shared data can be looked up: that there was data the files' own keys say.
+fn check_shared_index(w: &Written) {
+    let root = leaves(&w.nodes, Btree::reflink).next().unwrap().at as u64;
     let bad = unreadable(std::slice::from_ref(&(root..root + 1)));
-    let mut open = Open::new(&path, bad);
-    let gaps = open.check("the index of shared data", EMPTY, &odd);
+    let mut open = Open::new(&w.path, bad);
+    let gaps = open.check("the index of shared data", EMPTY, &w.odd());
     assert_eq!(gaps.lost.bytes(), ODD_SIZE, "{gaps:?}");
-    assert!(open.check("beside it", LARGE, &sparse).is_empty());
-    open.close_without_root();
+    assert!(open.check("beside it", LARGE, &w.sparse()).is_empty());
+    open.close_repaired();
     println!("rescue: the index of shared data on a bad sector: ok: {ODD_SIZE} bytes lost");
+}
 
-    // A byte of the data in the key, the node's checksum made again: the data's own one is wrong.
-    let flipped = leaves(&nodes, Btree::extents)
+/// A byte of the data in the key, the node's checksum made again: the data's own one is wrong.
+fn check_in_btree(w: &Written) {
+    let flipped = leaves(&w.nodes, Btree::extents)
         .flat_map(|node| node.bsets.iter().map(move |bset| (node, *bset)))
         .find_map(|(node, (from, to))| {
-            let mut keys = keys(&bytes, node, (from, to)).into_iter();
+            let mut keys = keys(&w.bytes, node, (from, to)).into_iter();
             let is_inline = |key: &Bkey| u32::from(key.type_) == BkeyType::inline_data_v2.0;
             let (at, _) = keys.find(|(_, key)| is_inline(key))?;
-            let data = at.start + bytes[at.clone()].windows(5).position(|w| w == b"Hello")?;
-            let mut bset = bytes[from..to].to_vec();
+            let data = at.start + w.bytes[at.clone()].windows(5).position(|w| w == b"Hello")?;
+            let mut bset = w.bytes[from..to].to_vec();
             bset[data - from] ^= 1;
             let made = summed(&bset, from == node.at, from - node.at).unwrap();
             Some((from as u64, made))
         });
-    let mut open = Open::patched(&path, vec![flipped.expect("data in a key")]);
+    let mut open = Open::patched(&w.path, vec![flipped.expect("data in a key")]);
     let gaps = open.check("data in the btree", SMALL, SMALL_DATA);
     assert_eq!(gaps.lost.bytes(), SMALL_DATA.len() as u64, "{gaps:?}");
     open.close();
     println!("rescue: data in the btree: ok: all of it lost, its own checksum being wrong");
-    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn smoke() -> Image {
+    Image::of("smoke", "smoke.img")
+}
+
+fn nochecksum() -> Image {
+    Image::of("nochecksum", "nochecksum.img")
+}
+
+fn many() -> Image {
+    Image::of("many", "many.img")
+}
+
+/// The images with the same tree and more, one for each way to store data.
+fn kinds() -> [Image; 4] {
+    [
+        smoke(),
+        Image::of("compressed", "compressed.img"),
+        Image::of("encrypted", "clear-key.img"),
+        nochecksum(),
+    ]
+}
+
+fn check_all_sound() {
+    for image in kinds() {
+        let mut open = Open::new(&image.path, Faults::default());
+        let files = check_sound(&image, &mut open, "");
+        open.close();
+        assert!(files > 0);
+        println!("rescue: {}: ok: {files} files whole, no gap", image.what);
+    }
+}
+
+fn check_all_data() {
+    for image in kinds() {
+        let path = match image.what {
+            "compressed" | "nochecksum" => TEXT,
+            _ => LARGE,
+        };
+        check_data(&image, path, "wrong bytes", None, |at| image.flipped(at));
+        check_data(&image, path, "a bad sector", None, unreadable);
+    }
+    let image = nochecksum();
+    let block = block_of(&image.bytes) as u64;
+    check_data(&image, LARGE, "a bad sector", Some(block), unreadable);
+    check_unnoticed(&image);
+}
+
+/// One part of the test, run in a process of its own: what the engine keeps after a failed one is nobody's.
+enum Part {
+    Of(fn()),
+    /// Needs the image that [`writer`] makes.
+    OfWritten(fn(&Written)),
+}
+
+const PARTS: &[(&str, Part)] = &[
+    ("sound", Part::Of(check_all_sound)),
+    ("data", Part::Of(check_all_data)),
+    ("index", Part::Of(|| check_index(&smoke()))),
+    ("root", Part::Of(|| check_root(&smoke()))),
+    ("node", Part::Of(|| check_node(&many()))),
+    ("middle", Part::Of(|| check_middle(&many()))),
+    ("errors", Part::Of(|| check_errors(&smoke()))),
+    // With a checksum the engine itself reads wrong data again, without one nobody but the reader does.
+    ("turns", Part::Of(|| check_turns(&smoke(), LARGE))),
+    (
+        "turns-nochecksum",
+        Part::Of(|| check_turns(&nochecksum(), TEXT)),
+    ),
+    ("written", Part::OfWritten(check_written)),
+    ("beside-hole", Part::OfWritten(check_beside_hole)),
+    ("second", Part::OfWritten(check_second)),
+    ("doubted", Part::OfWritten(check_doubted)),
+    ("shared-gone", Part::OfWritten(check_shared_gone)),
+    ("shared-index", Part::OfWritten(check_shared_index)),
+    ("in-btree", Part::OfWritten(check_in_btree)),
+];
+
+/// This program run again with @name set to @value: whether it ended well.
+fn child(name: &str, value: &OsStr) -> bool {
+    let mut again = Command::new(std::env::current_exe().unwrap());
+    let status = again.env(name, value).status().unwrap();
+    if !status.success() {
+        println!("rescue: {name}={}: {status}", value.display());
+    }
+    status.success()
+}
+
+/// The parts named @only, or if that is empty all, each after the others whatever became of them: the names
+/// of those that failed.
+fn run(only: &[String]) -> Vec<&'static str> {
+    let asked = |name: &str| only.is_empty() || only.iter().any(|o| o == name);
+    let parts: Vec<_> = PARTS.iter().filter(|(name, _)| asked(name)).collect();
+    let of_written = |(_, part): &&(&str, Part)| matches!(part, Part::OfWritten(_));
+    let written = parts.iter().any(of_written);
+    let made = written && Written::make();
+    let mut failed = Vec::new();
+    for (name, part) in parts {
+        let ready = made || matches!(part, Part::Of(_));
+        if !ready || !child(PART_ENV, OsStr::new(name)) {
+            println!("rescue: part {name}: FAILED");
+            failed.push(*name);
+        }
+    }
+    if written {
+        std::fs::remove_dir_all(Written::dir()).unwrap();
+    }
+    failed
 }
 
 fn main() -> ExitCode {
     if let Some(image) = std::env::var_os(WRITER_ENV) {
         writer(Path::new(&image));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(name) = std::env::var_os(PART_ENV) {
+        init();
+        let mut parts = PARTS.iter();
+        match parts.find(|(part, _)| name == *part).expect("a part").1 {
+            Part::Of(check) => check(),
+            Part::OfWritten(check) => check(&Written::new()),
+        }
         return ExitCode::SUCCESS;
     }
     if !std::env::args().any(|a| a == "--ignored" || a == "--include-ignored") {
@@ -1011,38 +1193,23 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    init();
-    let smoke = Image::of("smoke", "smoke.img");
-    let compressed = Image::of("compressed", "compressed.img");
-    let encrypted = Image::of("encrypted", "clear-key.img");
-    let nochecksum = Image::of("nochecksum", "nochecksum.img");
-    let many = Image::of("many", "many.img");
-    for image in [&smoke, &compressed, &encrypted, &nochecksum] {
-        let mut open = Open::new(&image.path, Faults::default());
-        let files = check_sound(image, &mut open, "");
-        open.close();
-        assert!(files > 0);
-        println!("rescue: {}: ok: {files} files whole, no gap", image.what);
+    let names = std::env::args().skip(1).filter(|a| !a.starts_with('-'));
+    let only: Vec<String> = names.collect();
+    let known = |name: &String| PARTS.iter().any(|(part, _)| part == name);
+    if let Some(name) = only.iter().find(|name| !known(name)) {
+        let parts: Vec<_> = PARTS.iter().map(|(part, _)| *part).collect();
+        println!("rescue: no part {name}, only {}", parts.join(", "));
+        return ExitCode::FAILURE;
     }
-    for (image, path) in [
-        (&smoke, LARGE),
-        (&encrypted, LARGE),
-        (&compressed, TEXT),
-        (&nochecksum, TEXT),
-    ] {
-        check_data(image, path, "wrong bytes", None, |at| image.flipped(at));
-        check_data(image, path, "a bad sector", None, unreadable);
+    let failed = run(&only);
+    if !failed.is_empty() {
+        println!("rescue: FAILED: {}", failed.join(", "));
+        return ExitCode::FAILURE;
     }
-    let block = block_of(&nochecksum.bytes) as u64;
-    check_data(&nochecksum, LARGE, "a bad sector", Some(block), unreadable);
-    check_unnoticed(&nochecksum);
-    check_index(&smoke);
-    check_root(&smoke);
-    check_node(&many);
-    check_middle(&many);
-    check_errors(&smoke);
-    check_turns(&smoke);
-    check_written(&smoke, &images().join("rescue"));
-    println!("rescue: passed");
+    if only.is_empty() {
+        println!("rescue: passed");
+    } else {
+        println!("rescue: passed, but only {}", only.join(", "));
+    }
     ExitCode::SUCCESS
 }

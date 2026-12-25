@@ -33,6 +33,10 @@ moved unchanged.
     piece first; the engine reads the extents one by one anyway.
   - **An error of the device other than a bad sector is never a loss,** also when wrong bytes were seen in the same try: the bytes may be right on another
     copy, or the next time. A normal read still says *damaged* there, as D3 decided.
+  - **Extents that a writer cut out of one share its checksum,** so one bad sector costs all of them: beside a hole put into an extent both
+    ends are lost, two ranges. That is what the disk can tell, not a gap too many.
+  - **Wrong data is read again by the rescue read too:** the engine does that itself only where a checksum says the data is wrong, not where only the
+    decompression fails.
   - **The index is not read past the last key a call needs,** so a node that nobody needs cannot make a read fail.
   - **After a node that cannot be read** the next key counts from the node's end on. A key of the next node that begins before it stays *unknown* up to there:
     the engine looks for data in the node its place belongs to, so it could not be read.
