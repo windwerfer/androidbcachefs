@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! What the screens show and what they answer: plain data, its text ready to be drawn. Text that a disk
+//! has a part in comes without control and bidirectional characters; who makes it sees to that.
+
+use egui::ThemePreference;
+
+/// What the app knows, for one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    /// Why nothing can be opened or read any more.
+    pub stopped: Option<String>,
+    /// The devices being opened.
+    pub opening: Vec<String>,
+    /// The disks that are connected, then those that are not and of which something is still to be told.
+    pub disks: Vec<Disk>,
+    /// Whether none is connected or being opened.
+    pub idle: bool,
+    /// Why the last open failed, if that was no disk of [`Shown::disks`].
+    pub failure: Option<String>,
+    /// The page of the list that [`crate::Screens::wanted`] names; None if it is no longer kept.
+    pub list: Option<List>,
+    pub unverified_too: bool,
+    pub appearance: ThemePreference,
+    /// The system's factor for the size of text; 0 is taken for 1.
+    pub text_scale: f32,
+    /// What the app and its engine are, a line each.
+    pub versions: Vec<String>,
+}
+
+/// How much a line asks for the user's attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    Plain,
+    Attention,
+    Damage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub weight: Weight,
+    pub text: String,
+}
+
+/// A disk with bcachefs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    pub name: String,
+    /// Its UUID and the device it is on.
+    pub place: String,
+    /// Whether its files can be reached, or why not.
+    pub access: String,
+    /// What is known of its state.
+    pub lines: Vec<Line>,
+    /// How many files of each kind were met, a line each.
+    pub counts: Vec<String>,
+    /// Its root's id, if the file browser can open it.
+    pub root: Option<String>,
+    /// The number of its list, if that has entries.
+    pub list: Option<u64>,
+}
+
+/// A part of the list of files and folders that were refused or not completely read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct List {
+    /// The disk's name.
+    pub of: String,
+    pub counts: Vec<String>,
+    /// How many entries the whole list has.
+    pub total: usize,
+    /// The place of the first of [`List::entries`] in it: a multiple of [`crate::PAGE`].
+    pub first: usize,
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    /// The folder it is in, as far as that is known.
+    pub folder: Option<String>,
+    /// What is wrong with it.
+    pub wrong: Line,
+}
+
+/// Which report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Without the engine's messages.
+    #[default]
+    Default,
+    /// With them.
+    Full,
+}
+
+/// What the user asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// The disk with this root's id opened in the system's file browser.
+    OpenFiles(String),
+    /// The report given to another app of the user's choice.
+    Share(Form),
+    /// The setting "Open unverified files too" changed, in the settings or from the warning, which is
+    /// closed then.
+    SetUnverifiedToo(bool),
+    SetAppearance(ThemePreference),
+    /// The warning closed with nothing changed.
+    CloseWarning,
+}

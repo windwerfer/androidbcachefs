@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Every text the app itself writes on its screens, English only, so that other languages have one place to
+//! follow. Not here: why something failed, which comes with the error, and the words inside a report.
+//! No text says that a disk is sound, as the app does not check it whole.
+
+pub const APP: &str = "androidbcachefs";
+
+pub const NO_DISK: &str = "No bcachefs disk is open. Plug in a USB disk and allow access.";
+pub const LAST_FAILURE: &str = "Last failure";
+
+pub fn opening(device: &str) -> String {
+    format!("Opening {device} ...")
+}
+
+/// What is known of a disk's damage.
+pub const NO_DAMAGE_RECORDED: &str = "No damage recorded. The app does not check the whole disk.";
+pub const CHECK_DUE: &str = "A check is due. Run a check on a Linux computer.";
+pub const UNREAD: &str =
+    "Something could not be read: the cable, the connection or a bad place on the disk.";
+pub const DAMAGE_RECORDED: &str = "Damage recorded on the disk. Copy your files first.";
+pub const DAMAGE_FOUND: &str = "Damage found while reading. Copy your files first.";
+/// Of an earlier state of a disk: what to do about damage is said of the disk as it is now.
+pub const DAMAGE_THEN: &str = "Damage was known then.";
+/// A note beside any state, no error (decision of 2026-12-23).
+pub const NOT_REMOVED_SAFELY: &str = "This stick was not removed safely.";
+
+/// Whether a disk's files can be reached.
+pub const OPEN: &str = "open, read-only";
+pub const LOCKED: &str = "locked: encrypted, this version takes no key";
+pub const CLOSED: &str = "closed";
+pub const SUPERSEDED: &str = "an earlier state of this disk, it was written to since";
+
+pub fn gone(why: &str) -> String {
+    format!("gone: {why}")
+}
+
+pub fn cannot_be_opened(why: &str) -> String {
+    format!("cannot be opened: {why}")
+}
+
+/// Where the disk @id is.
+pub fn place(id: &str, device: &str) -> String {
+    format!("{id} on {device}")
+}
+
+/// What is counted, for one and for many.
+pub type Counted = (&'static str, &'static str);
+pub const DAMAGED: Counted = ("file damaged", "files damaged");
+pub const UNVERIFIED: Counted = ("file cannot be verified", "files cannot be verified");
+pub const NOT_READ: Counted = ("file not completely read", "files not completely read");
+pub const FOLDERS: Counted = ("folder may miss entries", "folders may miss entries");
+
+/// @number of @of; @more: there were others, not counted.
+pub fn count(number: u64, more: bool, of: Counted) -> String {
+    let least = if more { "at least " } else { "" };
+    let of = if number == 1 { of.0 } else { of.1 };
+    format!("{least}{number} {of}")
+}
+
+pub const SO_FAR: &str = "So far";
+
+pub fn so_far(counts: &[String]) -> String {
+    format!("{SO_FAR}: {}.", counts.join(", "))
+}
+
+pub const OPEN_FILES: &str = "Open in the file browser";
+pub const SHOW_LIST: &str = "Show these files and folders";
+
+pub const LIST: &str = "Files and folders";
+pub const LIST_IS: &str =
+    "What was refused or not completely read so far. What no app asked for is not in it.";
+pub const LIST_GONE: &str = "This list is no longer kept.";
+pub const LIST_EMPTY: &str = "Nothing so far.";
+pub const NAME_NOT_KNOWN: &str = "Name not known";
+pub const EARLIER: &str = "Earlier entries";
+pub const LATER: &str = "More entries";
+
+pub fn part_of(first: usize, last: usize, total: usize) -> String {
+    format!("{first} to {last} of {total}")
+}
+
+pub fn in_folder(folder: &str) -> String {
+    format!("in {folder}")
+}
+
+/// Of a folder whose way from the root is not known whole.
+pub fn below_unknown(folder: &str) -> String {
+    format!("in {folder}, what is above it is not known")
+}
+
+pub fn unnamed(kind: &str, inode: u64) -> String {
+    format!("{NAME_NOT_KNOWN} ({kind}, inode {inode})")
+}
+
+pub const FILE: &str = "file";
+pub const FOLDER: &str = "folder";
+
+/// What is wrong with one file or folder.
+pub const IS_DAMAGED: &str = "damaged";
+pub const IS_UNVERIFIED: &str = "cannot be verified";
+pub const IS_NOT_READ: &str = "not completely read";
+pub const MAY_MISS_ENTRIES: &str = "may miss entries";
+
+pub fn missing(what: &str, bytes: u64) -> String {
+    let unit = if bytes == 1 { "byte" } else { "bytes" };
+    format!("{what}, {bytes} {unit} missing")
+}
+
+pub const SETTINGS: &str = "Settings";
+pub const BACK: &str = "Back";
+
+pub const FILES: &str = "Files";
+pub const UNVERIFIED_TOO: &str = "Open unverified files too";
+/// It names the kinds of place in the disk's index that may be damaged, and no number: none is known for
+/// a user's disk.
+pub const ABOUT_UNVERIFIED_TOO: &str = "Files that cannot be verified: a damaged place in the disk's index \
+    leads to them, where it keeps names and folders, sizes and dates, or where the data is. Most of these \
+    files are probably fine, a few may be wrong. Files known to be damaged still do not open.";
+
+pub const APPEARANCE: &str = "Appearance";
+pub const AS_THE_SYSTEM: &str = "As the system";
+pub const LIGHT: &str = "Light";
+pub const DARK: &str = "Dark";
+
+pub const REPORT: &str = "Report";
+pub const ABOUT_REPORT: &str = "A text about the app, the system, your disks and what the app did, for whoever \
+    helps you. You choose the app it goes to.";
+pub const REPORT_DEFAULT: &str = "Without the engine's messages";
+pub const ABOUT_DEFAULT: &str = "It can hold the names and UUIDs of your disks, but no names of files and \
+    nothing of what is in them.";
+pub const REPORT_FULL: &str = "Full, with the engine's messages";
+pub const ABOUT_FULL: &str = "Warning: it can hold the names of your files and folders and small pieces of \
+    what is in them. Read it before you give it to anybody.";
+pub const SHARE: &str = "Share the report";
+
+pub const ABOUT: &str = "About";
+pub const ONLY_READS: &str = "This app only reads. It never writes to your disk.";
+pub const LICENCE: &str = "This app is free software under the GNU General Public License, version 2 only \
+    (GPL-2.0-only).";
+pub const PARTS: &str = "It contains:";
+/// The parts and their licences; docs/licences.md has each one.
+pub const LICENCES: [&str; 6] = [
+    "bcachefs-tools, the engine: GPL-2.0-only",
+    "liburcu: LGPL-2.1-or-later",
+    "lz4: BSD-2-Clause",
+    "zstd: BSD-3-Clause or GPL-2.0-only",
+    "egui, which draws this screen: MIT or Apache-2.0, used under MIT",
+    "other Rust libraries: MIT, Zlib, Unicode-3.0, GPL-2.0-only, or Apache-2.0 with the LLVM exception",
+];
+
+/// The warning, as the owner approved it (docs/agents/decisions.md, 2026-12-24).
+pub const WARNING: &str = "This file could not be fully verified.";
+pub const WARNING_IS: &str = "Part of the disk's index is damaged, so bcachefs can't confirm that this file is \
+    right. It is probably fine, but it may be wrong or out of date. Many file systems, NTFS for example, \
+    don't check file contents and would usually open it without telling you.";
+pub const OPEN_ANYWAY: &str = "Open such files anyway";
+pub const CANCEL: &str = "Cancel";

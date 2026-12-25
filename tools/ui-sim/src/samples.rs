@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Made-up states of the app, for the tests and the pictures.
+
+use abfs_ui::{Disk, Entry, Line, List, PAGE, Shown, Weight, texts};
+
+const UUID: &str = "8a3c1e52-6b0d-4c3f-9f1e-0123456789ab";
+const DEVICE: &str = "usb:/dev/bus/usb/001/002";
+
+fn line(weight: Weight, text: &str) -> Line {
+    Line {
+        weight,
+        text: text.into(),
+    }
+}
+
+/// An open disk of which nothing bad is known.
+pub fn disk(name: &str) -> Disk {
+    Disk {
+        name: name.into(),
+        place: texts::place(UUID, DEVICE),
+        access: texts::OPEN.into(),
+        lines: vec![line(Weight::Plain, texts::NO_DAMAGE_RECORDED)],
+        counts: Vec::new(),
+        root: Some(UUID.into()),
+        list: None,
+    }
+}
+
+fn with(name: &str, lines: &[(Weight, &str)]) -> Disk {
+    let lines = lines.iter().map(|(weight, text)| line(*weight, text));
+    Disk {
+        lines: lines.collect(),
+        ..disk(name)
+    }
+}
+
+fn refused(name: &str, access: &str, lines: &[(Weight, &str)]) -> Disk {
+    Disk {
+        access: access.into(),
+        root: None,
+        ..with(name, lines)
+    }
+}
+
+/// A disk with damage, and a list.
+pub fn damaged(name: &str) -> Disk {
+    Disk {
+        counts: vec![
+            texts::count(3, false, texts::DAMAGED),
+            texts::count(30_000, true, texts::UNVERIFIED),
+            texts::count(1, false, texts::FOLDERS),
+        ],
+        list: Some(7),
+        ..with(name, &[(Weight::Damage, texts::DAMAGE_FOUND)])
+    }
+}
+
+fn shown(disks: Vec<Disk>) -> Shown {
+    Shown {
+        disks,
+        versions: vec![
+            "App: library 0.1.0, debug build of commit 0123456789ab".into(),
+            "Engine: bcachefs-tools 0123456789abcdef0123456789abcdef01234567 with this app's patches"
+                .into(),
+            "Android: 16, API 36".into(),
+            "Device: Somebody A tablet".into(),
+        ],
+        ..Shown::default()
+    }
+}
+
+/// Every state of the first screen, by name.
+pub fn states() -> Vec<(&'static str, Shown)> {
+    use Weight::{Attention, Damage, Plain};
+    let one = |disk| shown(vec![disk]);
+    let failed = |why: &str| Shown {
+        idle: true,
+        failure: Some(why.into()),
+        ..shown(Vec::new())
+    };
+    vec![
+        (
+            "no-disk",
+            Shown {
+                idle: true,
+                ..shown(Vec::new())
+            },
+        ),
+        (
+            "opening",
+            Shown {
+                opening: vec![DEVICE.into()],
+                ..shown(Vec::new())
+            },
+        ),
+        ("open", one(disk("Holiday photos"))),
+        (
+            "check-due",
+            one(with(
+                "Backup",
+                &[
+                    (Attention, texts::CHECK_DUE),
+                    (Attention, texts::NOT_REMOVED_SAFELY),
+                ],
+            )),
+        ),
+        ("unread", one(with("Backup", &[(Attention, texts::UNREAD)]))),
+        (
+            "damage-recorded",
+            one(with("Backup", &[(Damage, texts::DAMAGE_RECORDED)])),
+        ),
+        ("damage-found", one(damaged("Backup"))),
+        (
+            "encrypted",
+            one(refused(
+                "Private",
+                texts::LOCKED,
+                &[(Plain, texts::NO_DAMAGE_RECORDED)],
+            )),
+        ),
+        (
+            "gone",
+            one(refused(
+                "Backup",
+                &texts::gone("Gone: the device was removed"),
+                &[],
+            )),
+        ),
+        (
+            "earlier-state",
+            Shown {
+                idle: true,
+                ..one(refused(
+                    "Backup",
+                    texts::SUPERSEDED,
+                    &[(Damage, texts::DAMAGE_THEN)],
+                ))
+            },
+        ),
+        (
+            "cannot-be-opened",
+            Shown {
+                idle: true,
+                ..one(refused(
+                    "Backup",
+                    &texts::cannot_be_opened("Damaged: the disk could not be opened"),
+                    &[(Damage, texts::DAMAGE_FOUND)],
+                ))
+            },
+        ),
+        (
+            "not-bcachefs",
+            failed(
+                "Unsupported: usb:/dev/bus/usb/001/002: no bcachefs found. This disk looks like it has NTFS. \
+                 This app reads only bcachefs.",
+            ),
+        ),
+        (
+            "stopped",
+            Shown {
+                stopped: Some(
+                    "The engine stopped after an internal error. Start the app again.".into(),
+                ),
+                ..one(Disk {
+                    root: None,
+                    ..disk("Holiday photos")
+                })
+            },
+        ),
+    ]
+}
+
+/// More disks than a screen has room for, some with names made to break a layout.
+pub fn many() -> Shown {
+    let mut disks: Vec<Disk> = (0..30).map(|i| damaged(&format!("Disk {i}"))).collect();
+    disks.push(damaged(&"W".repeat(400)));
+    disks.push(damaged(&"\u{fffd}".repeat(32)));
+    disks.push(damaged(&"a\u{301}\u{fe0f}\u{200d}".repeat(50)));
+    disks.push(damaged(" "));
+    disks.push(damaged(""));
+    shown(disks)
+}
+
+/// The page from @first on of a list of @total files, for @shown.
+pub fn with_list(shown: Shown, first: usize, total: usize) -> Shown {
+    let entry = |i: usize| Entry {
+        name: match i % 5 {
+            0 => format!("{}.jpg", "long-name-without-a-space".repeat(9)),
+            _ => format!("photo {i}.jpg"),
+        },
+        folder: (i % 7 != 6).then(|| texts::in_folder("/Pictures/2026/Somewhere far away")),
+        wrong: match i % 3 {
+            0 => line(Weight::Damage, &texts::missing(texts::IS_DAMAGED, 4096)),
+            1 => line(Weight::Attention, texts::IS_UNVERIFIED),
+            _ => line(Weight::Attention, texts::IS_NOT_READ),
+        },
+    };
+    Shown {
+        list: Some(List {
+            of: "Backup".into(),
+            counts: damaged("").counts,
+            total,
+            first,
+            entries: (first..total).take(PAGE).map(entry).collect(),
+        }),
+        ..shown
+    }
+}

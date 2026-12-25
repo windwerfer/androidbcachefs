@@ -23,7 +23,9 @@ bcachefs-kernel = { path = "../../../bcachefs-tools/fs" }
 jni-sys = "0.4.1"
 
 [dev-dependencies]
+abfs-ui-sim = { path = "../../ui-sim" }
 abfs-usb-sim = { path = "../../usb-sim" }
+epaint_default_fonts = "0.38.1"
 
 # Runs its cases in child processes of its own, which a time limit can end (tests/damage.rs).
 [[test]]

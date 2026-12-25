@@ -1,0 +1,10 @@
+[package]
+name = "abfs-ui-sim"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "Test equipment: a finger and an eye for the screens of tools/ui, and a picture of a frame, without a graphics chip; never linked into the app"
+
+[dependencies]
+abfs-ui = { path = "../ui" }

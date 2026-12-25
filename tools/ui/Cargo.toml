@@ -10,5 +10,6 @@ description = "The app's screens, drawn with egui from plain data: no engine, no
 egui = { version = "0.38.1", default-features = false }
 
 [dev-dependencies]
+abfs-ui-sim = { path = "../ui-sim" }
 # A font for the tests and the pictures; the app takes the device's (docs/licences.md).
 epaint_default_fonts = "0.38.1"

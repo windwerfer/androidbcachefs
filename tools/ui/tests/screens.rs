@@ -1,0 +1,484 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The screens drawn and pressed without a graphics chip (tools/ui-sim), at the sizes of a small phone, a phone and a
+//! tablet, with the usual and with large text.
+
+use abfs_ui::egui::accesskit::Role;
+use abfs_ui::egui::{Context, MissingGlyphPolicy, RawInput, Theme, ThemePreference, Vec2, vec2};
+use abfs_ui::{Action, Form, PAGE, Screens, Shown, look, texts};
+use abfs_ui_sim::{Control, Device, Frame, samples};
+
+const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
+const SMALL: Vec2 = vec2(320.0, 480.0);
+const PHONE: Vec2 = vec2(360.0, 740.0);
+const TABLET: Vec2 = vec2(1280.0, 800.0);
+/// So high that nothing has to be scrolled to.
+const HIGH: f32 = 40_000.0;
+
+/// Screens on a device, with what they show.
+struct Test {
+    device: Device,
+    screens: Screens,
+    shown: Shown,
+}
+
+impl Test {
+    fn new(size: Vec2, theme: Theme, shown: Shown) -> Test {
+        Test {
+            device: Device::new(FONT, size, 2.0, theme),
+            screens: Screens::default(),
+            shown,
+        }
+    }
+
+    fn settle(&mut self) -> Frame {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.settle(&mut draw)
+    }
+
+    fn press(&mut self, name: &str) -> Vec<Action> {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.press(name, &mut draw)
+    }
+}
+
+/// @test for each size, look and size of text.
+fn on_every_device(shown: &Shown, high: bool, mut test: impl FnMut(Test, &str)) {
+    for size in [SMALL, PHONE, TABLET] {
+        for (theme, text_scale) in [(Theme::Light, 1.0), (Theme::Dark, 1.3), (Theme::Light, 2.0)] {
+            let size = if high { vec2(size.x, HIGH) } else { size };
+            let shown = Shown {
+                text_scale,
+                ..shown.clone()
+            };
+            let at = format!("{size:?}, {theme:?}, text {text_scale}");
+            test(Test::new(size, theme, shown), &at);
+        }
+    }
+}
+
+/// Fails if a text is cut off at a side, left out in part, or painted over another.
+fn check_layout(frame: &Frame, width: f32, at: &str) {
+    /// What rounding may add, in points.
+    const ROUNDING: f32 = 1.0;
+    for (i, one) in frame.texts.iter().enumerate() {
+        assert!(!one.elided, "{at}: an end is missing: {one:?}");
+        let (left, right) = (one.clip.left().max(0.0), one.clip.right().min(width));
+        assert!(
+            one.rect.left() >= left - ROUNDING && one.rect.right() <= right + ROUNDING,
+            "{at}: cut off: {one:?}"
+        );
+        for other in &frame.texts[i + 1..] {
+            let both = one.rect.intersect(other.rect).shrink(ROUNDING);
+            assert!(!both.is_positive(), "{at}: {one:?} is over {other:?}");
+        }
+    }
+    for control in &frame.controls {
+        let rect = control.rect;
+        assert!(
+            rect.left() >= -ROUNDING && rect.right() <= width + ROUNDING,
+            "{at}: {control:?}"
+        );
+        assert!(rect.height() >= 47.0, "{at}: too small: {control:?}");
+        assert!(!control.name.is_empty(), "{at}: no name: {control:?}");
+    }
+}
+
+/// Every text of @shown that the first screen has to have.
+fn texts_of(shown: &Shown) -> Vec<String> {
+    let mut texts: Vec<String> = shown
+        .stopped
+        .iter()
+        .chain(&shown.failure)
+        .cloned()
+        .collect();
+    texts.extend(shown.opening.iter().map(|d| texts::opening(d)));
+    texts.extend(shown.idle.then(|| texts::NO_DISK.to_string()));
+    for disk in &shown.disks {
+        texts.extend([disk.name.clone(), disk.place.clone(), disk.access.clone()]);
+        texts.extend(disk.lines.iter().map(|line| line.text.clone()));
+        texts.extend(disk.counts.iter().cloned());
+    }
+    texts
+}
+
+fn names(frame: &Frame) -> Vec<&str> {
+    frame.controls.iter().map(|c| c.name.as_str()).collect()
+}
+
+fn state(name: &str) -> Shown {
+    let mut states = samples::states().into_iter();
+    let state = states.find(|(is, _)| *is == name);
+    state.unwrap_or_else(|| panic!("no state {name}")).1
+}
+
+#[test]
+fn every_state_is_drawn_whole_on_every_device() {
+    for (name, shown) in samples::states() {
+        on_every_device(&shown, true, |mut test, at| {
+            test.device
+                .ctx
+                .set_missing_glyph_policy(MissingGlyphPolicy::Panic);
+            let frame = test.settle();
+            let at = format!("{name}, {at}");
+            check_layout(&frame, test.device.ctx.content_rect().width(), &at);
+            for text in texts_of(&shown) {
+                assert!(
+                    frame.has_text(&text),
+                    "{at}: not {text:?} in {}",
+                    frame.text()
+                );
+            }
+            let files = shown.disks.iter().filter(|d| d.root.is_some()).count();
+            let lists = shown.disks.iter().filter(|d| d.list.is_some()).count();
+            let count = |of: &str| names(&frame).iter().filter(|name| **name == of).count();
+            assert_eq!(count(texts::OPEN_FILES), files, "{at}");
+            assert_eq!(count(texts::SHOW_LIST), lists, "{at}");
+            assert_eq!(count(texts::SETTINGS), 1, "{at}");
+            assert_eq!(frame.controls.len(), files + lists + 1, "{at}");
+        });
+    }
+}
+
+#[test]
+fn many_disks_and_names_made_to_break_a_layout_are_drawn_whole() {
+    let shown = samples::many();
+    on_every_device(&shown, true, |mut test, at| {
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        for text in texts_of(&shown).iter().filter(|text| !text.is_empty()) {
+            assert!(frame.has_text(text), "{at}: not {text:?}");
+        }
+    });
+}
+
+#[test]
+fn the_last_of_many_disks_can_be_scrolled_to_and_opened() {
+    let mut shown = samples::many();
+    for disk in &mut shown.disks {
+        (disk.root, disk.list) = (None, None);
+    }
+    let last = shown.disks.last_mut().expect("a disk");
+    last.root = Some("the last".into());
+    for size in [SMALL, TABLET] {
+        let mut test = Test::new(size, Theme::Light, shown.clone());
+        let asked = test.press(texts::OPEN_FILES);
+        assert_eq!(asked, [Action::OpenFiles("the last".into())], "{size:?}");
+    }
+}
+
+#[test]
+fn the_button_of_a_disk_asks_for_its_files_once() {
+    on_every_device(&state("open"), false, |mut test, at| {
+        let root = test.shown.disks[0].root.clone().expect("an open disk");
+        let asked = test.press(texts::OPEN_FILES);
+        assert_eq!(asked, [Action::OpenFiles(root)], "{at}");
+        test.settle();
+    });
+}
+
+#[test]
+fn the_gear_opens_the_settings_and_the_arrow_closes_them() {
+    on_every_device(&state("damage-found"), false, |mut test, at| {
+        assert_eq!(test.press(texts::SETTINGS), [], "{at}");
+        let frame = test.settle();
+        assert!(frame.control(texts::UNVERIFIED_TOO).is_some(), "{at}");
+        assert!(frame.control(texts::OPEN_FILES).is_none(), "{at}");
+        assert_eq!(test.press(texts::BACK), [], "{at}");
+        assert!(test.settle().control(texts::OPEN_FILES).is_some(), "{at}");
+    });
+}
+
+#[test]
+fn the_settings_are_drawn_whole_on_every_device() {
+    on_every_device(&state("no-disk"), true, |mut test, at| {
+        test.device
+            .ctx
+            .set_missing_glyph_policy(MissingGlyphPolicy::Panic);
+        for (form, warning) in [
+            (texts::REPORT_DEFAULT, texts::ABOUT_DEFAULT),
+            (texts::REPORT_FULL, texts::ABOUT_FULL),
+        ] {
+            if form == texts::REPORT_DEFAULT {
+                test.press(texts::SETTINGS);
+            } else {
+                test.press(form);
+            }
+            let frame = test.settle();
+            check_layout(&frame, test.device.ctx.content_rect().width(), at);
+            for text in [
+                texts::ABOUT_UNVERIFIED_TOO,
+                texts::ABOUT_REPORT,
+                warning,
+                texts::ONLY_READS,
+                texts::LICENCE,
+            ] {
+                assert!(frame.has_text(text), "{at}: not {text:?}");
+            }
+            for text in test.shown.versions.iter().map(String::as_str) {
+                assert!(frame.has_text(text), "{at}: not {text:?}");
+            }
+            for text in texts::LICENCES {
+                assert!(frame.has_text(text), "{at}: not {text:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn every_setting_is_asked_for_once_and_shown_as_the_app_has_it() {
+    on_every_device(&state("no-disk"), false, |mut test, at| {
+        test.press(texts::SETTINGS);
+        for on in [true, false] {
+            let asked = test.press(texts::UNVERIFIED_TOO);
+            assert_eq!(asked, [Action::SetUnverifiedToo(on)], "{at}");
+            let switch = |frame: Frame| frame.control(texts::UNVERIFIED_TOO).and_then(|c| c.on);
+            assert_eq!(
+                switch(test.settle()),
+                Some(!on),
+                "{at}: not before the app did it"
+            );
+            test.shown.unverified_too = on;
+            assert_eq!(switch(test.settle()), Some(on), "{at}");
+        }
+        for (name, to) in [
+            (texts::DARK, ThemePreference::Dark),
+            (texts::LIGHT, ThemePreference::Light),
+            (texts::AS_THE_SYSTEM, ThemePreference::System),
+        ] {
+            assert_eq!(test.press(name), [Action::SetAppearance(to)], "{at}");
+            test.shown.appearance = to;
+            assert_eq!(test.press(name), [], "{at}: it is so already");
+        }
+    });
+}
+
+#[test]
+fn the_appearance_is_the_systems_unless_one_is_set() {
+    for system in [Theme::Light, Theme::Dark] {
+        let mut test = Test::new(PHONE, system, state("open"));
+        for (appearance, is) in [
+            (ThemePreference::System, system),
+            (ThemePreference::Light, Theme::Light),
+            (ThemePreference::Dark, Theme::Dark),
+        ] {
+            test.shown.appearance = appearance;
+            test.settle();
+            assert_eq!(test.device.ctx.theme(), is, "{system:?}, {appearance:?}");
+        }
+    }
+}
+
+#[test]
+fn the_report_is_shared_without_the_engines_messages_unless_asked_for() {
+    on_every_device(&state("no-disk"), false, |mut test, at| {
+        test.press(texts::SETTINGS);
+        assert_eq!(
+            test.press(texts::SHARE),
+            [Action::Share(Form::Default)],
+            "{at}"
+        );
+        assert_eq!(test.press(texts::REPORT_FULL), [], "{at}");
+        assert_eq!(
+            test.press(texts::SHARE),
+            [Action::Share(Form::Full)],
+            "{at}"
+        );
+        assert_eq!(test.press(texts::REPORT_DEFAULT), [], "{at}");
+        assert_eq!(
+            test.press(texts::SHARE),
+            [Action::Share(Form::Default)],
+            "{at}"
+        );
+    });
+}
+
+#[test]
+fn the_warning_has_the_approved_words_and_two_buttons() {
+    const APPROVED: &str = "This file could not be fully verified. Part of the disk's index is damaged, so \
+        bcachefs can't confirm that this file is right. It is probably fine, but it may be wrong or out of \
+        date. Many file systems, NTFS for example, don't check file contents and would usually open it \
+        without telling you.";
+    assert_eq!(
+        format!("{} {}", texts::WARNING, texts::WARNING_IS),
+        APPROVED
+    );
+    on_every_device(&state("damage-found"), true, |mut test, at| {
+        test.device
+            .ctx
+            .set_missing_glyph_policy(MissingGlyphPolicy::Panic);
+        test.screens.warn_unverified();
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        assert!(
+            frame.has_text(texts::WARNING) && frame.has_text(texts::WARNING_IS),
+            "{at}"
+        );
+        assert_eq!(names(&frame), ["Open such files anyway", "Cancel"], "{at}");
+    });
+}
+
+#[test]
+fn the_warning_is_answered_once_and_gives_the_screen_back() {
+    for (button, answer) in [
+        (texts::OPEN_ANYWAY, Action::SetUnverifiedToo(true)),
+        (texts::CANCEL, Action::CloseWarning),
+    ] {
+        on_every_device(&state("damage-found"), false, |mut test, at| {
+            test.press(texts::SETTINGS);
+            test.screens.warn_unverified();
+            assert_eq!(test.press(button), [answer.clone()], "{at}");
+            let frame = test.settle();
+            assert!(
+                frame.control(texts::UNVERIFIED_TOO).is_some(),
+                "{at}: the settings again"
+            );
+            assert!(frame.control(texts::CANCEL).is_none(), "{at}");
+        });
+    }
+}
+
+#[test]
+fn a_list_is_turned_page_by_page() {
+    let total = 2 * PAGE + 3;
+    let mut test = Test::new(PHONE, Theme::Light, state("damage-found"));
+    assert_eq!(test.screens.wanted(), None);
+    assert_eq!(test.press(texts::SHOW_LIST), []);
+    let list = test.shown.disks[0].list.expect("a list");
+    for (button, first) in [
+        (None, 0),
+        (Some(texts::LATER), PAGE),
+        (Some(texts::LATER), 2 * PAGE),
+        (Some(texts::EARLIER), PAGE),
+        (Some(texts::EARLIER), 0),
+    ] {
+        if let Some(button) = button {
+            assert_eq!(test.press(button), []);
+        }
+        assert_eq!(test.screens.wanted(), Some((list, first)));
+        test.shown = samples::with_list(state("damage-found"), first, total);
+        let frame = test.settle();
+        let last = (first + PAGE).min(total);
+        let part = texts::part_of(first + 1, last, total);
+        assert!(frame.has_text(&part), "at its top: {}", frame.text());
+        assert_eq!(frame.control(texts::EARLIER).is_some(), first > 0);
+        assert_eq!(frame.control(texts::LATER).is_some(), last < total);
+    }
+    assert_eq!(test.press(texts::BACK), []);
+    assert_eq!(test.screens.wanted(), None);
+}
+
+#[test]
+fn a_list_is_drawn_whole_on_every_device() {
+    let shown = samples::with_list(state("damage-found"), PAGE, 3 * PAGE);
+    on_every_device(&shown, true, |mut test, at| {
+        test.press(texts::SHOW_LIST);
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        let list = shown.list.as_ref().expect("a list");
+        for entry in &list.entries {
+            for text in [
+                Some(&entry.name),
+                Some(&entry.wrong.text),
+                entry.folder.as_ref(),
+            ] {
+                assert!(text.is_none_or(|t| frame.has_text(t)), "{at}: not {text:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_list_that_is_empty_or_no_longer_kept_says_so() {
+    let mut test = Test::new(PHONE, Theme::Light, state("damage-found"));
+    test.press(texts::SHOW_LIST);
+    assert!(test.settle().has_text(texts::LIST_GONE));
+    test.shown = samples::with_list(state("damage-found"), 0, 0);
+    let frame = test.settle();
+    assert!(frame.has_text(texts::LIST_EMPTY), "{}", frame.text());
+    assert_eq!(names(&frame), [texts::BACK]);
+}
+
+#[test]
+fn a_press_that_moves_away_asks_for_nothing() {
+    let mut test = Test::new(PHONE, Theme::Light, state("open"));
+    let frame = test.settle();
+    let button: &Control = frame.control(texts::OPEN_FILES).expect("the button");
+    assert_eq!(button.role, Role::Button);
+    let at = button.rect.center();
+    let away = vec2(at.x, 5.0).to_pos2();
+    let (screens, shown) = (&mut test.screens, &test.shown);
+    let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+    use abfs_ui::egui::{Event, Modifiers, PointerButton};
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for events in [
+        vec![Event::PointerMoved(at), button(at, true)],
+        vec![Event::PointerMoved(away)],
+        vec![button(away, false)],
+    ] {
+        assert_eq!(test.device.frame(events, &mut draw).action, None);
+    }
+    test.settle();
+}
+
+#[test]
+fn without_a_font_nothing_fails() {
+    let ctx = Context::default();
+    let mut screens = Screens::default();
+    let (output, action) = screens.frame(&ctx, RawInput::default(), &state("damage-found"));
+    output.drop_without_applying_deltas();
+    assert_eq!(action, None);
+    look::set_font(&ctx, FONT.to_vec());
+    let (output, _) = screens.frame(&ctx, RawInput::default(), &state("damage-found"));
+    output.drop_without_applying_deltas();
+}
+
+#[test]
+fn a_picture_of_a_screen_shows_its_text() {
+    let mut test = Test::new(PHONE, Theme::Light, state("open"));
+    let frame = test.settle();
+    let title = frame.texts.iter().find(|t| t.text == "Holiday photos");
+    let title = title.expect("the disk's name").rect;
+    let picture = test.device.picture(frame);
+    assert_eq!((picture.width, picture.height), (720, 1480));
+    let dark = |x: f32, y: f32| {
+        picture.pixels[(y * 2.0) as usize * picture.width + (x * 2.0) as usize].r() < 128
+    };
+    let inked = |from: f32, to: f32| {
+        let rows = (from as usize..to as usize).map(|y| y as f32);
+        rows.flat_map(|y| {
+            (title.left() as usize..title.right() as usize).map(move |x| (x as f32, y))
+        })
+        .filter(|(x, y)| dark(*x, *y))
+        .count()
+    };
+    assert!(
+        inked(title.top(), title.bottom()) > 50,
+        "letters where the name is"
+    );
+    assert_eq!(inked(700.0, 730.0), 0, "nothing at the bottom");
+}
+
+#[test]
+fn no_text_promises_a_sound_disk() {
+    let texts = include_str!("../src/texts.rs").lines();
+    for line in texts.filter(|line| !line.trim_start().starts_with("//")) {
+        let line = line.to_lowercase();
+        for word in [
+            "clean",
+            "healthy",
+            "sound",
+            "is fine",
+            "no errors",
+            "all right",
+        ] {
+            assert!(!line.contains(word), "{word}: {line}");
+        }
+    }
+}
