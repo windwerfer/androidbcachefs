@@ -1932,6 +1932,20 @@ fn check_left_out(image: &Path, bytes: &[u8], nodes: &[Node]) {
     );
 }
 
+/// A folder of the links image with symlinks that are not shown anyway, the nodes of the inodes marked: what
+/// is left out may be nothing that would be shown, so no number is told.
+fn check_never_shown(image: &Path, reads: &[u64]) {
+    let bytes = std::fs::read(image).unwrap();
+    let marks = Marks::all(&bytes, &nodes(&bytes, reads), Btree::inodes);
+    let shown = marks.open(image, Vec::new(), Vec::new());
+    let warning = shown.warning(&shown.id("links"));
+    let want = format!("{} {}", texts::left_out(None, true), texts::DISK_DAMAGED);
+    assert_eq!(warning, Some(want));
+    marks.assert_met(&shown);
+    shown.close();
+    println!("damage: left out, symlinks never shown and their inodes marked: ok: no number");
+}
+
 /// What is wrong only in the data of a file: said beside the disk's name and above no folder, and once
 /// however often it is read. What the disk itself says of its index: above each folder from the open on.
 fn check_data_alone(image: &Path, bytes: &[u8], nodes: &[Node]) {
@@ -3445,6 +3459,11 @@ fn main() -> ExitCode {
     let mut fail = false;
     let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
     check_state_follows(&small);
+    let (links, links_reads) = small
+        .iter()
+        .find(|(p, _)| p.ends_with("links.img"))
+        .unwrap();
+    check_never_shown(links, links_reads);
     check_locked(&dir.join("encrypted/encrypted.img"));
     check_errors_option(&smoke, &smoke_bytes, &smoke_nodes, &smoke_base);
     check_relabelled(&smoke, &smoke_bytes);

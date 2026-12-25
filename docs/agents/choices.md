@@ -14,7 +14,9 @@ moved unchanged.
   After a failure it asks the btree whether an entry is next: if so, that one is left out and counted, whatever failed about it, also if it was
   a node of another btree. Only if the btree itself cannot say, a part of the folder is missing.
   `Volume::read_dir` stays strict, for the callers that compare trees.
-- **A folder that misses entries says that first, then what is known of the disk.** The number is told only if each missing one was met.
+- **A folder that misses entries says that first, then what is known of the disk.** The number is told only if each missing one was met
+  and would be shown. A device node or a symlink that leads nowhere is in no listing, but a marked node on the way to it, or a journal not
+  read whole, casts the same doubt on it as on a file: then the folder says that entries may be missing.
 - **The damage comes before the device in the summary,** as the end of that line may be cut off.
 - **Beside the name also what was known before a replug, above the folders not:** the first is what our screen says too; the second is about
   this listing.

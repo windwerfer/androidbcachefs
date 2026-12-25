@@ -221,7 +221,8 @@ struct Link {
 /// What the last listing of a folder left out that should perhaps be there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LeftOut {
-    /// None: a part of the folder could not be read, and nobody knows how many it has.
+    /// None: nobody knows, as a part of the folder could not be read, or it is not known whether what was left
+    /// out would be shown ([`counts`]).
     entries: Option<u64>,
     /// Why, the worst of all.
     doubt: Doubt,
@@ -383,6 +384,17 @@ fn doubt_of(vol: &Volume, e: &AppError) -> Doubt {
         // Known, whatever else could not be read.
         Kind::Damaged => Doubt::new(DoubtKind::Damaged, e.unnamed()),
         _ => vol.doubt_of_failure(e.unnamed()),
+    }
+}
+
+/// Whether an entry left out for @doubt, whose row @failed or not, is one that would be shown. What gets no
+/// row without a failure may be a device node or a symlink that leads nowhere: those are left out of a sound
+/// folder too, and a doubt that touches many files touches them as well.
+fn counts(doubt: DoubtKind, failed: bool) -> bool {
+    match doubt {
+        DoubtKind::Damaged => true,
+        DoubtKind::Unread => failed,
+        DoubtKind::Unverified => false,
     }
 }
 
@@ -611,6 +623,7 @@ impl Open {
             worst = Doubt::worst(worst, Some(doubt_of(vol, &own(failed(e))?)));
         }
         let mut lost = listing.lost.len() as u64;
+        let mut all_count = listing.gaps.is_empty();
         let mut rows = Vec::with_capacity(listing.entries.len());
         for e in listing.entries {
             let name = e.name.into_encoded_bytes();
@@ -623,8 +636,10 @@ impl Open {
                 Ok(None) => None,
                 Err(e) => Some(e),
             };
+            let row_failed = failed.is_some();
             if let Some(doubt) = self.doubt_left_out(e.inum, failed)? {
                 lost += 1;
+                all_count &= counts(doubt.kind, row_failed);
                 worst = Doubt::worst(worst, Some(doubt));
             }
         }
@@ -636,7 +651,7 @@ impl Open {
                 format!("{}: {e}", self.device),
             ));
         }
-        let entries = listing.gaps.is_empty().then_some(lost);
+        let entries = all_count.then_some(lost);
         let left_out = worst.map(|doubt| LeftOut { entries, doubt });
         self.note_incomplete(dir, left_out);
         Ok(rows)
@@ -667,7 +682,7 @@ impl Open {
         };
         let what = match left_out.entries {
             Some(n) => format!("{n} of its entries left out"),
-            None => "a part of it left out".to_string(),
+            None => "entries left out, how many is not known".to_string(),
         };
         left_out.doubt.why = format!("{what}: {}", left_out.doubt.why);
         if self.incomplete.get(&dir) != Some(&left_out) {
@@ -1376,7 +1391,7 @@ mod tests {
         let mut open = one_volume(false).0.volumes.remove(0);
         for (entries, why) in [
             (Some(1), "1 of its entries left out: lost"),
-            (None, "a part of it left out: lost"),
+            (None, "entries left out, how many is not known: lost"),
         ] {
             open.note_incomplete(ino(2), Some(left_out(entries, DoubtKind::Damaged)));
             let left = &open.incomplete[&ino(2)];
@@ -1391,6 +1406,21 @@ mod tests {
         LeftOut {
             entries,
             doubt: Doubt::new(kind, "lost"),
+        }
+    }
+
+    #[test]
+    fn what_a_sound_folder_leaves_out_too_is_not_counted() {
+        use DoubtKind as D;
+        for (doubt, failed, is) in [
+            (D::Damaged, true, true),
+            (D::Damaged, false, true),
+            (D::Unread, true, true),
+            (D::Unread, false, false),
+            (D::Unverified, true, false),
+            (D::Unverified, false, false),
+        ] {
+            assert_eq!(counts(doubt, failed), is, "{doubt:?}, {failed}");
         }
     }
 
