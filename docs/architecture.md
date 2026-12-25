@@ -24,7 +24,9 @@ the USB stick
 status text that Rust writes: each disk with its state (`tools/app/rust/src/state.rs`)
 and how many files were refused or not completely read (`losses.rs`, kept until the process ends). A disk without bcachefs is
 named by a few marks at its start (`foreign.rs`). `report.rs` puts the disks, the newest lines of the log and the versions into the
-text of a report; no screen shows it yet. There is no real UI yet; it will be egui (ROADMAP goal 6).
+text of a report; no screen shows it yet. The egui screens (ROADMAP goal 6) are written but not connected: `tools/ui` draws a
+copy of what the app knows and answers with what was pressed, without the engine; `tools/app/rust/src/screen.rs` makes that copy from
+the snapshot. Nothing calls it on Android yet.
 
 ## The parts
 
@@ -37,6 +39,8 @@ text of a report; no screen shows it yet. There is no real UI yet; it will be eg
 | `tools/android-smoke/` | the engine smoke test as a small app of its own; no model for the product |
 | `tools/host-smoke`, `tools/smoke-walk` | the same read on Linux, and the walk both smoke tests share |
 | `tools/usb-sim` | a USB stick in software with scheduled faults; tests only |
+| `tools/ui`, `tools/ui-sim` | the screens and all their texts, without the engine; and what draws, presses and pictures them on a computer, tests only |
+| `tools/unicode-general-category` | our stand-in for a crate egui asks for ([licences](licences.md)) |
 | `scripts/` | every gate and build; all downloads pinned by sha256; output below `/var/tmp/abfs` |
 
 ## What shapes the design

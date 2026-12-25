@@ -486,3 +486,15 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** closed 2026-12-24 (session d3-fix): the open sets `errors=fix_safe` in `open_devs` (`tools/fs-read`), so every disk is
   read under the same one, whatever it has stored. The damage test reads images with each of the four values stored, sound
   and damaged, and compares the answers. Notes are kept outside the repository.
+
+## G40: what the egui screens do not do yet
+- **Status:** open (session s4). Code: `tools/ui`, `tools/app/rust/src/screen.rs`.
+- **Not connected:** no Activity draws them (plan-goal6 S5), and nothing asks for the warning about unverified files yet.
+- **Settings are forgotten** when the app ends (S6).
+- **Letters:** one font file is used. A name in a script it lacks shows boxes; which file of the device is
+  loaded is S5's to decide.
+- **Languages and screen readers:** English only, all texts in `tools/ui/src/texts.rs`, except the reasons of errors, which come with
+  the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4).
+- **The licences' own texts** are not in the app, only the names of the parts and their licences.
+- **The report** cannot be read on the screen before it is shared, though its warning asks for that.
+- **The tests' font** is Ubuntu Light: widths on a device differ, and nothing was measured there.

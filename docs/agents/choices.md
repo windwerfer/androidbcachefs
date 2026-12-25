@@ -5,6 +5,23 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s4 (plan-goal6 S4, the screens)
+
+- **The screens are a crate of their own,** `tools/ui`, without the engine: it needs neither the engine's build nor its C libraries, and
+  cannot make an engine call. `tools/app/rust/src/screen.rs` turns the snapshot into what it shows. A second crate, `tools/ui-sim`, is test equipment, as `usb-sim` is.
+- **All texts of the screens are in one file,** `tools/ui/src/texts.rs`, and `state.rs` and `losses.rs` use them too, so the text screen,
+  the report and the new screens say the same.
+- **A setting changes on the screen when the app says it did,** not when it is pressed.
+- **A list is shown 50 entries at a time,** with buttons to turn the page: a frame costs the same however long the list is.
+- **The warning about unverified files is a screen of its own,** not a window over another one: with large text on a small phone a window has
+  too little room. Behind it the old screen comes back.
+- **Marks and icons are painted,** as a font may lack them, and damage differs from attention by its shape too, not by colour alone.
+- **Appearance** (as the system, light, dark) is on the settings screen, as the owner chose for goal 6 (Q8). The log's own page is not.
+- **The font of tests and pictures** is Ubuntu Light from the crate `epaint_default_fonts`, a development dependency only: it is
+  locked, neither linked into the app nor copied into this repository.
+- **Pictures of the screens** (`cargo run -p abfs-ui --example screens -- DIR`) are painted by a small painter of our own and written as
+  uncompressed PNG, so no library was added for them.
+
 ## 2026-12-24: taken by session sonar (the tests on images in the coverage)
 
 - **`scripts/sonar-reports.sh` runs the tests that need images too,** on images of its own below `$ABFS/images/sonar`, made anew each time,
@@ -17,7 +34,6 @@ moved unchanged.
   cases run in child processes that the test kills when it is done with them, and a killed process writes no profile: what only
   they reach is not counted, though they take most of the test's time.
 - **A test on images that did not run fails the script,** by the line each prints at its end, as in host-smoke.sh.
-
 ## 2026-12-24: taken by session damage-d12 (plan-damage D12)
 
 - **The option "Open unverified files too" is in memory only** (the manager's word), of the app and not of a disk, so it is off again after

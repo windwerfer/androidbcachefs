@@ -13,7 +13,7 @@ Fixed before this plan: Rust and egui, no Kotlin, minimal Java, read-only, arm64
 What was tried is in section 7. A fact marked *not measured* or *not checked* is one nobody has proved.
 
 **In short:** our own Activity with Android's `GLSurfaceView`, one native call per frame, egui drawn with
-OpenGL ES. egui **0.34.3**, not the newest: every version from 0.35 on needs a crate that is
+OpenGL ES. egui **0.34.3** (since then decided: 0.38.1 with a stand-in of ours, [decision](decisions.md), 2026-12-22), not the newest: every version from 0.35 on needs a crate that is
 Apache-2.0-only, which does not fit our GPL-2.0-only engine. No Java library, no bundled font.
 
 ## 1. The parts
@@ -275,7 +275,7 @@ and need no egui.
 | S1, **done 2026-12-24** but for the open option `errors` (G39) | the states of 4.1 in `fs-read` and the registry; the snapshot; the engine's error kept in reads; states in today's text | host: a table test of every state, the smoke image, one with a due pass (`bcachefs recovery-pass --set` on the image file), one with damaged data. How to make an unclean image is not known yet; the table test covers the state | `scripts/host-smoke.sh`, extended |
 | S2, **done 2026-12-24** | naming other file systems, encryption, MBR and GPT (4.2) | host: boot sectors and tables built in the test, hostile ones among them | `scripts/host-smoke.sh`, extended |
 | S3, **written 2026-12-24** | the log kept in memory, the report text (4.3): `tools/android-glue/src/kept.rs`, `tools/app/rust/src/report.rs`, `api::report` | host: size limit, cut lines, dropped lines counted, hostile text, threads, a stopped engine, no engine message in the default form, the report of a damaged image | `scripts/host-smoke.sh`, extended |
-| S4 | egui 0.34.3 in the lock, the stricter licence checks (section 2), both screens in Rust | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
+| S4 | egui 0.38.1 in the lock with our stand-in (decision of 2026-12-22, in place of 0.34.3), the stricter licence checks (section 2), both screens in Rust: `tools/ui`, `tools/app/rust/src/screen.rs`. Written on branch `s4`; compiler and tests had not run when this was written | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
 | S5 | the contract text (Q2), `UiView`, the boundary calls, the renderer, the fallback; Back, insets, dark mode, rotation | build only: exports, `libEGL.so`, Android lint | `scripts/android-build.sh`, extended |
 | S6 | the actions: open in Files, share, settings file; the checkbox and the warning for unverified files ([decision](decisions.md), 2026-12-24) | host: which action a press gives; build | `scripts/android-build.sh` |
 | S7 | `scripts/ui-smoke.sh`, new, using the debug image root (E11). The debug build logs the screen's state and where each button is; the script taps there | **tablet, no stick**: the app stays alive, the state is the image's, the gear opens, the share sheet appears, Files opens on the volume | `scripts/ui-smoke.sh` |
