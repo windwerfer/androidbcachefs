@@ -3,6 +3,7 @@ package org.androidbcachefs;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -26,6 +27,11 @@ public final class MainActivity extends Activity {
 
     /** The type of a root's address, as the system's file browser declares it. */
     private static final String ROOT_TYPE = "vnd.android.document/root";
+
+    /** The packages of that browser, with Google's apps and without; as in the manifest's queries. */
+    private static final String[] FILE_BROWSERS = {
+        "com.google.android.documentsui", "com.android.documentsui"
+    };
 
     private TextView text;
     /** The screens; null once they cannot be drawn. */
@@ -120,7 +126,7 @@ public final class MainActivity extends Activity {
      */
     void act(String[] action) {
         boolean taken = switch (action[0]) {
-            case "files" -> start(files(action[2]));
+            case "files" -> start(files(this, action[2]));
             case "permission" -> ask(action[2]);
             case "share" -> start(Intent.createChooser(new Intent(Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(Intent.EXTRA_TEXT, action[2]), null));
@@ -131,10 +137,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Opens the root rootId in the system's file browser. */
-    static Intent files(String rootId) {
-        return new Intent(Intent.ACTION_VIEW).setDataAndType(
+    /**
+     * Opens the root rootId in the system's file browser; without one in any app that takes it. Other apps
+     * say that they take a root too, and Android would ask which one.
+     */
+    static Intent files(Context app, String rootId) {
+        Intent open = new Intent(Intent.ACTION_VIEW).setDataAndType(
                 DocumentsContract.buildRootUri(Provider.AUTHORITY, rootId), ROOT_TYPE);
+        for (String browser : FILE_BROWSERS) {
+            if (open.setPackage(browser).resolveActivity(app.getPackageManager()) != null) {
+                return open;
+            }
+        }
+        return open.setPackage(null);
     }
 
     /** Asks for permission, one that exists from Android 13 on, unless the app has it; true. */

@@ -16,6 +16,13 @@
     <!-- Asked for once, from Android 13 on; everything else works without it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- The system's file browser, under either of its names, so that a disk opens there and not in a
+         question which app is meant. -->
+    <queries>
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.android.documentsui" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
