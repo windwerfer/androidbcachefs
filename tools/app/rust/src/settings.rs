@@ -18,13 +18,33 @@ pub const FILE: &str = "settings.txt";
 /// The most bytes read of it, more than any text of [`Settings::text`] has.
 const READ_MAX: u64 = 1024;
 
+/// How often the user was asked for something that is asked twice at most.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Asked {
+    #[default]
+    No,
+    /// Without an answer so far: the question can close by itself.
+    Once,
+    /// Answered, or asked twice.
+    Done,
+}
+
+impl Asked {
+    pub(crate) fn once_more(self) -> Asked {
+        match self {
+            Asked::No => Asked::Once,
+            Asked::Once | Asked::Done => Asked::Done,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Settings {
     /// The option "Open unverified files too" ([`crate::api::set_unverified_too`]).
     pub unverified_too: bool,
     pub appearance: ThemePreference,
-    /// The user was asked once whether the app may show notifications ([`crate::api::notices_asked`]).
-    pub notices_asked: bool,
+    /// Whether the app may show notifications ([`crate::api::notices_asked`]).
+    pub notices_asked: Asked,
 }
 
 impl Settings {
@@ -32,7 +52,7 @@ impl Settings {
     pub const DEFAULT: Settings = Settings {
         unverified_too: false,
         appearance: ThemePreference::System,
-        notices_asked: false,
+        notices_asked: Asked::No,
     };
 
     fn text(self) -> String {
@@ -42,7 +62,11 @@ impl Settings {
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
-        let notices_asked = if self.notices_asked { "yes" } else { "no" };
+        let notices_asked = match self.notices_asked {
+            Asked::No => "no",
+            Asked::Once => "once",
+            Asked::Done => "yes",
+        };
         format!(
             "androidbcachefs settings, version 1\n\
              asked for notifications: {notices_asked}\n\
@@ -58,16 +82,17 @@ impl Settings {
             ThemePreference::Light,
             ThemePreference::Dark,
         ];
-        let switches = [(false, false), (false, true), (true, false), (true, true)];
-        let mut all = switches
+        let asked = [Asked::No, Asked::Once, Asked::Done];
+        let switches = asked
             .into_iter()
-            .flat_map(|(unverified_too, notices_asked)| {
-                appearances.map(|appearance| Settings {
-                    unverified_too,
-                    appearance,
-                    notices_asked,
-                })
-            });
+            .flat_map(|asked| [(asked, false), (asked, true)]);
+        let mut all = switches.flat_map(|(notices_asked, unverified_too)| {
+            appearances.map(|appearance| Settings {
+                unverified_too,
+                appearance,
+                notices_asked,
+            })
+        });
         all.find(|settings| settings.text().as_bytes() == text)
     }
 }
@@ -300,7 +325,7 @@ mod tests {
     const ON: Settings = Settings {
         unverified_too: true,
         appearance: ThemePreference::Dark,
-        notices_asked: true,
+        notices_asked: Asked::Done,
     };
 
     /// A directory of its own, removed on drop.
@@ -343,7 +368,11 @@ mod tests {
     fn what_was_set_is_there_after_a_restart() {
         let dir = Dir::new("restart");
         assert_eq!(is(&dir.started()), (Settings::default(), false), "no file");
-        for unverified_too in [true, false] {
+        for (unverified_too, notices_asked) in [
+            (true, Asked::No),
+            (false, Asked::Once),
+            (false, Asked::Done),
+        ] {
             for appearance in [
                 ThemePreference::Dark,
                 ThemePreference::Light,
@@ -352,7 +381,7 @@ mod tests {
                 let settings = Settings {
                     unverified_too,
                     appearance,
-                    notices_asked: !unverified_too,
+                    notices_asked,
                 };
                 let app = dir.started();
                 assert_eq!(app.set(|s| *s = settings), (true, true), "{settings:?}");
@@ -369,6 +398,14 @@ mod tests {
         app.set(|s| *s = ON);
         app.start(&dir.0);
         assert_eq!(is(&app).0, ON);
+    }
+
+    #[test]
+    fn a_question_without_an_answer_comes_twice_at_most() {
+        let once = Asked::default().once_more();
+        assert_eq!(once, Asked::Once);
+        assert_eq!(once.once_more(), Asked::Done);
+        assert_eq!(Asked::Done.once_more(), Asked::Done);
     }
 
     #[test]

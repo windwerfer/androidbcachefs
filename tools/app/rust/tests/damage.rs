@@ -3564,10 +3564,10 @@ fn warned(refused: impl FnOnce()) -> Vec<String> {
     frame.controls.into_iter().map(|c| c.name).collect()
 }
 
-/// The titles of the notifications that are due.
+/// The texts of the notifications that are due.
 fn notified() -> Vec<String> {
     let due = std::iter::from_fn(|| api::wait_for_notice(Some(Duration::ZERO)));
-    due.filter_map(|notice| Some(notice.note?.title)).collect()
+    due.filter_map(|notice| Some(notice.note?.text)).collect()
 }
 
 /// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
@@ -3591,7 +3591,14 @@ fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     api::front(false);
     let buttons = warned(|| drop(open().unwrap_err()));
     assert_eq!(buttons, [texts::OPEN_ANYWAY, texts::CANCEL]);
-    assert!(notified().contains(&texts::NOTICE_UNVERIFIED.to_string()));
+    let refused = texts::NOTICE_UNVERIFIED_IS.to_string();
+    assert!(notified().contains(&refused));
+    // Another one so soon after it is held back, and told later though nothing else happens.
+    drop(open().unwrap_err());
+    assert!(!notified().contains(&refused));
+    let later = api::wait_for_notice(Some(Duration::from_secs(60)));
+    let later = later.and_then(|notice| notice.note);
+    assert_eq!(later.map(|note| note.text), Some(refused));
     read.extend(api::read(handle, half as u64, want.len()).unwrap());
     assert!(read == want, "read on after the option was switched off");
     api::release(handle).unwrap();

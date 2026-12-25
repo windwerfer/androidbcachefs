@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use abfs_app::api;
-use abfs_app::settings::{FILE, Settings};
+use abfs_app::settings::{Asked, FILE, Settings};
 use abfs_ui::egui::ThemePreference;
 
 /// Waits until the file in @dir ends with @text: another thread writes it.
@@ -36,7 +36,7 @@ fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     let settings = Settings {
         unverified_too: true,
         appearance: ThemePreference::Dark,
-        notices_asked: false,
+        notices_asked: Asked::No,
     };
     assert_eq!((snapshot.settings, snapshot.unsaved), (settings, false));
 
@@ -46,8 +46,10 @@ fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     api::set_appearance(ThemePreference::Light);
     wait_for(&dir, "too: off\nappearance: light\n");
     api::notices_asked();
-    let asked = "notifications: yes\nopen unverified files too: off\nappearance: light\n";
-    wait_for(&dir, asked);
+    let asked = "\nopen unverified files too: off\nappearance: light\n";
+    wait_for(&dir, &format!("notifications: once{asked}"));
+    api::notices_answered();
+    wait_for(&dir, &format!("notifications: yes{asked}"));
     // Many in a row: the last one stays.
     for n in 0..=20 {
         api::set_unverified_too(n % 2 == 0);

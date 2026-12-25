@@ -11,7 +11,7 @@ use abfs_ui::{Screens, Shown, texts};
 use abfs_ui_sim::{Device, Frame, samples};
 
 use super::*;
-use crate::settings::Settings;
+use crate::settings::{Asked, Settings};
 use crate::state::{Access, Disk, DiskState};
 
 const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
@@ -213,7 +213,7 @@ fn open_disk() -> Snapshot {
 fn asked() -> Snapshot {
     Snapshot {
         settings: Settings {
-            notices_asked: true,
+            notices_asked: Asked::Done,
             ..Settings::default()
         },
         ..Snapshot::default()
@@ -780,7 +780,7 @@ fn java_gets_what_it_needs_for_each_action() {
 }
 
 #[test]
-fn the_user_is_asked_for_notifications_once_when_a_disk_is_there() {
+fn the_user_is_asked_for_notifications_when_a_disk_is_there_until_there_is_an_answer() {
     let question = ["permission", "", "android.permission.POST_NOTIFICATIONS"];
     let mut test = Test::new();
     test.snapshot = Snapshot::default();
@@ -797,7 +797,20 @@ fn the_user_is_asked_for_notifications_once_when_a_disk_is_there() {
     assert_eq!(asked, question);
     test.snapshot.disks[0].title = "Other".into();
     test.settle();
-    assert_eq!(test.view.waiting, None, "once, also if that is not kept");
+    assert_eq!(test.view.waiting, None, "the question may still be open");
+    // It was closed without an answer, and the app comes to the screen again.
+    test.snapshot.settings.notices_asked = Asked::Once;
+    test.view.resumed();
+    test.settle();
+    assert_eq!(test.view.waiting.as_ref(), Some(&asked));
+    test.view.resumed();
+    test.view.waiting = None;
+    test.settle();
+    assert_eq!(test.view.waiting, None, "it was still to come");
+    test.snapshot.settings.notices_asked = Asked::Done;
+    test.view.resumed();
+    test.settle();
+    assert_eq!(test.view.waiting, None, "answered, or asked twice");
 
     let mut later = Test::new();
     later.snapshot = open_disk();
