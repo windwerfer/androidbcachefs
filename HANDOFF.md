@@ -15,9 +15,9 @@ GitHub's `main`: all 9 gates and the licences passed at the rescue (D8, 564c6e8 
   **The first run on the tablet** (2026-12-25, `scripts/ui-smoke.sh`, the app of 998e6f5): 7 of 11 parts passed, the pictures look right. Two failed by the
   script (corrected), one because Android asked which app opens a disk (corrected on `d9`), one because the tablet stayed locked. D5 and D8 in the Files app
   have not been looked at on a device. What the app cannot notice is in G38, the screens' limits in G40.
-- **D9, the notifications:** branch `d9` (GitHub `test/d9`, d0f638a, on `main`), worktree `/var/tmp/abfs/wt-d9`. Reviewed, cured; at 3175bd7 all 9 gates and the
+- **D9, the notifications:** branch `d9` (GitHub `test/d9`, 925c5fc, on `main`), worktree `/var/tmp/abfs/wt-d9`. Reviewed, cured; at 3175bd7 all 9 gates and the
   licences passed, coverage 92.9%. After that came one small Java change (a disk opens in the system's file browser). The second cloud computer builds that and
-  reports which deliberate faults no test noticed; known so far: `view.rs` `action` (that it was asked is not kept), `api.rs` `notices_answered`, a path in the
+  runs all 9 gates on it. Deliberate faults that no quick test noticed have tests now (the question for notifications); not a path in the
   text of the disk's notification (`notices.rs` `lines`). Java: 842 lines before, about 1060 with it.
 - **Two cloud computers** (cloud-jobs.md) compile and test. The queue of heavy jobs here is mostly taken by other projects.
 - **No app of ours is on the tablet:** the script removed it.
