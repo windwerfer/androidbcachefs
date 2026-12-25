@@ -62,8 +62,8 @@ This is the bar for every change, and for judging what is already there.
 ## Rules for the Java glue
 
 There is no Kotlin (owner decision 2026-12-17). Java is minimal glue, only where Android requires
-it: the Activity, USB permission, the DocumentsProvider's entry points. The app's logic is Rust;
-its real UI will be egui.
+it: the Activity, USB permission, the DocumentsProvider's entry points, the notifications and their
+service (owner, 2026-12-22, Q6). The app's logic is Rust; its real UI will be egui.
 
 8. **No logic in Java.** Parsing, paths, metadata, caching of bcachefs data, error text and the
    result files live in Rust. Java turns calls from Android into calls across the
@@ -99,6 +99,7 @@ the user's disk. A "no" (or, for the last, a "yes") is a finding.
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | "the Java this needs (a service and the notification) is approved" (owner, 2026-12-22, Q6) | *Rules for the Java glue*: named |
 | 2026-12-22 | factual correction | *Gates*: Android lint runs |
 | 2026-12-21 | 2026-12-21 (owner, `[[ ]]` in the scripts) | Rule 7 and *Gates*: tests are `[[ ]]` |
 | 2026-12-19 | 2026-12-19 (owner, review-goal4 finding 41) | Rule 7: sourced files |

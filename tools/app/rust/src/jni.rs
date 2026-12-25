@@ -483,6 +483,49 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_worse(
     })
 }
 
+/// `DiskService.notice(): String[]`: waits until a notification is to be shown, changed or removed
+/// ([`api::wait_for_notice`]), and gives it as [`Notice::to_java`](crate::notices::Notice::to_java) does.
+/// Null: it cannot wait, now or later. Throws nothing.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; on a thread that does nothing else.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_notice(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jobjectArray {
+    abfs_android_glue::start(TAG);
+    let notice = caught(|| Ok(api::wait_for_notice(None))).unwrap_or_else(|e| {
+        e.log_of("notice");
+        None
+    });
+    notice.map_or(ptr::null_mut(), |notice| {
+        let array = Env(env).string_array(&notice.to_java());
+        array.unwrap_or(ptr::null_mut())
+    })
+}
+
+/// `DiskService.front(boolean inFront)`: whether the app's activity is on the screen ([`api::front`]).
+/// Throws nothing.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_front(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    in_front: jboolean,
+) {
+    abfs_android_glue::start(TAG);
+    let told = caught(|| {
+        api::front(in_front);
+        Ok(())
+    });
+    if let Err(e) = told {
+        e.log_of("front");
+    }
+}
+
 /// `UiView.created()`: the render thread has a new OpenGL context, and what lived in an earlier one
 /// is gone. Throws nothing, as every call of `UiView`: if the screen cannot be drawn, the next frame
 /// says so.

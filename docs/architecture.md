@@ -31,6 +31,10 @@ the device's font. `screen.rs` copies the snapshot for `tools/ui`, which draws i
 engine; what only Android can do (the file browser, the share sheet) goes to `MainActivity` as text. The settings are in `settings.rs` and a
 small file in the app's own directory. If drawing fails, `MainActivity` shows the plain status text instead, and the engine goes on.
 
+**The notifications** (plan-damage D9; written, never run on a device): `notices.rs` says from the snapshot which of two is due, with which words. A
+thread of `DiskService.java` waits for that and shows it: one for the open disks, which belongs to a service that keeps the process, and one that
+leads to the warning when a file was refused while another app is in front.
+
 ## The parts
 
 | Part | Role |
