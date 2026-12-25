@@ -13,6 +13,7 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.provider.DocumentsContract;
+import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /**
  * USB permission and the device's lifetime (plan-goal5 1.6), for the whole process: a USB
@@ -38,6 +40,9 @@ final class UsbVolumes {
 
     /** device is there but not opened: not allowed, or allowed and without a connection. */
     private static native void notOpened(String device, boolean allowed);
+
+    /** The app's files directory, where the settings are; read before this returns. */
+    private static native void filesDir(String path);
 
     private static final String ACTION_PERMISSION = "org.androidbcachefs.USB_PERMISSION";
 
@@ -70,11 +75,28 @@ final class UsbVolumes {
 
     private static boolean registered;
 
+    /** Gives the app's files directory; set by {@link #init}, before the library is loaded. */
+    private static volatile Supplier<File> files;
+
+    /** Held while the library is loaded; never on the main thread. */
+    private static final Object LOADING = new Object();
+
+    private static boolean loaded;
+
     private UsbVolumes() {}
 
-    /** The native library, loaded once; the first call of every thread that calls into it. */
+    /**
+     * The native library loaded and the settings read, once; the first call of every thread that
+     * calls into it, so that no file opens before, whichever part of the app Android started.
+     */
     static void load() {
-        System.loadLibrary("abfs_app");
+        synchronized (LOADING) {
+            if (!loaded) {
+                System.loadLibrary("abfs_app");
+                filesDir(files.get().getPath());
+                loaded = true;
+            }
+        }
     }
 
     /** job on the worker thread, the library loaded first. */
@@ -108,6 +130,7 @@ final class UsbVolumes {
         }
         registered = true;
         Context app = context.getApplicationContext();
+        files = app::getFilesDir;
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {

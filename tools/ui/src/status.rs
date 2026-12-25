@@ -4,7 +4,7 @@
 use egui::Ui;
 
 use crate::look::GAP;
-use crate::parts::{button, card, line, small, text, title};
+use crate::parts::{button, card, line, small, text, title, unsaved};
 use crate::{Disk, Shown, texts};
 
 /// What was pressed here.
@@ -21,6 +21,7 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown) -> Option<Pressed> {
         card(ui, |ui| text(ui, why.as_str()));
         ui.add_space(GAP);
     }
+    unsaved(ui, shown.unsaved);
     for device in &shown.opening {
         card(ui, |ui| text(ui, texts::opening(device)));
         ui.add_space(GAP);

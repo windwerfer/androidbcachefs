@@ -360,8 +360,8 @@ fn the_setting_is_the_one_of_the_app() {
             .settle()
             .control(texts::UNVERIFIED_TOO)
             .and_then(|c| c.on);
-        assert_eq!(shown, Some(api::snapshot().unverified_too));
-        api::snapshot().unverified_too
+        assert_eq!(shown, Some(api::snapshot().settings.unverified_too));
+        api::snapshot().settings.unverified_too
     };
     assert!(!on(&mut test), "off at first");
     let asked = press(&mut test, texts::UNVERIFIED_TOO);
@@ -389,11 +389,20 @@ fn the_setting_is_the_one_of_the_app() {
 
 #[test]
 fn the_appearance_stays_as_the_user_set_it() {
-    let mut test = Test::new(Snapshot::default());
+    let mut test = Test::new(api::snapshot());
     test.press(texts::SETTINGS);
     test.press(texts::DARK);
+    test.snapshot = api::snapshot();
     let dark = test.settle().control(texts::DARK).and_then(|c| c.on);
     assert_eq!(dark, Some(true));
+}
+
+#[test]
+fn settings_that_are_not_saved_are_told() {
+    let mut test = Test::new(Snapshot::default());
+    assert!(!test.settle().has_text(texts::NOT_SAVED));
+    test.snapshot.unsaved = true;
+    assert!(test.settle().has_text(texts::NOT_SAVED));
 }
 
 #[test]

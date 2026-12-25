@@ -13,6 +13,7 @@ From Java to Rust:
 
 | What | How |
 |---|---|
+| Where the app keeps its settings | the app's files directory, a path, once; Rust reads and writes one small text file in it |
 | The smoke test (goal 3) | the app's files directory, a path; Rust opens `smoke.img` in it read-only |
 | An image file to open, **debug builds only** (decision E11) | the app's files directory and a plain file name in it; Rust opens that file read-only |
 | A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the device's name, nothing else: Rust reads the descriptors and finds the interface and endpoints |
@@ -35,13 +36,14 @@ From Rust to Java:
 | What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id and its document id, for the file browser; `share`: the report; `say`: nothing) |
 | An error | see *Errors* |
 
-Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared
-mutable state. Adding a kind of call is a change to this contract.
+Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared mutable state. Adding a kind of call is a
+change to this contract.
 
 ## The calls
 
 | Java (`org.androidbcachefs.`) | What | Throws |
 |---|---|---|
+| `UsbVolumes.filesDir(path)` | right after the library is loaded, before any call that could open a file: the kept settings are read | nothing: logged, the settings are the defaults |
 | `UsbVolumes.open(fd, device)` | open the USB disk, register its filesystem; its root id | `IOException` |
 | `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
 | `UsbVolumes.notOpened(device, allowed)` | why a plugged-in device is not open | nothing |
@@ -81,8 +83,7 @@ class. No release build may open an image file through the boundary.
 
 ## Threading
 
-- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on
-  the main thread ([code-quality](code-quality.md) rule 9).
+- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9).
 - **The calls of `UiView`** run on its render thread and wait for no engine call: a frame shows a copy of what the app last knew.
 - Rust may run threads of its own (the engine does); they never call into Java.
 - **All engine work runs on one native thread that never exits.** The engine's set-up registers
@@ -133,7 +134,7 @@ in `tools/app/rust/src/view/` check the screen's calls below JNI, without OpenGL
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet |
+| 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet; *The calls*: `UsbVolumes.filesDir` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing code does not stop other apps from reading" (owner, 2026-12-22, Q2 = a) | the screen: *What crosses*, *The calls* (`UiView`, `UsbVolumes.notOpened`), *Threading*, *Errors*, *Checks* |
 | 2026-12-24 | "tests must be able to fetch the log without the owner, from logcat or from a file in the app's own folder" (owner, 2026-12-22, Q4) | *The calls*: `DebugImageActivity.openImage`, debug builds only, also writes `report.txt`; no new call, nothing on the disk |
 | 2026-12-24 | factual correction | *Errors*: a read can fail as `Damaged`, `Unverified` or `Unread` too |

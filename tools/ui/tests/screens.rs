@@ -124,6 +124,7 @@ fn texts_of(shown: &Shown) -> Vec<String> {
     texts.extend(failure.flat_map(|f| [f.why.clone(), f.device.clone()]));
     texts.extend(shown.opening.iter().map(|d| texts::opening(d)));
     texts.extend(shown.idle.then(|| texts::NO_DISK.to_string()));
+    texts.extend(shown.unsaved.then(|| texts::NOT_SAVED.to_string()));
     for disk in &shown.disks {
         texts.extend([disk.name.clone(), disk.place.clone(), disk.access.clone()]);
         texts.extend(disk.lines.iter().map(|line| line.text.clone()));
@@ -803,6 +804,22 @@ fn a_warning_that_takes_the_place_of_another_is_not_answered_by_a_press_on_that(
     assert_eq!(test.frame(vec![finger(at, false)]).action, None);
     let frame = test.settle();
     assert_eq!(names(&frame), [texts::OPEN_ANYWAY, texts::CANCEL]);
+}
+
+#[test]
+fn settings_that_are_not_saved_are_told_beside_them_until_they_are() {
+    on_every_device(&state("settings-not-saved"), true, |mut test, at| {
+        test.press(texts::SETTINGS);
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        assert!(frame.has_text(texts::NOT_SAVED), "{at}");
+        let place = frame.control(texts::UNVERIFIED_TOO).map(|c| c.rect);
+        test.shown.unsaved = false;
+        let frame = test.settle();
+        assert!(!frame.has_text(texts::NOT_SAVED), "{at}");
+        let now = frame.control(texts::UNVERIFIED_TOO).map(|c| c.rect);
+        assert_eq!(now, place, "{at}: it does not move");
+    });
 }
 
 #[test]

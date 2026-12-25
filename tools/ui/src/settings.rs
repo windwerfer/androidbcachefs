@@ -4,7 +4,7 @@
 use egui::{Checkbox, RadioButton, ThemePreference, Ui};
 
 use crate::look::GAP;
-use crate::parts::{button, card, line, small, text, title};
+use crate::parts::{button, card, line, small, text, title, unsaved};
 use crate::{Action, Form, Line, Shown, Weight, texts};
 
 pub(crate) fn draw(ui: &mut Ui, shown: &Shown, form: &mut Form) -> Option<Action> {
@@ -12,6 +12,8 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown, form: &mut Form) -> Option<Action
     ui.add_space(GAP);
     let look = card(ui, |ui| appearance(ui, shown.appearance));
     ui.add_space(GAP);
+    // Below what is set: nothing moves away from the finger that has just set it.
+    unsaved(ui, shown.unsaved);
     let share = card(ui, |ui| report(ui, form));
     ui.add_space(GAP);
     card(ui, |ui| about(ui, &shown.versions));

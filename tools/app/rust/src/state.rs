@@ -7,6 +7,7 @@ use abfs_fs_read::{Damage, Origin, State as Known};
 use abfs_ui::texts;
 
 use crate::losses::Listed;
+use crate::settings::Settings;
 
 /// What is known of a disk's damage. The later one wins if several are true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,8 +182,10 @@ pub struct Snapshot {
     pub failure: Option<Failure>,
     /// Why no call runs any more, until the app starts again.
     pub stopped: Option<String>,
-    /// The option "Open unverified files too" ([`crate::api::set_unverified_too`]). Not in the text.
-    pub unverified_too: bool,
+    /// Not in the text, as what follows.
+    pub settings: Settings,
+    /// Whether the last change of the settings could not be saved.
+    pub unsaved: bool,
 }
 
 impl Snapshot {
@@ -250,7 +253,10 @@ mod tests {
     #[test]
     fn the_option_is_not_in_the_text() {
         let on = Snapshot {
-            unverified_too: true,
+            settings: Settings {
+                unverified_too: true,
+                ..Settings::default()
+            },
             ..Snapshot::default()
         };
         assert_eq!(

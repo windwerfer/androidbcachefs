@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! From a [`Snapshot`] to the screens of tools/ui: what they show, in the words of `state`, and the
-//! settings until they are stored (plan-goal6 S6). Makes no call of the engine; nothing is locked
-//! while it draws.
+//! From a [`Snapshot`] to the screens of tools/ui: what they show, in the words of `state`. Makes no call
+//! of the engine; nothing is locked while it draws.
 
 use std::time::Duration;
 
 use abfs_android_glue::one_line;
 use abfs_fs_read::DoubtKind;
-use abfs_ui::egui::{Context, FullOutput, RawInput, ThemePreference};
+use abfs_ui::egui::{Context, FullOutput, RawInput};
 use abfs_ui::{Action, Line, PAGE, Screens, Shown, Warning, Weight, texts};
 
 use crate::losses::{Entry, Listed, Part, What};
@@ -42,7 +41,6 @@ struct Page {
 /// The app's screen, from one frame to the next.
 pub struct Screen {
     screens: Screens,
-    appearance: ThemePreference,
     versions: Vec<String>,
     /// The page of a list that is open.
     page: Option<Page>,
@@ -52,7 +50,6 @@ impl Default for Screen {
     fn default() -> Screen {
         Screen {
             screens: Screens::default(),
-            appearance: ThemePreference::default(),
             versions: report::versions(),
             page: None,
         }
@@ -111,15 +108,16 @@ impl Screen {
                 .iter()
                 .map(|disk| shown_disk(disk, snapshot.stopped.is_some()))
                 .collect(),
-            unverified_too: snapshot.unverified_too,
-            appearance: self.appearance,
+            unverified_too: snapshot.settings.unverified_too,
+            unsaved: snapshot.unsaved,
+            appearance: snapshot.settings.appearance,
             text_scale,
             versions: self.versions.clone(),
         };
         let (output, action) = self.screens.frame(ctx, input, &shown);
         match action {
             Some(Action::SetUnverifiedToo(on)) => api::set_unverified_too(on),
-            Some(Action::SetAppearance(appearance)) => self.appearance = appearance,
+            Some(Action::SetAppearance(appearance)) => api::set_appearance(appearance),
             Some(Action::OpenFiles(_) | Action::Share(_) | Action::CloseWarning) | None => {}
         }
         (output, action)

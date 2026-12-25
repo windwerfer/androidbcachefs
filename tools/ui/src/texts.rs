@@ -118,6 +118,9 @@ pub fn open_yourself(name: &str) -> String {
 /// If no app is there for a report.
 pub const NOT_SHARED: &str = "No app took the report.";
 
+pub const NOT_SAVED: &str = "The settings could not be saved. They last until the app ends; look at them again \
+    after that.";
+
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";
 

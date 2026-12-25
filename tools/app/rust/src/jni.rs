@@ -339,6 +339,33 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_close(
     }
 }
 
+/// `UsbVolumes.filesDir(String path)`: the app's files directory, told once, right after the library was
+/// loaded and before any other call that could open a file: the settings kept there are read
+/// ([`api::start`]). Throws nothing: without it the settings are the defaults, and a change of them says that
+/// it is not saved.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @path is null or a string.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_filesDir(
+    env: *mut JNIEnv,
+    _class: jclass,
+    path: jstring,
+) {
+    abfs_android_glue::start(TAG);
+    let started = Env(env)
+        .rust_string(path, "files directory", Kind::Internal)
+        .and_then(|path| {
+            caught(|| {
+                api::start(std::path::Path::new(&path));
+                Ok(())
+            })
+        });
+    if let Err(e) = started {
+        e.log_of("filesDir");
+    }
+}
+
 /// `DebugImageActivity.openImage(String filesDir, String name): String`, debug builds only
 /// (decision E11, owner decision 2026-12-20; built with the feature `debug-image`, which the
 /// release library lacks): the image file @name in @filesDir opened read-only and registered; the

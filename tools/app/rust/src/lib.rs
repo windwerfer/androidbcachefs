@@ -17,5 +17,6 @@ pub mod report;
 pub mod resolve;
 pub mod rows;
 pub mod screen;
+pub mod settings;
 pub mod state;
 pub mod view;

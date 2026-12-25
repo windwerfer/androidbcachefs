@@ -99,6 +99,13 @@ pub fn states() -> Vec<(&'static str, Shown)> {
         ),
         ("open", one(disk("Holiday photos"))),
         (
+            "settings-not-saved",
+            Shown {
+                unsaved: true,
+                ..one(disk("Holiday photos"))
+            },
+        ),
+        (
             "check-due",
             one(with(
                 "Backup",

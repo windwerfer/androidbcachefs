@@ -84,6 +84,18 @@ pub(crate) fn line(ui: &mut Ui, line: &Line) {
     });
 }
 
+/// That the settings are not kept, if they are @unsaved.
+pub(crate) fn unsaved(ui: &mut Ui, unsaved: bool) {
+    if unsaved {
+        let told = Line {
+            weight: Weight::Attention,
+            text: texts::NOT_SAVED.into(),
+        };
+        card(ui, |ui| line(ui, &told));
+        ui.add_space(GAP);
+    }
+}
+
 fn triangle(rect: Rect, color: Color32) -> Shape {
     let corners = vec![rect.center_top(), rect.right_bottom(), rect.left_bottom()];
     Shape::convex_polygon(corners, color, Stroke::NONE)

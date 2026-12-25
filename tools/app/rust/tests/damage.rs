@@ -2616,7 +2616,7 @@ fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
 fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String, &Vec<u8>)]) {
     let [off, on] = [false, true].map(|on| {
         let _option = on.then(UnverifiedToo::on);
-        assert_eq!(api::snapshot().unverified_too, on);
+        assert_eq!(api::snapshot().settings.unverified_too, on);
         let shown = marks.open(image, Vec::new(), Vec::new());
         let rows = shown.list(&shown.top()).unwrap();
         for (id, want) in files {

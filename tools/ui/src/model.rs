@@ -27,6 +27,8 @@ pub struct Shown {
     /// newest.
     pub again_in: Option<Duration>,
     pub unverified_too: bool,
+    /// Whether the last change of a setting could not be saved.
+    pub unsaved: bool,
     pub appearance: ThemePreference,
     /// The system's factor for the size of text; 0 is taken for 1.
     pub text_scale: f32,

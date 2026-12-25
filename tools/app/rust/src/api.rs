@@ -7,12 +7,12 @@ use std::ffi::CString;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::os::fd::BorrowedFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
+use abfs_ui::egui::ThemePreference;
 
 use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, Part, locked};
@@ -20,13 +20,11 @@ pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
 use crate::rows::{Table, doc_table, root_table};
+use crate::settings::{self, Settings};
 use crate::state::{Failure, Snapshot};
 
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
 static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
-
-/// The option "Open unverified files too": of the app, not of a disk, and gone with the process.
-static UNVERIFIED_TOO: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The open volumes: used on the engine thread only.
@@ -40,7 +38,11 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     closed: Vec::new(),
     failure: None,
     stopped: None,
-    unverified_too: false,
+    settings: Settings {
+        unverified_too: false,
+        appearance: ThemePreference::System,
+    },
+    unsaved: false,
 });
 
 fn shown() -> MutexGuard<'static, Snapshot> {
@@ -276,7 +278,18 @@ pub fn check_mode(mode: &str) -> Result<()> {
     }
 }
 
-/// The option "Open unverified files too" (plan-damage D12), off when the process starts. While it is @on,
+/// The app's files directory is @dir: the settings kept there hold from now on. Called once, before the
+/// first file is opened. Waits for no engine call.
+pub fn start(dir: &Path) {
+    settings::start(dir);
+}
+
+/// The appearance of the screens, kept with the settings.
+pub fn set_appearance(appearance: ThemePreference) {
+    settings::change(|settings| settings.appearance = appearance);
+}
+
+/// The option "Open unverified files too" (plan-damage D12), off unless the kept settings have it on. While it is @on,
 /// a file that would be refused as `Unverified` opens under its own name, unless not all of the way to it
 /// could be checked ([`Doubt::unchecked`]); one that is `Damaged` or `Unread` never does. [`doubt`],
 /// the counts and [`losses`] are the same with it. An [`open`] goes by what it is when the open begins on
@@ -285,7 +298,7 @@ pub fn check_mode(mode: &str) -> Result<()> {
 /// [`damage`]; its text is
 /// [`ABOUT_UNVERIFIED_TOO`](abfs_ui::texts::ABOUT_UNVERIFIED_TOO).
 pub fn set_unverified_too(on: bool) {
-    if UNVERIFIED_TOO.swap(on, Ordering::SeqCst) != on {
+    if settings::change(|settings| settings.unverified_too = on) {
         let is = if on { "on" } else { "off" };
         log(
             Priority::Info,
@@ -299,7 +312,7 @@ pub fn set_unverified_too(on: bool) {
 /// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
-    on_engine(move |r| r.open_document(&id, UNVERIFIED_TOO.load(Ordering::SeqCst)))
+    on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too))
 }
 
 /// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
@@ -317,9 +330,11 @@ pub fn release(handle: u64) -> Result<()> {
 /// not for a disk being opened either.
 pub fn snapshot() -> Snapshot {
     let stopped = poisoned().map(|first| Stopped::Poisoned(first.clone()).unnamed());
+    let (settings, unsaved) = settings::now();
     Snapshot {
         stopped,
-        unverified_too: UNVERIFIED_TOO.load(Ordering::SeqCst),
+        settings,
+        unsaved,
         ..shown().clone()
     }
 }
@@ -390,12 +405,16 @@ mod tests {
 
     #[test]
     fn the_option_is_off_until_it_is_set_and_shown_as_it_is() {
-        assert!(!snapshot().unverified_too, "off when the process starts");
+        assert!(
+            !snapshot().settings.unverified_too,
+            "off when the process starts"
+        );
         for on in [true, true, false] {
             std::thread::spawn(move || set_unverified_too(on))
                 .join()
                 .expect("set by another thread");
-            assert_eq!(snapshot().unverified_too, on);
+            assert_eq!(snapshot().settings.unverified_too, on);
+            assert!(snapshot().unsaved, "no directory was given");
         }
     }
 
