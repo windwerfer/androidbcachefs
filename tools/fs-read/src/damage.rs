@@ -51,6 +51,21 @@ pub enum Sign {
     ReadFailed,
     /// A file or folder was refused as damaged, or a part of one.
     Refused,
+    /// The data of a file is wrong, also when it is read again, or is marked as bad or lost.
+    WrongData,
+}
+
+impl Sign {
+    /// Whether it speaks against the index: the names and folders, the inodes, where data is. A failed read
+    /// alone does not, as it may be one of a file's data; one of a node leaves a sign of its own
+    /// ([`Sign::LostBtree`]).
+    fn is_of_index(&self) -> bool {
+        match self {
+            Sign::LostBtree(_) | Sign::Flag(_) | Sign::Refused => true,
+            Sign::Error(name) => !is_data_error(name),
+            Sign::ReadFailed | Sign::WrongData => false,
+        }
+    }
 }
 
 impl fmt::Display for Sign {
@@ -61,6 +76,7 @@ impl fmt::Display for Sign {
             Sign::Flag(name) => write!(f, "flag {name}"),
             Sign::ReadFailed => f.write_str("a read failed"),
             Sign::Refused => f.write_str("a file or folder refused as damaged"),
+            Sign::WrongData => f.write_str("the data of a file is wrong"),
         }
     }
 }
@@ -76,7 +92,7 @@ pub enum Origin {
     /// device or a bad sector. Not known to be damage.
     Unread,
     /// An error in a file's data, for the log only: the bytes may be right when they are read again. If
-    /// they are not, the read fails and [`Sign::Refused`] says so.
+    /// they are not, the read fails and [`Sign::WrongData`] says so.
     Passing,
 }
 
@@ -111,9 +127,21 @@ pub struct Damage {
 
 impl Damage {
     pub fn state(&self) -> State {
-        if self.has(Origin::Recorded) || self.has(Origin::Found) {
+        self.state_of(|_| true)
+    }
+
+    /// As [`Self::state`], of the index alone: from [`State::Unread`] on a folder may miss entries. What
+    /// was met only in the data of files does not count.
+    pub fn index(&self) -> State {
+        self.state_of(Sign::is_of_index)
+    }
+
+    /// The state that the signs which @count make.
+    fn state_of(&self, count: impl Fn(&Sign) -> bool) -> State {
+        let has = |origin| self.signs(origin).any(&count);
+        if has(Origin::Recorded) || has(Origin::Found) {
             State::Damaged
-        } else if self.has(Origin::Unread) {
+        } else if has(Origin::Unread) {
             State::Unread
         } else {
             State::NothingMet
@@ -693,10 +721,13 @@ impl Watch {
     }
 
     /// The call that ended with @e, noted: a refusal as damaged is damage, whatever the engine
-    /// counted, and data that could not be read is unread.
-    pub(crate) fn call_failed(&mut self, e: &Error) {
-        if e.cause() == Cause::Damaged {
+    /// counted, and data that could not be read is unread. @node: a wrong btree node is why, not a file's
+    /// data.
+    pub(crate) fn call_failed(&mut self, e: &Error, node: bool) {
+        if e.cause() == Cause::Damaged && node {
             self.refused();
+        } else if e.cause() == Cause::Damaged {
+            self.data_wrong();
         } else if e
             .engine_error()
             .is_some_and(|e| e.matches(Errcode::data_read))
@@ -708,6 +739,11 @@ impl Watch {
     /// A file or folder was refused as damaged.
     pub(crate) fn refused(&mut self) {
         self.damage.add(Sign::Refused, Origin::Found);
+    }
+
+    /// The data of a file is wrong or marked as lost: nothing against the index.
+    pub(crate) fn data_wrong(&mut self) {
+        self.damage.add(Sign::WrongData, Origin::Found);
     }
 
     pub(crate) fn failed(&self) -> Option<&FailedReads> {
@@ -831,16 +867,46 @@ mod tests {
         assert_eq!(watch.damage().state(), State::NothingMet);
         assert_eq!(watch.damage().signs(Origin::Passing).count(), 4);
         let failed = |e: Errcode| Error::engine("read", e.into());
-        watch.call_failed(&failed(Errcode::btree_node_read_error));
+        watch.call_failed(&failed(Errcode::btree_node_read_error), false);
         assert_eq!(watch.damage().state(), State::NothingMet);
-        watch.call_failed(&failed(Errcode::data_read_io_err));
+        watch.call_failed(&failed(Errcode::data_read_io_err), false);
         assert_eq!(watch.damage().state(), State::Unread);
+        assert_eq!(watch.damage().index(), State::NothingMet);
         for e in [Errcode::extent_poisoned, Errcode::key_type_error] {
             let mut watch = Watch::new(Before::default(), None, Vec::new());
-            watch.call_failed(&failed(e));
+            watch.call_failed(&failed(e), false);
             assert_eq!(watch.damage().state(), State::Damaged, "{e:?}");
             assert!(watch.damage().has(Origin::Found));
+            assert_eq!(watch.damage().index(), State::NothingMet, "{e:?}");
         }
+    }
+
+    #[test]
+    fn only_what_is_not_a_files_data_speaks_against_the_index() {
+        let of = |sign: &Sign, read_failed| {
+            let mut damage = Damage::default();
+            damage.merge(&set(&[]), set(std::slice::from_ref(sign)), read_failed);
+            (damage.state(), damage.index())
+        };
+        let lost = Sign::LostBtree("dirents");
+        let unverified = Sign::Error("bset_bad_csum");
+        for sign in [&lost, &unverified, &Sign::Flag("error"), &Sign::Refused] {
+            let both = (State::Damaged, State::Damaged);
+            assert_eq!(of(sign, false), both, "{sign}");
+        }
+        assert_eq!(of(&lost, true), (State::Unread, State::Unread));
+        for sign in [Sign::ReadFailed, Sign::Error("blk_sts_medium")] {
+            let is = (State::Unread, State::NothingMet);
+            assert_eq!(of(&sign, true), is, "{sign}");
+        }
+        let wrong = of(&Sign::WrongData, false);
+        assert_eq!(wrong, (State::Damaged, State::NothingMet));
+        assert_eq!(Damage::recorded(&set(&[lost])).index(), State::Damaged);
+
+        let mut watch = Watch::new(Before::default(), None, Vec::new());
+        let e = Error::engine("read", Errcode::btree_node_read_error.into()).met(true, None);
+        watch.call_failed(&e, true);
+        assert_eq!(watch.damage().index(), State::Damaged);
     }
 
     /// Fails reads at 4096, and those outside it as a source does.

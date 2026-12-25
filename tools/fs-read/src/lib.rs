@@ -15,9 +15,10 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::sync::{Arc, Once};
 
+use bcachefs_kernel::btree::bkey::spos;
 use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::{
-    ErrorAction, Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
+    Btree, ErrorAction, Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
 };
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
@@ -37,7 +38,7 @@ mod read;
 mod rescue;
 mod trust;
 
-use damage::{Before, FailedReads, Mark, Watch};
+use damage::{Before, FailedReads, Mark, Watch, says_node_unreadable};
 
 pub use bcachefs_kernel::os::block_source::NamedSource;
 use bcachefs_kernel::os::block_source::SourceError;
@@ -157,6 +158,16 @@ impl Error {
     /// What the device said, if a read of it failed in the call: the last one's error.
     pub fn device_error(&self) -> Option<&SourceError> {
         self.device.as_ref().map(|(_, e)| e)
+    }
+
+    /// Whether it is no failure of the place that was read: the device is gone, did not answer or refused.
+    fn is_of_the_device(&self) -> bool {
+        let whole = [
+            SourceError::Gone,
+            SourceError::Timeout,
+            SourceError::Refused,
+        ];
+        self.device_error().is_some_and(|e| whole.contains(e))
     }
 
     /// The engine's error, if the engine failed (its errno, or a match on its class).
@@ -482,6 +493,16 @@ pub struct DirEntry {
     pub inum: SubvolInum,
 }
 
+/// What can be had of a directory ([`Volume::list_dir`]).
+#[derive(Debug, Default)]
+pub struct Listing {
+    pub entries: Vec<DirEntry>,
+    /// Why entries are missing whose names were read: one each.
+    pub lost: Vec<Error>,
+    /// Why parts of it are missing, of which nobody knows how many entries they have, if any.
+    pub gaps: Vec<Error>,
+}
+
 /// A directory's names, by the engine's readdir; `.` and `..` are not in it.
 struct Names {
     names: Vec<Vec<u8>>,
@@ -635,6 +656,17 @@ impl Volume {
         watch.failed().map_or((0, None), FailedReads::seen)
     }
 
+    /// [`Damage::index`], and what the open met that speaks against every answer. From [`State::Unread`] on
+    /// any folder may miss entries.
+    pub fn index(&self) -> State {
+        let whole = self.whole.as_ref().map(|doubt| match doubt.kind {
+            DoubtKind::Unread => State::Unread,
+            DoubtKind::Unverified | DoubtKind::Damaged => State::Damaged,
+        });
+        let index = self.damage().index();
+        index.max(whole.unwrap_or(State::NothingMet))
+    }
+
     fn look(&self) {
         self.watch.borrow_mut().look(self.engine());
     }
@@ -649,15 +681,19 @@ impl Volume {
     /// call met. A file's data is judged where it is read ([`Self::read_piece`]).
     fn noted<T>(&self, begin: Mark, result: Result<T>) -> Result<T> {
         self.look();
-        result.map_err(|e| {
-            let mut watch = self.watch.borrow_mut();
-            let device = watch.failed().and_then(|f| f.since(begin));
-            let wrong = |e| watch.nodes_damaged(self.engine(), begin, e);
-            let node = device.is_none() && e.engine.is_some_and(wrong);
-            let e = e.met(node, device);
-            watch.call_failed(&e);
-            e
-        })
+        result.map_err(|e| self.failed(begin, e))
+    }
+
+    /// [`Self::noted`], of the error @e.
+    fn failed(&self, begin: Mark, e: Error) -> Error {
+        self.look();
+        let mut watch = self.watch.borrow_mut();
+        let device = watch.failed().and_then(|f| f.since(begin));
+        let wrong = |e| watch.nodes_damaged(self.engine(), begin, e);
+        let node = device.is_none() && e.engine.is_some_and(wrong);
+        let e = e.met(node, device);
+        watch.call_failed(&e, node);
+        e
     }
 
     /// The filesystem's label: bytes, as `bcachefs format --fs_label` stored them; may be empty.
@@ -733,32 +769,84 @@ impl Volume {
 
     /// The entries of the directory @dir, sorted by name. Each is looked up, not taken from
     /// readdir, as lookup gives the `SubvolInum`, crossing into subvolumes. Held in memory whole:
-    /// names only, no data.
+    /// names only, no data. All of them, or an error.
     pub fn read_dir(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
-        let begin = self.begin();
-        self.noted(begin, self.entries(dir))
+        let listing = self.list_dir(dir)?;
+        match listing.gaps.into_iter().chain(listing.lost).next() {
+            Some(e) => Err(e),
+            None => Ok(listing.entries),
+        }
     }
 
-    fn entries(&self, dir: SubvolInum) -> Result<Vec<DirEntry>> {
-        let fs = self.engine();
-        let mut hash = self.dir_hash(dir)?;
+    /// The entries of the directory @dir as [`Volume::read_dir`] gives them, as far as they can be had, and why
+    /// others cannot. An error if nothing of it can be read, or if the device fails as a whole.
+    pub fn list_dir(&self, dir: SubvolInum) -> Result<Listing> {
+        let begin = self.begin();
+        let mut hash = self.noted(begin, self.dir_hash(dir))?;
+        let (names, gaps) = self.names(dir, &mut hash)?;
+        let mut listing = Listing {
+            entries: Vec::with_capacity(names.len()),
+            lost: Vec::new(),
+            gaps,
+        };
+        for name in names {
+            let name = OsString::from_vec(name);
+            let begin = self.begin();
+            match dirent::lookup(self.engine(), dir, &hash, &name) {
+                Ok(inum) => listing.entries.push(DirEntry { name, inum }),
+                Err(e) => {
+                    let e = self.failed(begin, Error::entry("lookup of", &name, dir, e));
+                    if e.is_of_the_device() {
+                        return Err(e);
+                    }
+                    listing.lost.push(e);
+                }
+            }
+        }
+        self.look();
+        Ok(listing)
+    }
+
+    /// The names in the directory @dir, whose hash info is @hash, sorted; and why parts of it are missing.
+    /// After a node that cannot be read it goes on behind it. An error as in [`Volume::list_dir`].
+    fn names(
+        &self,
+        dir: SubvolInum,
+        hash: &mut str_hash::HashInfo<'_>,
+    ) -> Result<(Vec<Vec<u8>>, Vec<Error>)> {
         let mut names = Names {
             names: Vec::new(),
             pos: 0,
         };
-        dirent::readdir(fs, dir, &mut hash, &mut names)
-            .map_err(|e| Error::engine(format!("readdir of {}:{}", dir.subvol, dir.inum), e))?;
+        let mut gaps = Vec::new();
+        loop {
+            let begin = self.begin();
+            let Err(e) = dirent::readdir(self.engine(), dir, hash, &mut names) else {
+                break;
+            };
+            let what = format!("readdir of {}:{}", dir.subvol, dir.inum);
+            let failed = self.failed(begin, Error::engine(what, e));
+            if failed.is_of_the_device() {
+                return Err(failed);
+            }
+            gaps.push(failed);
+            if !says_node_unreadable(e) || self.lost_root(Btree::dirents) {
+                break;
+            }
+            // The names whose place is the node's last one, in a newer snapshot, are left out with it.
+            match self.first_unreadable(Btree::dirents, spos(dir.inum, names.pos, 0)) {
+                Ok(Some((end, _))) if end.inode == dir.inum && end.offset < u64::MAX => {
+                    names.pos = names.pos.max(end.offset) + 1;
+                }
+                // It was the last one, or where it ends is not known: the gap is told either way.
+                Ok(_) | Err(_) => break,
+            }
+        }
+        if names.names.is_empty() && !gaps.is_empty() {
+            return Err(gaps.swap_remove(0));
+        }
         names.names.sort();
-        names
-            .names
-            .into_iter()
-            .map(|name| {
-                let name = OsString::from_vec(name);
-                let inum = dirent::lookup(fs, dir, &hash, &name)
-                    .map_err(|e| Error::entry("lookup of", &name, dir, e))?;
-                Ok(DirEntry { name, inum })
-            })
-            .collect()
+        Ok((names.names, gaps))
     }
 
     /// The hash info of the directory @dir, which its entries are found by.

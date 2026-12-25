@@ -338,7 +338,7 @@ impl Volume {
             self.read_once(inum, bi, p)
         });
         if let Err(e) = read {
-            self.watch.borrow_mut().call_failed(&e);
+            self.watch.borrow_mut().call_failed(&e, false);
             return Err(e);
         }
         into.copy_from_slice(&self.buf[p.skip..p.skip + p.take]);
@@ -386,7 +386,7 @@ impl Volume {
             }
         }
         if damaged {
-            self.watch.borrow_mut().refused();
+            self.watch.borrow_mut().data_wrong();
         }
         let mut parts = cover(sectors, parts, How::Whole);
         for part in &mut parts {
@@ -479,7 +479,7 @@ impl Volume {
 
     /// The end of the first node of @btree that cannot be read, of those with keys from @from on in its
     /// inode, and why reads of it failed.
-    fn first_unreadable(
+    pub(crate) fn first_unreadable(
         &self,
         btree: Btree,
         from: Bpos,

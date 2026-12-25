@@ -198,6 +198,8 @@ struct Judge<'v> {
     vol: &'v Volume,
     fs: &'v Fs,
     found: Option<Doubt>,
+    /// Damage was found that is not one of a file's data alone.
+    of_index: bool,
 }
 
 /// @ranges sorted, those that touch or overlap as one.
@@ -225,7 +227,13 @@ impl Judge<'_> {
     }
 
     fn add_doubt(&mut self, doubt: Doubt) {
+        self.of_index |= doubt.kind == DoubtKind::Damaged;
         add_to(&mut self.found, doubt);
+    }
+
+    /// The file's data is damaged; the index says so, and is right.
+    fn add_lost_data(&mut self, why: impl Into<String>) {
+        add_to(&mut self.found, Doubt::new(DoubtKind::Damaged, why));
     }
 
     /// Whether a read of the volume failed, ever.
@@ -322,13 +330,14 @@ impl Judge<'_> {
         let last = last_sector(bi.bi_size, self.fs.block_bytes());
         let extents = self.extents(bi.bi_inum, snapshot, last)?;
         if extents.lost {
-            self.add(DoubtKind::Damaged, "its data is marked as lost");
+            self.add_lost_data("its data is marked as lost");
         }
         let no_sum = bi.flag(InodeFlags::i_sectors_dirty);
         if no_sum || extents.unwritten {
             self.found = without_sum(self.found.take(), self.vol.whole.as_ref());
         }
-        if !no_sum && extents.sectors != bi.bi_sectors {
+        // What is marked as lost has no sectors.
+        if !no_sum && !extents.lost && extents.sectors != bi.bi_sectors {
             self.add(
                 DoubtKind::Damaged,
                 format!(
@@ -569,7 +578,8 @@ impl Volume {
     pub fn doubt_of_failure(&self, why: impl Into<String>) -> Doubt {
         let mut judge = self.judge_of();
         judge.add_failure(why);
-        self.told(judge.found).expect("the failure just added")
+        self.told(judge.found, judge.of_index)
+            .expect("the failure just added")
     }
 
     /// Whether the btree @btree is without the root it had.
@@ -621,10 +631,16 @@ impl Volume {
         self.noted(begin, found)
     }
 
-    /// @doubt, about to be told. Damage is known of the whole volume from then on.
-    fn told(&self, doubt: Option<Doubt>) -> Option<Doubt> {
+    /// @doubt, about to be told. Damage is known of the whole volume from then on, @of_index or of a file's
+    /// data.
+    fn told(&self, doubt: Option<Doubt>, of_index: bool) -> Option<Doubt> {
         if doubt.as_ref().is_some_and(|d| d.kind == DoubtKind::Damaged) {
-            self.watch.borrow_mut().refused();
+            let mut watch = self.watch.borrow_mut();
+            if of_index {
+                watch.refused();
+            } else {
+                watch.data_wrong();
+            }
         }
         doubt
     }
@@ -634,6 +650,7 @@ impl Volume {
             vol: self,
             fs: self.engine(),
             found: None,
+            of_index: false,
         }
     }
 
@@ -662,7 +679,8 @@ impl Volume {
             }
             Err(Stop::Missing(e) | Stop::Engine(e)) => judge.add_failure(e.to_string()),
         }
-        let found = self.told(Doubt::worst(judge.found, self.whole.clone()));
+        let found = Doubt::worst(judge.found, self.whole.clone());
+        let found = self.told(found, judge.of_index);
         self.noted(begin, Ok(found))
     }
 
