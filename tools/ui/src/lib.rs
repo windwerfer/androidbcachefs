@@ -53,6 +53,12 @@ impl Screens {
         }
     }
 
+    /// The system's Back: the warning closed with nothing changed, else the first screen shown.
+    /// Whether there was anything to go back from.
+    pub fn back(&mut self) -> bool {
+        self.warning.take().is_some() || std::mem::take(&mut self.page) != Page::Status
+    }
+
     /// @page from its top on; only the first screen keeps its place.
     fn open(&mut self, page: Page) {
         self.page = page;

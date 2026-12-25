@@ -220,6 +220,21 @@ fn the_gear_opens_the_settings_and_the_arrow_closes_them() {
 }
 
 #[test]
+fn back_closes_what_is_over_the_first_screen_and_no_more() {
+    let mut test = Test::new(PHONE, Theme::Light, state("open"));
+    let first = names(&test.settle()).join(", ");
+    assert!(!test.screens.back(), "nothing to go back from");
+    test.press(texts::SETTINGS);
+    test.screens.warn_unverified(Warning::Unverified);
+    assert!(test.settle().has_text(texts::WARNING));
+    assert!(test.screens.back(), "the warning");
+    assert!(test.settle().has_text(texts::APPEARANCE), "behind it");
+    assert!(test.screens.back(), "the settings");
+    assert_eq!(names(&test.settle()).join(", "), first);
+    assert!(!test.screens.back());
+}
+
+#[test]
 fn the_settings_are_drawn_whole_on_every_device() {
     on_every_device(&state("no-disk"), true, |mut test, at| {
         test.device

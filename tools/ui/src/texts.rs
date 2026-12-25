@@ -110,6 +110,9 @@ pub fn missing(what: &str, bytes: u64) -> String {
     format!("{what}, {bytes} {unit} missing")
 }
 
+/// Of a button whose work is not built yet.
+pub const NOT_YET: &str = "This version of the app cannot do that yet.";
+
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";
 
