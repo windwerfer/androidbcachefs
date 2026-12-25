@@ -146,10 +146,16 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    /** What could not be shown before the answer is given again, as when the app comes to the front. */
+    /**
+     * What could not be shown before the answer is given again, as when the app comes to the front.
+     * Without results the question was closed unanswered.
+     */
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (results.length > 0) {
+            UsbVolumes.work(DiskService::answered);
+        }
         UsbVolumes.watch(this::refresh);
     }
 

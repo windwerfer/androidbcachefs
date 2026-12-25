@@ -50,6 +50,7 @@ Nothing else crosses: no raw pointers, no callbacks into Java from engine thread
 | `UsbVolumes.worse()` | waits until a disk is known to be worse than was told, or its rescue place comes, goes or shows other files; then Java notifies the roots and the open folders. False: it cannot wait | nothing: logged |
 | `DiskService.notice()` | waits until a notification is to be shown, changed or removed; Java does that before it asks again. Null: it cannot wait | nothing: logged |
 | `DiskService.front(inFront)` | whether the activity is on the screen: then a refused file has no notification, and that of the disks is given again | nothing: logged |
+| `DiskService.answered()` | the user answered the question for notifications: it does not come again | nothing: logged |
 | `MainActivity.status()` | the plain text: shown if the screens cannot be drawn, and the view's description | nothing |
 | `UiView.created()`, `resumed()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; the app is on the screen again; what Android says of the window; one touch | nothing |
 | `UiView.goBack()` | Back; false: leave the app | nothing |
@@ -83,7 +84,7 @@ class. No release build may open an image file through the boundary.
 
 ## Threading
 
-- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9).
+- Every call into Rust is blocking and may take as long as the disk does. Java never makes one on the main thread ([code-quality](code-quality.md) rule 9), but for `DiskService.front`, which waits for nothing.
 - **The calls of `UiView`** run on its render thread and wait for no engine call: a frame shows a copy of what the app last knew.
 - Rust may run threads of its own (the engine does); they never call into Java. `UsbVolumes.worse` and `DiskService.notice` each wait on a Java thread of their own instead.
 - **All engine work runs on one native thread that never exits.** The engine's set-up registers its thread with RCU for the life of the
@@ -129,7 +130,7 @@ JNI layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it o
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-25 | a notification for the connected stick and its service (owner, 2026-12-22, Q6), and one that leads to the warning (owner, 2026-12-24; plan-damage D9) | *What crosses*, *The calls*, *Threading*: `DiskService.notice`, `DiskService.front`; the question for a permission |
+| 2026-12-25 | a notification for the connected stick and its service (owner, 2026-12-22, Q6), and one that leads to the warning (owner, 2026-12-24; plan-damage D9) | *What crosses*, *The calls*, *Threading*: `DiskService.notice`, `front`, the one call on the main thread, `answered`; the question for a permission |
 | 2026-12-25 | rescue on request (owner, 2026-12-23, R4 and R6; plan-damage D8) | *What crosses*, *The calls*: `UsbVolumes.worse` also tells of the rescue place; no new call |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *What crosses*: a listing's warning; *The calls*, *Threading*: `UsbVolumes.worse` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet; *The calls*: `UsbVolumes.filesDir` |
