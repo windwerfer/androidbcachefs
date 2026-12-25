@@ -418,6 +418,7 @@ mod tests {
     fn switched_off_the_option_is_gone_before_anything_is_written() {
         let dir = Dir::new("off");
         let app = dir.started();
+        assert!(!app.take_back(&dir.0).expect("no file is no failure"));
         app.set(|s| *s = ON);
         app.save();
         app.set(|s| s.unverified_too = false);
