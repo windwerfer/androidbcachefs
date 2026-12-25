@@ -73,6 +73,7 @@ pub struct Painted {
 /// One frame.
 pub struct Frame {
     pub action: Option<Action>,
+    /// From the top of the screen down.
     pub controls: Vec<Control>,
     pub texts: Vec<Painted>,
     shapes: Vec<ClippedShape>,
@@ -156,7 +157,10 @@ impl Device {
                 on: node.toggled().map(|on| on == Toggled::True),
             })
         });
-        let controls = controls.collect();
+        let mut controls: Vec<Control> = controls.collect();
+        // egui gives them in the order of a hash map.
+        let place = |c: &Control| (c.rect.top(), c.rect.left());
+        controls.sort_by(|a, b| place(a).partial_cmp(&place(b)).expect("a place"));
         let mut texts = Vec::new();
         for shape in &output.shapes {
             painted(&shape.shape, shape.clip_rect, &mut texts);
