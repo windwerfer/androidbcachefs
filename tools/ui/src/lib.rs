@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The app's screens (docs/agents/plan-goal6.md, S4), drawn with egui: a function of [`Shown`], a copy of
-//! what the app knows, and of [`Screens`], which screen it is. A frame answers with at most one
-//! [`Action`], which the app carries out. Nothing here waits, takes a lock or knows the engine.
+//! The app's screens (docs/agents/plan-goal6.md, S4), drawn with egui: a function of [`Shown`], a
+//! copy of what the app knows, and of [`Screens`], which screen it is. A frame answers with at most
+//! one [`Action`], which the app carries out. Nothing here waits, takes a lock or knows the engine.
 
 mod list;
 pub mod look;
@@ -35,16 +35,51 @@ pub struct Screens {
     page: Page,
     form: Form,
     warning: bool,
+    /// How many screens were opened, and how many warnings: egui keeps the place of what scrolls by
+    /// name, and with a number in it nothing begins where an earlier one was left.
+    opened: u64,
+    warnings: u64,
+    /// The first entry and the length of the list as it was last drawn.
+    list: Option<(usize, usize)>,
 }
 
 impl Screens {
-    /// The warning about a file that cannot be verified over any screen, until one of its buttons is pressed.
+    /// The warning about a file that cannot be verified over any screen, until one of its buttons
+    /// is pressed.
     pub fn warn_unverified(&mut self) {
-        self.warning = true;
+        if !self.warning {
+            self.warning = true;
+            self.warnings += 1;
+        }
     }
 
-    /// The list that is open, for [`Shown::list`], and the first of the [`PAGE`] entries that are on the
-    /// screen.
+    /// @page from its top on; only the first screen keeps its place.
+    fn open(&mut self, page: Page) {
+        self.page = page;
+        self.opened += 1;
+        self.list = None;
+    }
+
+    /// Follows the list that is open to what the app now has of it: a longer one keeps its place,
+    /// one that is shorter or shows another part is another list to the user, and begins at its
+    /// top.
+    fn follow(&mut self, list: u64, wanted: usize, now: Option<&List>) {
+        let now = now.map(|now| (now.first, now.total));
+        if let (Some((first, total)), Some((first_then, total_then))) = (now, self.list)
+            && (first != first_then || total < total_then)
+        {
+            self.opened += 1;
+        }
+        self.list = now;
+        if let Some((first, total)) = now
+            && total <= wanted
+        {
+            self.page = Page::List(list, first);
+        }
+    }
+
+    /// The list that is open, for [`Shown::list`], and the first of the [`PAGE`] entries that are
+    /// on the screen.
     pub fn wanted(&self) -> Option<(u64, usize)> {
         match self.page {
             Page::List(list, first) => Some((list, first)),
@@ -52,8 +87,8 @@ impl Screens {
         }
     }
 
-    /// One frame on @ctx, which [`look::set_font`] gave a font: what to paint, and what the user asked
-    /// for with it.
+    /// One frame on @ctx, which [`look::set_font`] gave a font: what to paint, and what the user
+    /// asked for with it.
     pub fn frame(
         &mut self,
         ctx: &Context,
@@ -76,19 +111,19 @@ impl Screens {
 
     fn draw(&mut self, ui: &mut Ui, shown: &Shown) -> Option<Action> {
         if self.warning {
-            let action = page(ui, "warning", warning::draw);
+            let action = page(ui, ("warning", self.warnings), warning::draw);
             self.warning = action.is_none();
             return action;
         }
         match self.page {
             Page::Status => {
                 if parts::gear_bar(ui, texts::APP) {
-                    self.page = Page::Settings;
+                    self.open(Page::Settings);
                 }
                 page(ui, "status", |ui| status::draw(ui, shown)).and_then(|pressed| match pressed {
                     status::Pressed::Files(root) => Some(Action::OpenFiles(root)),
                     status::Pressed::List(list) => {
-                        self.page = Page::List(list, 0);
+                        self.open(Page::List(list, 0));
                         None
                     }
                 })
@@ -97,19 +132,20 @@ impl Screens {
                 if parts::back_bar(ui, texts::SETTINGS) {
                     self.page = Page::Status;
                 }
-                page(ui, "settings", |ui| {
+                page(ui, ("settings", self.opened), |ui| {
                     settings::draw(ui, shown, &mut self.form)
                 })
             }
             Page::List(list, first) => {
+                self.follow(list, first, shown.list.as_ref());
                 if parts::back_bar(ui, texts::LIST) {
                     self.page = Page::Status;
                 }
-                let turned = page(ui, ("list", list, first), |ui| {
+                let turned = page(ui, ("list", self.opened), |ui| {
                     list::draw(ui, shown.list.as_ref())
                 });
                 if let Some(first) = turned {
-                    self.page = Page::List(list, first);
+                    self.open(Page::List(list, first));
                 }
                 None
             }

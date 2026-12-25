@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! What the screens show and what they answer: plain data, its text ready to be drawn. Text that a disk
-//! has a part in comes without control and bidirectional characters; who makes it sees to that.
+//! What the screens show and what they answer: plain data, its text ready to be drawn. Text that a
+//! disk has a part in comes without control and bidirectional characters; who makes it sees to
+//! that.
 
 use egui::ThemePreference;
 
@@ -11,7 +12,8 @@ pub struct Shown {
     pub stopped: Option<String>,
     /// The devices being opened.
     pub opening: Vec<String>,
-    /// The disks that are connected, then those that are not and of which something is still to be told.
+    /// The disks that are connected, then those that are not and of which something is still to be
+    /// told.
     pub disks: Vec<Disk>,
     /// Whether none is connected or being opened.
     pub idle: bool,
@@ -98,8 +100,8 @@ pub enum Action {
     OpenFiles(String),
     /// The report given to another app of the user's choice.
     Share(Form),
-    /// The setting "Open unverified files too" changed, in the settings or from the warning, which is
-    /// closed then.
+    /// The setting "Open unverified files too" changed, in the settings or from the warning, which
+    /// is closed then.
     SetUnverifiedToo(bool),
     SetAppearance(ThemePreference),
     /// The warning closed with nothing changed.

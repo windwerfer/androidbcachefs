@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Test equipment for the screens of tools/ui: a [`Device`] draws frames without a graphics chip, tells what
-//! text and which controls are where, and presses them with egui's own input. Never linked into the app.
+//! Test equipment for the screens of tools/ui: a [`Device`] draws frames without a graphics chip,
+//! tells what text and which controls are where, and presses them with egui's own input. Never
+//! linked into the app.
 
 mod picture;
 pub mod samples;
@@ -176,7 +177,7 @@ impl Device {
     /// The control @name pressed at its place, after scrolling to it as far as it needs; what the
     /// frames of the press and some after it answered.
     pub fn press(&mut self, name: &str, draw: &mut Draw<'_>) -> Vec<Action> {
-        let at = self.find(name, draw);
+        let at = self.scroll_to(name, draw);
         let button = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -194,7 +195,7 @@ impl Device {
     }
 
     /// The middle of the control @name, once it is on the screen.
-    fn find(&mut self, name: &str, draw: &mut Draw<'_>) -> Pos2 {
+    pub fn scroll_to(&mut self, name: &str, draw: &mut Draw<'_>) -> Pos2 {
         let middle = (self.size / 2.0).to_pos2();
         let mut frame = self.settle(draw);
         for _ in 0..FRAMES_MAX {

@@ -25,8 +25,8 @@ const SCALES: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 
 const FONT: &str = "device";
 
-/// The font file @font, a `.ttf` or `.otf` file whole, as the one for all text of @ctx. Without one egui has no letter
-/// to draw.
+/// The font file @font, a `.ttf` or `.otf` file whole, as the one for all text of @ctx. Without one
+/// egui has no letter to draw.
 pub fn set_font(ctx: &Context, font: Vec<u8>) {
     let mut fonts = FontDefinitions::empty();
     fonts

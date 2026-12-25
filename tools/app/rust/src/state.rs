@@ -129,8 +129,8 @@ impl Disk {
         }
     }
 
-    /// What is said of its state. Of a disk that cannot be reached that no damage is known, or that reads
-    /// failed, says nothing more.
+    /// What is said of its state. Of a disk that cannot be reached that no damage is known, or that
+    /// reads failed, says nothing more.
     pub(crate) fn state_text(&self) -> Option<&'static str> {
         let state = self.known();
         let reached = matches!(self.access, Access::Open | Access::Locked);
@@ -204,8 +204,8 @@ impl Snapshot {
         self.stopped.is_none() && self.opening.is_empty() && self.disks.is_empty()
     }
 
-    /// The disks of which something is to be told though they are not open: those closed, then the one that
-    /// could not be opened.
+    /// The disks of which something is to be told though they are not open: those closed, then the
+    /// one that could not be opened.
     pub(crate) fn others(&self) -> Vec<Disk> {
         // The disk that could not be opened again is not also one that was closed: once, with its list.
         let failed = match &self.failure {

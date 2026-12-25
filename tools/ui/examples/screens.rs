@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Writes every screen as a PNG file, to look at them without a device: `cargo run -p abfs-ui --example
-//! screens -- DIR`, for DIR an existing directory. The font is Ubuntu Light, not the device's.
+//! Writes every screen as a PNG file, to look at them without a device: `cargo run -p abfs-ui
+//! --example screens -- DIR`, for DIR an existing directory. The font is Ubuntu Light, not the
+//! device's.
 
 use std::path::PathBuf;
 

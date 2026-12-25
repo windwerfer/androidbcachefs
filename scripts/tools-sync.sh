@@ -4,8 +4,8 @@
 # does; tools/ repeats parts of upstream's set-up that a path dependency does not carry over
 # (docs/gaps.md G10, docs/pitfalls.md):
 # - each [patch.crates-io] entry of tools/Cargo.toml is the same as upstream's, and every upstream
-#   entry for a crate in tools/Cargo.lock is in tools/Cargo.toml; one only tools/ has is for a crate that
-#   the engine's tree does not have (docs/licences.md, unicode-general-category);
+#   entry for a crate in tools/Cargo.lock is in tools/Cargo.toml; one only tools/ has is for a
+#   crate that the engine's tree does not have (docs/licences.md, unicode-general-category);
 # - ENGINE_RUSTC_BOOTSTRAP (scripts/lib.sh) is upstream's RUSTC_BOOTSTRAP (.cargo/config.toml);
 # - every package of the engine's dependency tree (bcachefs-kernel, all targets) that both
 #   lockfiles resolve has the same versions and sources in both. A package only one tree has is

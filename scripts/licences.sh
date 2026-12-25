@@ -6,9 +6,10 @@
 # they use run at build time and are listed apart; the second library's list only as its
 # difference from the first), the Java libraries in each APK (the Gradle lockfiles' debug and
 # release runtime classpaths) and the size of the Java glue, per project and source set (decision
-# E8). Fails if a crate's licence is not one tools/deny.toml allows, so also on one that is Apache-2.0
-# only (cargo deny, hosted, reads the same list), and if a Kotlin file is in the repository (decisions.md, 2026-12-17). Reads only; no
-# network if the crates are fetched (cargo metadata --locked).
+# E8). Fails if a crate's licence is not one tools/deny.toml allows, so also on one that is
+# Apache-2.0 only (cargo deny, hosted, reads the same list), and if a Kotlin file is in the
+# repository (decisions.md, 2026-12-17). Reads only; no network if the crates are fetched (cargo
+# metadata --locked).
 # usage: scripts/licences.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

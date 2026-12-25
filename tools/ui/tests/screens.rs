@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The screens drawn and pressed without a graphics chip (tools/ui-sim), at the sizes of a small phone, a phone and a
-//! tablet, with the usual and with large text.
+//! The screens drawn and pressed without a graphics chip (tools/ui-sim), at the sizes of a small
+//! phone, a phone and a tablet, with the usual and with large text.
 
 use abfs_ui::egui::accesskit::Role;
-use abfs_ui::egui::{Context, MissingGlyphPolicy, RawInput, Theme, ThemePreference, Vec2, vec2};
+use abfs_ui::egui::{
+    Context, MissingGlyphPolicy, Pos2, RawInput, Theme, ThemePreference, Vec2, vec2,
+};
 use abfs_ui::{Action, Form, PAGE, Screens, Shown, look, texts};
 use abfs_ui_sim::{Control, Device, Frame, samples};
 
@@ -36,6 +38,13 @@ impl Test {
         self.device.settle(&mut draw)
     }
 
+    /// Scrolls until @name is on the screen; where it is then.
+    fn scroll_to(&mut self, name: &str) -> Pos2 {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.scroll_to(name, &mut draw)
+    }
+
     fn press(&mut self, name: &str) -> Vec<Action> {
         let (screens, shown) = (&mut self.screens, &self.shown);
         let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
@@ -43,19 +52,27 @@ impl Test {
     }
 }
 
-/// @test for each size, look and size of text.
-fn on_every_device(shown: &Shown, high: bool, mut test: impl FnMut(Test, &str)) {
-    for size in [SMALL, PHONE, TABLET] {
-        for (theme, text_scale) in [(Theme::Light, 1.0), (Theme::Dark, 1.3), (Theme::Light, 2.0)] {
-            let size = if high { vec2(size.x, HIGH) } else { size };
-            let shown = Shown {
-                text_scale,
-                ..shown.clone()
-            };
-            let at = format!("{size:?}, {theme:?}, text {text_scale}");
-            test(Test::new(size, theme, shown), &at);
+/// @test for each size, look and size of text, all at the same time: a frame takes long in a debug
+/// build.
+fn on_every_device(shown: &Shown, high: bool, test: impl Fn(Test, &str) + Sync) {
+    let test = &test;
+    std::thread::scope(|scope| {
+        for size in [SMALL, PHONE, TABLET] {
+            for (theme, text_scale) in
+                [(Theme::Light, 1.0), (Theme::Dark, 1.3), (Theme::Light, 2.0)]
+            {
+                let size = if high { vec2(size.x, HIGH) } else { size };
+                let shown = Shown {
+                    text_scale,
+                    ..shown.clone()
+                };
+                scope.spawn(move || {
+                    let at = format!("{size:?}, {theme:?}, text {text_scale}");
+                    test(Test::new(size, theme, shown), &at);
+                });
+            }
         }
-    }
+    });
 }
 
 /// Fails if a text is cut off at a side, left out in part, or painted over another.
@@ -83,6 +100,14 @@ fn check_layout(frame: &Frame, width: f32, at: &str) {
         assert!(rect.height() >= 47.0, "{at}: too small: {control:?}");
         assert!(!control.name.is_empty(), "{at}: no name: {control:?}");
     }
+}
+
+/// Whether the part that scrolls begins with @text, whole.
+fn begins_with(frame: &Frame, text: &str) -> bool {
+    frame.texts.iter().any(|one| {
+        let below = one.rect.top() - one.clip.top();
+        one.text == text && (0.0..30.0).contains(&below)
+    })
 }
 
 /// Every text of @shown that the first screen has to have.
@@ -362,11 +387,112 @@ fn a_list_is_turned_page_by_page() {
         let last = (first + PAGE).min(total);
         let part = texts::part_of(first + 1, last, total);
         assert!(frame.has_text(&part), "at its top: {}", frame.text());
+        assert!(begins_with(&frame, "Backup"), "{}", frame.text());
         assert_eq!(frame.control(texts::EARLIER).is_some(), first > 0);
         assert_eq!(frame.control(texts::LATER).is_some(), last < total);
     }
     assert_eq!(test.press(texts::BACK), []);
     assert_eq!(test.screens.wanted(), None);
+}
+
+#[test]
+fn a_screen_opened_again_begins_at_its_top() {
+    let shown = samples::with_list(state("damage-found"), 0, 2 * PAGE);
+    for (open, top, below) in [
+        (texts::SETTINGS, texts::FILES, texts::SHARE),
+        (texts::SHOW_LIST, "Backup", texts::LATER),
+    ] {
+        let mut test = Test::new(SMALL, Theme::Light, shown.clone());
+        for _ in 0..2 {
+            test.press(open);
+            let frame = test.settle();
+            assert!(begins_with(&frame, top), "{open}: {}", frame.text());
+            test.scroll_to(below);
+            assert!(!begins_with(&test.settle(), top), "{open}: it scrolled");
+            test.press(texts::BACK);
+        }
+    }
+}
+
+#[test]
+fn each_warning_begins_at_its_top_and_the_screen_behind_it_keeps_its_place() {
+    let mut test = Test::new(SMALL, Theme::Light, state("damage-found"));
+    test.shown.text_scale = 2.0;
+    test.press(texts::SETTINGS);
+    let place = test.scroll_to(texts::SHARE);
+    for _ in 0..2 {
+        test.screens.warn_unverified();
+        let frame = test.settle();
+        assert!(begins_with(&frame, texts::WARNING), "{}", frame.text());
+        test.scroll_to(texts::CANCEL);
+        assert!(!begins_with(&test.settle(), texts::WARNING), "it scrolled");
+        assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        let share = test.settle().control(texts::SHARE).map(|c| c.rect.center());
+        assert_eq!(share, Some(place));
+    }
+}
+
+#[test]
+fn a_list_that_grew_keeps_its_place_and_a_shorter_one_begins_at_its_top() {
+    let mut test = Test::new(PHONE, Theme::Light, state("damage-found"));
+    let list = |first, total| samples::with_list(state("damage-found"), first, total);
+    let number = test.shown.disks[0].list.expect("a list");
+    test.shown = list(0, 2 * PAGE);
+    test.press(texts::SHOW_LIST);
+    test.press(texts::LATER);
+    test.shown = list(PAGE, 2 * PAGE);
+    let place = test.scroll_to(texts::EARLIER);
+
+    // The button for more comes above this one, so the place is told by an entry.
+    let last = format!("photo {}.jpg", 2 * PAGE - 1);
+    let at = |frame: &Frame| {
+        let entry = frame.texts.iter().find(|t| t.text == last);
+        entry.map(|t| t.rect.top())
+    };
+    let before = at(&test.settle());
+    assert!(before.is_some_and(|top| top < place.y));
+    test.shown = list(PAGE, 2 * PAGE + 5);
+    assert_eq!(at(&test.settle()), before, "it grew");
+    assert_eq!(test.screens.wanted(), Some((number, PAGE)));
+
+    // One entry less on the same page.
+    test.shown = list(PAGE, 2 * PAGE - 1);
+    let frame = test.settle();
+    assert!(begins_with(&frame, "Backup"), "{}", frame.text());
+
+    // So short that the page is no more: the app shows the first one.
+    test.scroll_to(texts::EARLIER);
+    test.shown = list(0, PAGE - 1);
+    let frame = test.settle();
+    assert!(begins_with(&frame, "Backup"), "{}", frame.text());
+    assert_eq!(test.screens.wanted(), Some((number, 0)));
+}
+
+#[test]
+fn the_first_screen_keeps_its_place_and_is_never_empty_after_disks_change() {
+    let mut test = Test::new(PHONE, Theme::Light, samples::many());
+    for disk in &mut test.shown.disks {
+        disk.root = None;
+        disk.list = None;
+    }
+    let last = test.shown.disks.last_mut().expect("a disk");
+    last.root = Some("the last".into());
+    let place = test.scroll_to(texts::OPEN_FILES);
+    test.press(texts::SETTINGS);
+    test.press(texts::BACK);
+    let button = test
+        .settle()
+        .control(texts::OPEN_FILES)
+        .map(|c| c.rect.center());
+    assert_eq!(button, Some(place), "after the settings");
+
+    // The others are unplugged: what is left fits on the screen.
+    test.shown = state("open");
+    let frame = test.settle();
+    assert!(begins_with(&frame, "Holiday photos"), "{}", frame.text());
+    test.shown = state("no-disk");
+    let frame = test.settle();
+    assert!(begins_with(&frame, texts::NO_DISK), "{}", frame.text());
 }
 
 #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! From a snapshot to the screen (`screen`), drawn and pressed without a graphics chip (tools/ui-sim). No
-//! engine runs.
+//! From a snapshot to the screen (`screen`), drawn and pressed without a graphics chip
+//! (tools/ui-sim). No engine runs.
 
 use abfs_app::error::Kind;
 use abfs_app::losses::{Count, Counts, Entry, Listed, Losses, What};

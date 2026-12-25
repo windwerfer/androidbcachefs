@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! From a [`Snapshot`] to the screens of tools/ui: what they show, in the words of `state`, and the settings
-//! until they are stored (plan-goal6 S6). Makes no call of the engine; nothing is locked while it draws.
+//! From a [`Snapshot`] to the screens of tools/ui: what they show, in the words of `state`, and the
+//! settings until they are stored (plan-goal6 S6). Makes no call of the engine; nothing is locked
+//! while it draws.
 
 use abfs_android_glue::one_line;
 use abfs_fs_read::DoubtKind;
@@ -49,9 +50,9 @@ impl Screen {
         self.screens.warn_unverified();
     }
 
-    /// One frame of @snapshot with text of the size @text_scale, and what the user asked for with it; a setting is
-    /// changed already then. @losses copies a list ([`crate::api::losses`]): asked for when one is opened, and
-    /// again when its counts changed.
+    /// One frame of @snapshot with text of the size @text_scale, and what the user asked for with
+    /// it; a setting is changed already then. @losses copies a list ([`crate::api::losses`]): asked
+    /// for when one is opened, and again when its counts changed.
     pub fn frame(
         &mut self,
         ctx: &Context,
@@ -152,8 +153,8 @@ fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
     }
 }
 
-/// @entry for the screen. Its path is the disk's: each part of it is held to one line, the name for itself, so
-/// that a long folder does not push it out.
+/// @entry for the screen. Its path is the disk's: each part of it is held to one line, the name for
+/// itself, so that a long folder does not push it out.
 fn shown_entry(entry: &Entry) -> abfs_ui::Entry {
     let (what, unnamed) = match (entry.what, entry.doubt()) {
         (What::Folder, _) => (texts::MAY_MISS_ENTRIES, texts::FOLDER),

@@ -13,6 +13,7 @@ moved unchanged.
   the report and the new screens say the same.
 - **A setting changes on the screen when the app says it did,** not when it is pressed.
 - **A list is shown 50 entries at a time,** with buttons to turn the page: a frame costs the same however long the list is.
+- **A screen that is opened, and a page that is turned, begins at its top.** The first screen keeps its place, a list that grew too.
 - **The warning about unverified files is a screen of its own,** not a window over another one: with large text on a small phone a window has
   too little room. Behind it the old screen comes back.
 - **Marks and icons are painted,** as a font may lack them, and damage differs from attention by its shape too, not by colour alone.

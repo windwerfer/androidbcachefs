@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Every text the app itself writes on its screens, English only, so that other languages have one place to
-//! follow. Not here: why something failed, which comes with the error, and the words inside a report.
-//! No text says that a disk is sound, as the app does not check it whole.
+//! Every text the app itself writes on its screens, English only, so that other languages have one
+//! place to follow. Not here: why something failed, which comes with the error, and the words
+//! inside a report. No text says that a disk is sound, as the app does not check it whole.
 
 pub const APP: &str = "androidbcachefs";
 
@@ -111,8 +111,8 @@ pub const BACK: &str = "Back";
 
 pub const FILES: &str = "Files";
 pub const UNVERIFIED_TOO: &str = "Open unverified files too";
-/// It names the kinds of place in the disk's index that may be damaged, and no number: none is known for
-/// a user's disk.
+/// It names the kinds of place in the disk's index that may be damaged, and no number: none is
+/// known for a user's disk.
 pub const ABOUT_UNVERIFIED_TOO: &str = "Files that cannot be verified: a damaged place in the disk's index \
     leads to them, where it keeps names and folders, sizes and dates, or where the data is. Most of these \
     files are probably fine, a few may be wrong. Files known to be damaged still do not open.";

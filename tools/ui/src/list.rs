@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The files and folders of a disk that were refused or not completely read, a page of them at a time.
+//! The files and folders of a disk that were refused or not completely read, a page of them at a
+//! time.
 
 use egui::Ui;
 

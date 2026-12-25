@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! A frame painted by the processor, as a graphics chip would paint egui's triangles, and written as a PNG
-//! file, so that somebody can look at a screen without a device.
+//! A frame painted by the processor, as a graphics chip would paint egui's triangles, and written
+//! as a PNG file, so that somebody can look at a screen without a device.
 
 use std::collections::HashMap;
 
@@ -46,7 +46,8 @@ fn area(a: Pos2, b: Pos2, c: Pos2) -> f32 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
-/// Whether a point exactly on the edge from @a to @b is of this triangle and not of the one beside it.
+/// Whether a point exactly on the edge from @a to @b is of this triangle and not of the one beside
+/// it.
 fn owns(a: Pos2, b: Pos2) -> bool {
     b.y < a.y || (b.y == a.y && b.x > a.x)
 }
@@ -145,8 +146,8 @@ impl Picture {
         }
     }
 
-    /// It as a PNG file (W3C, *Portable Network Graphics*), its data not compressed: "stored" blocks of
-    /// RFC 1951 in the zlib form of RFC 1950.
+    /// It as a PNG file (W3C, *Portable Network Graphics*), its data not compressed: "stored"
+    /// blocks of RFC 1951 in the zlib form of RFC 1950.
     pub fn png(&self) -> Vec<u8> {
         /// The most bytes of a stored block.
         const BLOCK: usize = 0xffff;

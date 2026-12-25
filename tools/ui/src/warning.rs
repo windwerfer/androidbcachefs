@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The warning about a file that cannot be verified, a screen of its own, so that its text has room.
+//! The warning about a file that cannot be verified, a screen of its own, so that its text has
+//! room.
 
 use egui::Ui;
 

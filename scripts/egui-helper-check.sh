@@ -1,10 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Compare tools/unicode-general-category with the crates.io crate of that name, for every character: the
-# one question epaint asks, "is this a combining mark", must have the same answer, but for characters that
-# the original's older Unicode does not know. Run it when the version of egui or of unicode-properties
-# changes. The original (Apache-2.0 only) is a dependency of the comparison alone, in a scratch
-# project below $ABFS; the first run downloads it.
+# Compare tools/unicode-general-category with the crates.io crate of that name, for every
+# character: the one question epaint asks, "is this a combining mark", must have the same answer,
+# but for characters that the original's older Unicode does not know. Run it when the version of
+# egui or of unicode-properties changes. The original (Apache-2.0 only) is a dependency of the
+# comparison alone, in a scratch project below $ABFS; the first run downloads it.
 # usage: scripts/egui-helper-check.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

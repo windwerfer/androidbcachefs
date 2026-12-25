@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The part of the crates.io crate `unicode-general-category` that epaint uses, asked of
-//! `unicode-properties`. No table of our own; scripts/egui-helper-check.sh compares it with the original.
+//! `unicode-properties`. No table of our own; scripts/egui-helper-check.sh compares it with the
+//! original.
 
 pub use unicode_properties::GeneralCategory;
 use unicode_properties::UnicodeGeneralCategory;
