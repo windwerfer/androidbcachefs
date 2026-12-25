@@ -42,6 +42,8 @@
 //! keeps the option it was opened with. The flips in the smoke image are made with the option on too: what
 //! opens and differs is counted and named, as that is what the option allows.
 //!
+//! One leaf of a btree unreadable or zeroes holds back what has or could have a key in it, and no neighbour.
+//!
 //! What other apps are told (plan-damage D5): above every folder's entries that the disk is damaged, or that a
 //! part of it could not be read, if that is known of the index; in the line under its name also if only a file's
 //! data is concerned; and nothing of a sound disk. A listing that is wrong without such words counts as
@@ -75,6 +77,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
+use std::mem::offset_of;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -93,7 +96,8 @@ use abfs_app::screen::Screen;
 use abfs_app::state::{Access, DiskState, Failure, Refusals, Snapshot};
 use abfs_block_source::FileSource;
 use abfs_fs_read::{
-    Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
+    Damage, DirEntry, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, Stat, State, SubvolInum,
+    Volume, open_engine,
 };
 use abfs_ui::egui::{Context, RawInput, Theme, vec2};
 use abfs_ui::{Action, texts};
@@ -114,18 +118,19 @@ use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
 use bcachefs_kernel::posix::inode::Owner;
+use bcachefs_kernel::posix::inode_format::InodeV3;
 use bcachefs_kernel::posix::logged_ops_format::LoggedOpTruncate;
 use bcachefs_kernel::posix::mode::umode_t;
 use bcachefs_kernel::posix::{dirent, inode, logged_ops, namei, str_hash};
 use bcachefs_kernel::sb::errors_format::SbErrorId;
 use bcachefs_kernel::snapshots::format::Subvolume;
-use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain};
+use bcachefs_kernel::util::vstructs::{Head, Unvalidated, cast_plain};
 
 mod nodes;
 
 use nodes::{
-    NO_SNAPSHOT, Node, Patch, SB_AT, SECTOR, extent_gone, extents_lost, keys, leaves, moved, name,
-    nodes, retyped, summed,
+    NO_SNAPSHOT, Node, Patch, SB_AT, SECTOR, block_of, extent_gone, extents_lost, keys, leaves,
+    moved, name, nodes, range_of, retyped, summed,
 };
 
 /// Set for a child process: the image it runs cases on.
@@ -2278,7 +2283,7 @@ fn strayed(
 /// the newest version of a folder's inode, and one beside a file's inode. The folder that misses an entry, that
 /// of a row with an older date, and the file say so; the files listed beside the entry can be trusted.
 fn check_strays(small: &[(PathBuf, Vec<u64>)]) {
-    let mut folders = 0;
+    let (mut folders, mut files) = (0, 0);
     for (image, reads) in small {
         let bytes = std::fs::read(image).unwrap();
         let nodes = nodes(&bytes, reads);
@@ -2305,7 +2310,12 @@ fn check_strays(small: &[(PathBuf, Vec<u64>)]) {
 
         for (name, inum) in [("the root", ROOT), ("nested", nested)] {
             let of = |key: &Bkey| key.p.offset == inum;
-            let patches = strayed(&bytes, &nodes, Btree::inodes, of).expect("an inode");
+            let Some(patches) = strayed(&bytes, &nodes, Btree::inodes, of) else {
+                println!(
+                    "damage: {what}: {name}: its node cannot store the key of another snapshot"
+                );
+                continue;
+            };
             let shown = open_own(image, patches, Vec::new());
             // Without an older version there is no inode: that is damage in any case.
             if shown.list(&top).is_ok_and(|rows| rows.len() == base.len()) {
@@ -2320,21 +2330,123 @@ fn check_strays(small: &[(PathBuf, Vec<u64>)]) {
             shown.close();
         }
 
-        // The inode before it is lost for that.
-        let before = |key: &Bkey| key.p.offset == inum - 1;
+        // The key before it in the newest bset with one, whatever inode it is of, is lost for that.
+        let before = |key: &Bkey| (ROOT + 1..inum).contains(&{ key.p.offset });
         let to = |place: &mut Bpos| (place.offset, place.snapshot) = (inum, NO_SNAPSHOT);
-        let patches = moved(&bytes, &nodes, Btree::inodes, before, to).expect("an inode");
+        let Some(patches) = moved(&bytes, &nodes, Btree::inodes, before, to) else {
+            println!(
+                "damage: {what}: no key before the file's that can be one of another snapshot"
+            );
+            continue;
+        };
         let shown = open_own(image, patches, Vec::new());
         shown.list(&top).unwrap();
         assert_eq!(shown.doubt(&file), Some(DoubtKind::Unverified), "{what}");
         shown.close();
+        files += 1;
     }
     assert!(folders > 0, "no older version of a folder's inode");
+    assert!(files > 0, "no key beside a file's inode");
     println!(
-        "damage: keys of no snapshot: ok: an entry and an inode in each of {} images, {folders} folders \
-         with an older inode",
+        "damage: keys of no snapshot: ok: an entry in each of {} images, {files} files with a second inode, \
+         {folders} folders with an older one",
         small.len()
     );
+}
+
+/// An entry of a snapshot that there is not in the links image, met by a lookup alone: symlinks of a folder lead
+/// through it, and are left out. The disk is damaged from then on, and the folder says so.
+fn check_stray_looked_up(image: &Path, reads: &[u64]) {
+    let bytes = std::fs::read(image).unwrap();
+    let nodes = nodes(&bytes, reads);
+    let shown = Shown::open(image, Faults::default());
+    let nested = shown.inum("nested");
+    let links = shown.list(&shown.id("links")).unwrap();
+    shown.close();
+    let entries = entries_of(&bytes, &nodes, nested);
+    let of = entries
+        .iter()
+        .find(|(_, at)| entry_name(&bytes, **at) == "level1");
+    let place = *of.expect("the entry nested/level1").0;
+    let of = |key: &Bkey| (key.p.inode, key.p.offset) == (nested, place);
+    let patches = strayed(&bytes, &nodes, Btree::dirents, of).expect("the entry's key");
+    let shown = open_own(image, patches, Vec::new());
+    let folder = shown.id("links");
+    assert_eq!(shown.state(), DiskState::NoDamageRecorded, "not met yet");
+    let rows = shown.list(&folder).unwrap();
+    assert!(rows.len() < links.len(), "{rows:?}");
+    assert_eq!(shown.state(), DiskState::DamageFound);
+    assert_eq!(shown.warning(&folder).as_deref(), Some(texts::DISK_DAMAGED));
+    shown.close();
+    println!(
+        "damage: an entry of no snapshot, looked up: ok: {} symlinks left out, the disk damaged",
+        links.len() - rows.len()
+    );
+}
+
+/// A key of a snapshot that there is not in the last leaf of those with keys of a folder or a file of the many
+/// image that has several: found there too.
+fn check_stray_in_a_later_leaf(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    let vol = volume(image, Faults::default());
+    let base = asked_of(&vol);
+    vol.close();
+    for (btree, kind) in [(Btree::dirents, Ino::Dir), (Btree::extents, Ino::File)] {
+        // Of each inode the last key, and in how many leaves it has one.
+        let mut last: BTreeMap<u64, (Bpos, usize)> = BTreeMap::new();
+        for node in leaves(nodes, btree) {
+            let bsets = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+            let mut of: BTreeMap<u64, Bpos> = BTreeMap::new();
+            for (_, key) in bsets {
+                let at = of.entry({ key.p.inode }).or_insert(key.p);
+                *at = key.p.max(*at);
+            }
+            for (inum, at) in of {
+                let (found, leaves) = last.entry(inum).or_insert((at, 0));
+                (*found, *leaves) = (at.max(*found), *leaves + 1);
+            }
+        }
+        let several = base.iter().filter(|asked| asked.stat.kind == kind);
+        let several = several.filter_map(|asked| Some((asked.inum, last.get(&asked.inum.inum)?)));
+        let several: Vec<_> = several.filter(|(_, (_, leaves))| *leaves > 1).collect();
+        let mut found = 0;
+        for (inum, (at, _)) in &several {
+            let Some(patches) = strayed(bytes, nodes, btree, |key| key.p == *at) else {
+                continue;
+            };
+            let vol = volume(
+                image,
+                Faults {
+                    patches,
+                    ..Faults::default()
+                },
+            );
+            if kind == Ino::Dir {
+                assert_eq!(vol.list_dir(*inum).unwrap().gaps.len(), 1, "{inum:?}");
+            } else {
+                assert!(vol.doubt(*inum).unwrap().is_some(), "{inum:?}");
+            }
+            assert!(
+                vol.damage()
+                    .signs(Origin::Found)
+                    .any(|sign| *sign == Sign::Stray)
+            );
+            vol.close();
+            found += 1;
+        }
+        assert!(
+            found > 0 || several.is_empty(),
+            "{:?}: no key to change",
+            btree.name()
+        );
+        assert!(
+            found > 0 || kind == Ino::File,
+            "no folder over several leaves"
+        );
+        println!(
+            "damage: keys of no snapshot in a later leaf: ok: {}: {found} found",
+            btree.name().unwrap()
+        );
+    }
 }
 
 /// An extent of a file of the smoke image of a snapshot that there is not, the checksum right, and the sum of
@@ -2379,6 +2491,178 @@ fn check_stray_in_an_older_state(image: &Path, reads: &[u64], flush: usize) {
         shown.close();
     }
     println!("damage: a key of no snapshot, the journal not read whole: ok: not called damage");
+}
+
+/// What a [`Volume`] says of one inode of an image.
+struct Asked {
+    inum: SubvolInum,
+    stat: Stat,
+    /// The entries of a folder.
+    entries: Option<Vec<DirEntry>>,
+}
+
+/// @image with @faults, opened below the app.
+fn volume(image: &Path, faults: Faults) -> Volume {
+    abfs_fs_read::init();
+    let dev = overlay(image, faults, None, &Arc::default());
+    let engine = open_engine(&[dev], None).unwrap_or_else(|e| panic!("{e}"));
+    Volume::new(engine).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Each inode that the folders of @vol lead to, the root first; nothing speaks against any.
+fn asked_of(vol: &Volume) -> Vec<Asked> {
+    let mut found = Vec::new();
+    let mut next = vec![vol.root()];
+    let mut seen = BTreeSet::from([vol.root().inum]);
+    while let Some(inum) = next.pop() {
+        let stat = vol.stat(inum).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(vol.doubt(inum).unwrap(), None, "{inum:?}");
+        let entries = (stat.kind == Ino::Dir).then(|| vol.read_dir(inum).unwrap());
+        let of = entries.iter().flatten().map(|e| e.inum);
+        next.extend(of.filter(|at| seen.insert(at.inum)));
+        found.push(Asked {
+            inum,
+            stat,
+            entries,
+        });
+    }
+    found
+}
+
+/// The last inode of each leaf of @nodes that is a file's made a folder's, an empty one, the checksums right.
+fn last_ones_folders(image: &[u8], nodes: &[Node]) -> Vec<Patch> {
+    /// Where the mode is among the flags of an inode (`InodeV3BiFlags`).
+    const MODE: u32 = 36;
+    const FOLDER: u64 = 0o040_755;
+    let mut patches = Vec::new();
+    for node in leaves(nodes, Btree::inodes) {
+        let (_, last) = range_of(image, node);
+        let bsets = node.bsets.iter().rev();
+        let mut keys =
+            bsets.flat_map(|&bset| keys(image, node, bset).into_iter().map(move |k| (bset, k)));
+        let Some(((from, to), (at, key))) = keys.find(|(_, (_, key))| key.p == last) else {
+            continue;
+        };
+        if key.key_type() != BkeyType::inode_v3 {
+            continue;
+        }
+        let value = usize::from(key.u64s) * size_of::<u64>() - size_of::<Bkey>();
+        let flags = at.end - value + offset_of!(Head<InodeV3>, bi_flags) - from;
+        let mut bytes = image[from..to].to_vec();
+        let flags = &mut bytes[flags..][..size_of::<u64>()];
+        let old = u64::from_le_bytes(flags.try_into().unwrap());
+        let made = old & !(u64::from(u16::MAX) << MODE) | FOLDER << MODE;
+        flags.copy_from_slice(&made.to_le_bytes());
+        let made = summed(&bytes, from == node.at, from - node.at).unwrap();
+        patches.push((from as u64, made));
+    }
+    patches
+}
+
+/// One leaf of the inodes, the dirents or the extents unreadable, or zeroes: held back is what has a key in it, or
+/// could have one by the keys between which the leaf is, and nothing else. Of an inode that is the same. The entries
+/// of a folder and the extents of a file have no last place, so the one before the leaf's first key is held back too,
+/// as is one that has none anywhere and would have them there. @image with @patches; inodes of @kind are the last ones of its leaves, some at least. Three leaves of each
+/// btree, chosen by the inodes in them: the second, a middle one and the last.
+fn check_neighbours(image: &Path, kind: Ino, patches: &[Patch], bytes: &[u8], nodes: &[Node]) {
+    let what = format!("one leaf bad, a {kind:?} before it");
+    let begin = Instant::now();
+    let patched = |more: Option<Patch>, bad: Vec<u64>| Faults {
+        patches: patches.iter().cloned().chain(more).collect(),
+        bad,
+        ..Faults::default()
+    };
+    let vol = volume(image, patched(None, Vec::new()));
+    let base = asked_of(&vol);
+    assert_eq!(vol.close().damage, Damage::default(), "{what}");
+    let zeroes = vec![0; block_of(bytes)];
+    let mut wrong = Vec::new();
+    for btree in BTREES {
+        let mut of: Vec<&Node> = leaves(nodes, btree).collect();
+        of.sort_by_key(|node| range_of(bytes, node).0);
+        let inode_of = |p: Bpos| {
+            if btree == Btree::inodes {
+                p.offset
+            } else {
+                p.inode
+            }
+        };
+        let inodes_in = |node: &Node| -> BTreeSet<u64> {
+            let keys = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+            keys.map(|(_, key)| inode_of(key.p)).collect()
+        };
+        let anywhere: BTreeSet<u64> = of.iter().flat_map(|node| inodes_in(node)).collect();
+        let (mut held, mut before, mut neighbours) = (0, 0, 0);
+        let chosen = [1, of.len() / 2, of.len() - 1].into_iter();
+        let chosen: BTreeSet<usize> = chosen.filter(|at| (1..of.len()).contains(at)).collect();
+        for &at in &chosen {
+            let node = of[at];
+            let (_, last_before) = range_of(bytes, of[at - 1]);
+            let (first, last) = range_of(bytes, node);
+            let has = inodes_in(node);
+            let touches = |asked: &Asked| {
+                let is_folder = asked.stat.kind == Ino::Dir;
+                let holds = btree == Btree::inodes || (btree == Btree::dirents) == is_folder;
+                holds && (inode_of(first)..=inode_of(last)).contains(&asked.inum.inum)
+            };
+            for (how, faults) in [
+                (
+                    "zeroes",
+                    patched(Some((node.at as u64, zeroes.clone())), Vec::new()),
+                ),
+                ("unreadable", patched(None, vec![node.at as u64])),
+            ] {
+                let vol = volume(image, faults);
+                for asked in &base {
+                    let inum = asked.inum;
+                    let touched = touches(asked);
+                    let lost = touched && btree == Btree::inodes;
+                    let stat = vol.stat(inum);
+                    let doubt = vol.doubt(inum);
+                    let mut right = stat.is_err() == lost
+                        && stat.is_ok_and(|stat| stat == asked.stat) != lost
+                        && !matches!(doubt, Ok(None)) == touched;
+                    if let Some(entries) = &asked.entries {
+                        let whole = vol.read_dir(inum).is_ok_and(|now| now == *entries);
+                        right &= whole != touched;
+                    }
+                    if !right {
+                        let name = btree.name().unwrap();
+                        wrong.push(format!(
+                            "{name}, {how}: {inum:?}, {:?}, in it: {touched}",
+                            asked.stat.kind
+                        ));
+                    }
+                    held += usize::from(touched);
+                    if touched && !has.contains(&inum.inum) {
+                        let is_before = btree != Btree::inodes && inum.inum == first.inode;
+                        let has_none = !anywhere.contains(&inum.inum);
+                        assert!(is_before || has_none, "{what}: {inum:?}");
+                        before += 1;
+                    }
+                    let is_last = inum.inum == inode_of(last_before) && asked.stat.kind == kind;
+                    neighbours += usize::from(is_last);
+                }
+                vol.close();
+            }
+        }
+        println!(
+            "damage: {what}: {}: {} of {} leaves, {held} held back, {before} of them by their place alone",
+            btree.name().unwrap(),
+            chosen.len(),
+            of.len(),
+        );
+        assert!(btree != Btree::inodes || neighbours > 0, "{what}: none");
+    }
+    assert!(
+        wrong.is_empty(),
+        "{what}: {} wrong: {wrong:#?}",
+        wrong.len()
+    );
+    println!(
+        "damage: {what}: ok: held back only what has or could have a key in it, {:.1} s",
+        begin.elapsed().as_secs_f32()
+    );
 }
 
 /// The entry of a symlink to a folder in the many image leads to another such symlink, so it is
@@ -4192,6 +4476,7 @@ fn main() -> ExitCode {
     check_unwritten(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
     check_strays(&small);
     check_stray_extent(&smoke, &smoke_bytes, &smoke_nodes);
+    check_stray_looked_up(links, links_reads);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());
@@ -4237,6 +4522,9 @@ fn main() -> ExitCode {
     check_folder_link(&many, &many_bytes, &many_nodes);
     check_kept_id(&many, &many_bytes, &many_nodes);
     check_gap(&many, &many_bytes, &many_nodes);
+    let folders = last_ones_folders(&many_bytes, &many_nodes);
+    check_neighbours(&many, Ino::Dir, &folders, &many_bytes, &many_nodes);
+    check_stray_in_a_later_leaf(&many, &many_bytes, &many_nodes);
     check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
     check_rescue_many(&many, &many_bytes, &many_nodes);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
@@ -4276,8 +4564,10 @@ fn main() -> ExitCode {
     let newest = entries.iter().rfind(|e| e.flush).unwrap();
     check_older_state(&unclean, newest.at);
     check_stray_in_an_older_state(&unclean, &unclean_reads, newest.at);
+    let unclean_nodes = nodes(&unclean_bytes, &unclean_reads);
+    check_neighbours(&unclean, Ino::File, &[], &unclean_bytes, &unclean_nodes);
     let flush = format!("newest flush of the journal at {}", newest.at);
-    let cases: Vec<Case> = nodes(&unclean_bytes, &unclean_reads)
+    let cases: Vec<Case> = unclean_nodes
         .iter()
         .filter(|n| BTREES.contains(&n.btree))
         .flat_map(unreadable_node)

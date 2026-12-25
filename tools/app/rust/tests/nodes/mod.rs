@@ -177,6 +177,13 @@ pub fn leaves(nodes: &[Node], btree: Btree) -> impl Iterator<Item = &Node> {
         .filter(move |n| n.btree == btree && n.level == 0)
 }
 
+/// The first and the last place that a key in @node can have.
+#[allow(dead_code)] // not every test needs it
+pub fn range_of(image: &[u8], node: &Node) -> (Bpos, Bpos) {
+    let first = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[node.at..]).unwrap();
+    (first.min_key, first.max_key)
+}
+
 /// One extent of the inode @inum gone, its first that can be taken out ([`keys_gone`]) without a bset
 /// being empty then: the engine calls that damage, but for the node's first.
 pub fn extent_gone(image: &[u8], nodes: &[Node], inum: u64) -> Option<Vec<Patch>> {
