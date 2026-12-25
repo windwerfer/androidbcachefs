@@ -20,7 +20,7 @@ pub const UNREAD: &str =
 pub const DAMAGE_RECORDED: &str = "Damage recorded on the disk. Copy your files first.";
 pub const DAMAGE_FOUND: &str = "Damage found while reading. Copy your files first.";
 /// Of an earlier state of a disk: what to do about damage is said of the disk as it is now.
-pub const DAMAGE_THEN: &str = "This earlier state of the disk was known to be damaged.";
+pub const DAMAGE_THEN: &str = "It was known to be damaged then.";
 /// A note beside any state, no error, in the owner's words (decision of 2026-12-23).
 pub const NOT_REMOVED_SAFELY: &str = "This stick was not removed safely.";
 
@@ -69,7 +69,7 @@ pub const OPEN_FILES: &str = "Open in the file browser";
 pub const SHOW_LIST: &str = "Show these files and folders";
 
 pub const LIST: &str = "Files and folders";
-pub const LIST_IS: &str = "What was found damaged, not verified or not completely read so far. What no app asked for is not in it.";
+pub const LIST_IS: &str = "What was found damaged, not verified or not completely read. What no app asked for is not in it.";
 pub const LIST_FULL: &str = "Some are missing here: there were more than this list can hold.";
 pub const LIST_GONE: &str = "This list is no longer kept.";
 pub const LIST_EMPTY: &str = "Nothing so far.";
