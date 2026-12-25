@@ -6,6 +6,17 @@ decides, or the owner adds it; a worker only reports that one is needed. Enginee
 choices a session makes on its own are in [choices.md](choices.md) (moved there on 2026-12-16, owner
 decision "decisions and contracts").
 
+## 2026-12-25: a page to read the full report, a clearer advice, the rescue behind the last warning
+
+Owner decision (Thomas, 2026-12-25), the open questions of plan-goal6 S4 to S6:
+
+- **The full report can be read on a page of the app before it is shared.** No search in it for now: the owner looks through the app first,
+  then the screens are improved.
+- **The advice on a damaged disk** is: "Copy your files to another disk before you try to repair this one."
+- **A file that does not open with "Open unverified files too" either** keeps its own warning as a placeholder until the rescue is there
+  (plan-damage D8). Then that warning leads to the rescue, and the owner sees the new text.
+- **The history of `main` on GitHub is never overwritten**, unless the owner agrees to that one time. The backup server follows this computer.
+
 ## 2026-12-24: unverified files open only when the user has allowed it, by a warning with a button
 
 Owner decision (Thomas, 2026-12-24), adds to "an option Open unverified files too" (2026-12-23):
