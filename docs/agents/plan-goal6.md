@@ -1,6 +1,6 @@
 # Plan goal 6: a minimal GUI
 
-> **Status:** plan; S1 and S2 are built (2026-12-24), S1 without the open option `errors`, S3 is written (2026-12-24), S4 to S6 (2026-12-25); the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
+> **Status:** plan; S1 and S2 are built (2026-12-24), S1 without the open option `errors`, S3 is written (2026-12-24), S4 to S6 (2026-12-25), the script of S7 (2026-12-25); the rest waits for the owner's answers (section 8) · **Written:** 2026-12-22 ·
 > **Pin:** `66f0d49` · **Gaps:** G15, G16, G17, G21, G22, G27, G29, G30, G35 ([gaps](../gaps.md)) ·
 > **Contracts:** [jni-boundary](../contracts/jni-boundary.md),
 > [documents-provider](../contracts/documents-provider.md),
@@ -278,7 +278,7 @@ and need no egui.
 | S4 | egui 0.38.1 in the lock with our stand-in (decision of 2026-12-22, in place of 0.34.3), the stricter licence checks (section 2), both screens in Rust: `tools/ui`, `tools/app/rust/src/screen.rs`. **Done 2026-12-25**, on the host only | host, without a graphics chip: every state drawn, every button pressed at its place, at two sizes and large text | `scripts/licences.sh` (made to fail on Apache-only); hosted `cargo deny` |
 | S5, **written 2026-12-25**, not compiled when this was written | the contract text (Q2), `UiView`, the boundary calls, the renderer (`tools/app/rust/src/view.rs`), the fallback; Back, insets, dark mode, rotation | build only: exports, `libEGL.so`, Android lint | `scripts/android-build.sh`, extended |
 | S6, **written 2026-12-25**, not compiled when this was written | the actions: open in Files, share, settings file (`tools/app/rust/src/settings.rs`); the checkbox and the warning for unverified files ([decision](decisions.md), 2026-12-24), which comes on our screen after a refused open. The notification comes with [plan-damage](plan-damage.md) D5 and D9 | host: which action a press gives, the settings file, the shared report's size, each refusal's warning; build | `scripts/android-build.sh` |
-| S7 | `scripts/ui-smoke.sh`, new, using the debug image root (E11). The debug build logs the screen's state and where each button is; the script taps there | **tablet, no stick**: the app stays alive, the state is the image's, the gear opens, the share sheet appears, Files opens on the volume | `scripts/ui-smoke.sh` |
+| S7, **script written 2026-12-25**, not run on the tablet | `scripts/ui-smoke.sh`, new, using the debug image root (E11). The debug build logs the screen's state and where each button is; the script taps there | **tablet, no stick**: the app stays alive, the state is the image's, the gear opens, the share sheet appears, Files opens on the volume; also dark mode, large text, rotation, the screen off and on, slow and moving taps, the option over a new start, the warning on a damaged copy of the smoke image; frames and processor time at rest are printed | `scripts/ui-smoke.sh` |
 | S8 | the run with the stick; ROADMAP and works; then a review as after goal 5 | **owner present**: state of the real stick, an exFAT stick named (read only), rotation, dark mode, large text, unplug while the app shows | `scripts/usb-provider-smoke.sh --phase both`, then the owner's checklist printed by `scripts/ui-smoke.sh --phase stick` |
 
 The run with the owner's stick already decided for before the GUI code (decisions, 2026-12-22) comes before

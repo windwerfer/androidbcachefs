@@ -133,7 +133,8 @@ the debug APK (`/var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.
 it for the release APK (`.../release/abfs-app-release-unsigned.apk`: unsigned and not shrunk, built
 and checked, not distributed). It checks each library's JNI exports and needed libraries (the app's one more than
 the smoke app's: `libEGL.so`, through which it finds OpenGL ES), that the release library does
-not export the debug-only call, that each APK carries its own library, that both manifests guard
+not export the debug-only call, that the lines a debug build logs about its screens (below) are in the debug library
+only, that each APK carries its own library, that both manifests guard
 the provider with `MANAGE_DOCUMENTS`, and that `DebugImageActivity` (manifest and code),
 `ProviderCheck` (code) and `debuggable` are in the debug APK only. It then runs Android lint (`lintDebug`, `lintRelease`) with
 Gradle `--offline`: every warning fails (`warningsAsErrors`), the report is
@@ -157,6 +158,21 @@ adb shell run-as org.androidbcachefs rm -f files/report.txt
 adb shell am start -W --activity-multiple-task -n org.androidbcachefs/.DebugImageActivity --es image .
 adb exec-out run-as org.androidbcachefs cat files/report.txt
 ```
+
+**The screens over adb** (plan-goal6 S7, `tools/app/rust/src/view/watch.rs`, debug APK only): whenever what is on the screen changes, logcat
+gets one line under the tag `abfs`: the surface's size and the part of it that the bars leave, the density, the size of text, dark or not,
+the option for unverified files, each open root by its id with its state, then every button and box with its name and its edges in pixels.
+A second line counts the frames and their times. Neither gets into the report. An example, shortened:
+
+```
+ui-smoke: screen size=1200x1920 area=0,40,1200,1860 ... disks=8a3c...:open:NoDamageRecorded | Settings @1100,50,1180,122 | ...
+ui-smoke: frames=12 new=3 ms=9.4 longest=4.0 at=1.234
+```
+
+`scripts/ui-smoke.sh` taps by these lines, on the smoke image, without a stick (only when the brief says so). It installs the debug APK
+that is there, builds nothing, and its head says what it checks and which of the tablet's settings it changes and puts back. Its log is
+`/var/tmp/abfs/logs/ui-smoke.log`, its pictures are in `ui-smoke-pictures` beside it, for whoever checks the run to look at. **It has not run
+on the tablet yet.**
 
 **The debug image root** (decision E11; jni-boundary.md *Debug-only*): in the debug APK only,
 `DebugImageActivity` opens an image file in the app's files directory as a root. Exported, but only

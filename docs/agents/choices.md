@@ -5,6 +5,25 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s7 (the script for the screens on the tablet)
+
+- **egui itself tells where the buttons are,** by the tree it makes for screen readers, which the tests of the screens use already. So
+  `tools/ui` has nothing for the script, and a button that is added is in the line by itself. The debug build makes that tree in every frame, so
+  its times are a little longer than a release build's.
+- **The lines go to logcat alone,** not into the log kept in memory: they would push out what a report is for.
+- **The script takes the buttons' names from `texts.rs`,** so a changed text does not break it.
+- **It changes nothing in Java.** The places are those of the surface; on Android 15 and later that is the whole screen, so they are also those of
+  `input tap`. On an older Android the taps would miss, and the checks fail.
+- **Pictures are cut to the part the app draws on,** as the system's bars can show what other apps have to say. Notifications that pop up are off
+  during the run: a tap could open one, and a picture show it.
+- **Before each tap, key and picture it looks whether the app is in front,** and stops the check if not. On the Files app and the share sheet it
+  only presses Back. Of the Files app's screen it asks whether `hello.txt` is there, and prints nothing else.
+- **The tablet's settings as they were are in a file until they are put back,** so that also a run that was killed is made good by the next one.
+- **An installed copy of the app is removed before,** as `usb-provider-smoke.sh` does after: the checks begin with the app's defaults.
+- **The damaged image is the smoke image with one bit of a checksum changed,** by the script, which names the byte: the case that
+  `tests/damage.rs` calls a node whose checksum alone is wrong, in the extents. Every file is refused then, and opens whole with the option.
+- **The screen off and on comes last:** if the tablet has a PIN, the owner is needed there, and nothing else waits for that.
+
 ## 2026-12-25: taken by session s6-fix (the review of S6)
 
 - **A closed warning stays away until the user was away.** After Cancel, Close or Back, a line with a button on the first screen leads to the
