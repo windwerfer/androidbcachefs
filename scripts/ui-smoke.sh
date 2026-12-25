@@ -449,6 +449,12 @@ start_app() {
   PID=$(app_pid) || PID=
   [[ -n "$PID" ]] || { problem "the app has no process after its start"; return 1; }
   [[ "$PID" = "$was" ]] || before=0
+  # Android did not start anything: the app had only been covered or was on its way out, not stopped, and what it
+  # drew before is still there.
+  if [[ "$before" -gt 0 ]] && grep -E '^LaunchState: UNKNOWN' <<<"$out" > /dev/null; then
+    in_front
+    return
+  fi
   wait_frames "$before" || { problem "no frame within $WAIT_S s of the start"; return 1; }
   in_front
 }
@@ -518,6 +524,8 @@ check_b() {
     [[ "$SECONDS" -lt "$end" ]] || { problem "a second Back does not leave the app"; return 1; }
     sleep 0.5
   done
+  # Until Android has stopped it: only then a new start has to draw anew.
+  sleep 3
   start_app && wait_screen "the first screen after a new start" on_first || return 1
   [[ "$PID" = "$pid" ]] || { problem "Back ended the app: pid $pid, now $PID"; return 1; }
   is disks "$UUID:open:NoDamageRecorded" || { problem "the disk is no longer open: $SCREEN"; return 1; }
