@@ -310,6 +310,10 @@ fn a_finger_that_moves_scrolls_and_presses_nothing() {
     let mut seen = Seen::of(samples::many());
     let before = seen.place(texts::OPEN_FILES);
     let mut at = before.center();
+    let (screens, shown) = (&mut seen.screens, &seen.shown);
+    let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+    // As the app does at the start: without it the first drag does not scroll.
+    seen.device.frame(vec![input::touch_screen()], &mut draw);
     seen.frame(&[(DOWN, at)]);
     for _ in 0..10 {
         at.y -= 20.0;
