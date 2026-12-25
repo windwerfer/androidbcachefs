@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use abfs_android_glue::{Priority, breaks_a_line, log};
 use abfs_fs_read::{
@@ -20,7 +21,9 @@ use crate::foreign;
 use crate::id::{DocId, ROOT, RescueId, inode_of, uuid_text};
 use crate::losses::{Entry as Loss, Key, Lists, What, locked as lists_of};
 use crate::mime;
-use crate::rescue::{Named, Offer, Rescue, Rescued, Switches, locked as switches_of};
+use crate::rescue::{
+    Named, Offer, Rescue, Rescued, Switches, alike, locked as switches_of, only_unverified,
+};
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
 use crate::state::{Access, Disk, DiskState};
@@ -38,6 +41,10 @@ fn gone_reason(why: &AppError) -> String {
     why.strip_suffix(device.as_str()).unwrap_or(why).to_string()
 }
 
+/// For so long a listing of the rescue place asks which of its files have something wrong: a disk may have been
+/// made to answer slowly, and other calls wait. A file that was not asked about gets the careful name.
+const JUDGED_FOR: Duration = Duration::from_secs(10);
+
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;
 
@@ -51,10 +58,18 @@ struct Known {
 }
 
 /// A name in a directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Entry {
     dir: SubvolInum,
     name: Vec<u8>,
+}
+
+/// What the engine said of inodes and entries during one call, each asked for once: the files of a folder share
+/// the way to it, and a file can have many names in it.
+#[derive(Default)]
+struct Asked {
+    inodes: HashMap<SubvolInum, Option<Doubt>>,
+    entries: HashMap<Entry, Option<Doubt>>,
 }
 
 impl Known {
@@ -160,18 +175,12 @@ fn is_loss(kind: Kind) -> bool {
     )
 }
 
-/// Whether the option "Open unverified files too" gives out the file that @doubt is of: all of the way to it
-/// must have been checked, which the kind alone does not say.
-fn admits(doubt: &Doubt) -> bool {
-    doubt.kind == DoubtKind::Unverified && !doubt.unchecked
-}
-
 /// Whether the handle @h still reads its file, now that @doubt speaks against it: only if the option was on at
 /// its open, whatever it is now. One of the rescue place reads on for what its name says.
 fn still_reads_on(h: &Handle, doubt: &Doubt) -> bool {
     match h.named {
-        None => h.unverified_too && admits(doubt),
-        Some(named) => named.admits(doubt.kind),
+        None => h.unverified_too && only_unverified(doubt),
+        Some(named) => named.admits(doubt),
     }
 }
 
@@ -189,7 +198,7 @@ fn to_list(read: &Result<(Vec<u8>, Option<AppError>)>) -> Option<&AppError> {
 struct Given {
     file: SubvolInum,
     size: u64,
-    /// What speaks against it, if it is given out all the same ([`admits`]).
+    /// What speaks against it, if it is given out all the same.
     doubted: Option<AppError>,
 }
 
@@ -291,6 +300,9 @@ struct Open {
     incomplete: HashMap<SubvolInum, LeftOut>,
     /// The files of which a read failed. Not all are listed as such: a worse doubt of a file hides it there.
     unreadable: HashSet<SubvolInum>,
+    /// The files that have their number in their name in the rescue place ([`alike`]), from the first listing on
+    /// that needs it.
+    numbered: HashSet<SubvolInum>,
     /// As of the last call; None before the end of the open.
     told: Option<Said>,
 }
@@ -402,6 +414,15 @@ fn own(e: AppError) -> Result<AppError> {
     match e.kind {
         Kind::Gone | Kind::Timeout | Kind::Refused | Kind::KeyNeeded | Kind::Internal => Err(e),
         _ => Ok(e),
+    }
+}
+
+/// @judged, the name of a file; None if the device did not answer or refused, which says nothing of the other
+/// files.
+fn careful(judged: Result<Named>) -> Result<Option<Named>> {
+    match judged {
+        Err(e) if matches!(e.kind, Kind::Timeout | Kind::Refused) => Ok(None),
+        judged => judged.map(Some),
     }
 }
 
@@ -761,6 +782,11 @@ impl Open {
     /// symlink that was listed as it; and what the last listing of the directory @inum left out. An
     /// id not listed since the open has no way: nothing was said of its name.
     fn doubt(&mut self, inum: SubvolInum) -> Result<Option<Doubt>> {
+        self.doubt_once(inum, &mut Asked::default())
+    }
+
+    /// As [`Self::doubt`], what was @asked before not again.
+    fn doubt_once(&mut self, inum: SubvolInum, asked: &mut Asked) -> Result<Option<Doubt>> {
         let shown = self.shown(inum);
         let vol = self.vol.as_ref().ok_or_else(|| locked(&self.title))?;
         let way = way(&self.known, inum, |at| self.depends_on(at));
@@ -774,18 +800,28 @@ impl Open {
         }
         let mut worst = self.incomplete.get(&inum).map(|left| left.doubt.clone());
         for at in read {
+            if let Some(doubt) = asked.inodes.get(&at) {
+                worst = Doubt::worst(worst, doubt.clone());
+                continue;
+            }
             let doubt = match vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io)) {
                 Err(e) if e.kind == Kind::NotFound && refers_to(&self.known, at) => {
                     Some(vol.doubt_of_failure(e.unnamed()))
                 }
                 doubt => doubt?,
             };
+            asked.inodes.insert(at, doubt.clone());
             worst = Doubt::worst(worst, doubt);
         }
-        for Entry { dir, name } in way.entries {
+        for entry in way.entries {
+            if let Some(doubt) = asked.entries.get(entry) {
+                worst = Doubt::worst(worst, doubt.clone());
+                continue;
+            }
             let doubt = vol
-                .doubt_of_entry(*dir, OsStr::from_bytes(name))
+                .doubt_of_entry(entry.dir, OsStr::from_bytes(&entry.name))
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
+            asked.entries.insert(entry.clone(), doubt.clone());
             worst = Doubt::worst(worst, doubt);
         }
         if worst.is_none() {
@@ -794,9 +830,9 @@ impl Open {
         Ok(worst)
     }
 
-    /// [`Self::doubt`]; a failure to judge @inum is one too. Err: a failure that is not its own.
-    fn doubt_or_failure(&mut self, inum: SubvolInum) -> Result<Option<Doubt>> {
-        match self.doubt(inum) {
+    /// [`Self::doubt_once`]; a failure to judge @inum is one too. Err: a failure that is not its own.
+    fn doubt_or_failure(&mut self, inum: SubvolInum, asked: &mut Asked) -> Result<Option<Doubt>> {
+        match self.doubt_once(inum, asked) {
             Err(e) => {
                 let e = own(e)?;
                 Ok(Some(doubt_of(self.vol()?, &e)))
@@ -806,24 +842,27 @@ impl Open {
     }
 
     /// As what the rescue place names the file @inum: by the worst that is known, now or by the list, of which
-    /// @met says what it has of a file.
+    /// @met says what it has of a file. @asked as in [`Self::doubt_once`].
     fn named(
         &mut self,
         inum: SubvolInum,
-        met: &dyn Fn(SubvolInum) -> Option<DoubtKind>,
+        met: &dyn Fn(SubvolInum) -> Option<Doubt>,
+        asked: &mut Asked,
     ) -> Result<Named> {
-        let now = self.doubt_or_failure(inum)?.map(|doubt| doubt.kind);
+        let now = self.doubt_or_failure(inum, asked)?;
         let target = self.links.get(&inum).and_then(|link| link.target);
         let file = target.map_or(inum, |(file, _)| file);
         if self.unreadable.contains(&file) {
             return Ok(Named::Incomplete);
         }
-        Ok(Named::of(now.max(met(inum)).max(met(file))))
+        let listed = Doubt::worst(met(inum), met(file));
+        Ok(Named::of(Doubt::worst(now, listed).as_ref()))
     }
 
     /// @row, which the normal place has of a document, as that of @id.
     fn rescued_row(&self, id: RescueId, row: DocRow) -> DocRow {
-        let name = id.named.name(&row.name);
+        let number = self.numbered.contains(&id.inum).then_some(id.inum.inum);
+        let name = id.named.name(&row.name, number);
         DocRow {
             document_id: id.to_string(),
             mime: match id.named {
@@ -851,11 +890,13 @@ impl Open {
 
     /// The rows of the folder @id of the rescue place, as @rescue has it on: every folder in it, as nobody knows
     /// which have damaged files, and the files of which something is known, or all. @met as in [`Self::named`].
+    /// A file that cannot be judged, or not in time ([`JUDGED_FOR`]), is called [`Named::Incomplete`]: it does not
+    /// fail the others, unless the device is gone.
     fn rescued_children(
         &mut self,
         id: RescueId,
         rescue: Rescue,
-        met: &dyn Fn(SubvolInum) -> Option<DoubtKind>,
+        met: &dyn Fn(SubvolInum) -> Option<Doubt>,
     ) -> Result<Vec<DocRow>> {
         if id.named != Named::Folder {
             return Err(AppError::new(
@@ -863,22 +904,51 @@ impl Open {
                 format!("{id}: not a directory"),
             ));
         }
-        let mut rows = Vec::new();
-        for row in self.children(id.inum)? {
+        let rows = self.children(id.inum)?;
+        let begin = self.failed_reads().0;
+        let until = Instant::now() + JUDGED_FOR;
+        let mut asked = Asked::default();
+        let mut names = HashMap::new();
+        let mut unjudged = 0;
+        let mut docs = Vec::with_capacity(rows.len());
+        for row in rows {
             let inum = DocId::parse(&row.document_id).map(|doc| doc.inum);
             let inum = inum.ok_or_else(|| {
                 AppError::new(Kind::Internal, format!("{}: no id", row.document_id))
             })?;
-            let named = if row.mime == mime::DIR {
-                Named::Folder
-            } else {
-                self.named(inum, met)?
+            let named = match names.get(&inum) {
+                _ if row.mime == mime::DIR => Named::Folder,
+                Some(named) => *named,
+                None => {
+                    let judged = if Instant::now() < until {
+                        careful(self.named(inum, met, &mut asked))?
+                    } else {
+                        None
+                    };
+                    unjudged += usize::from(judged.is_none());
+                    let named = judged.unwrap_or(Named::Incomplete);
+                    names.insert(inum, named);
+                    named
+                }
             };
-            if named != Named::Whole || rescue.all {
-                rows.push(self.rescued_row(RescueId { named, inum, ..id }, row));
-            }
+            docs.push((RescueId { named, inum, ..id }, row));
         }
-        Ok(rows)
+        if self.failed_reads().0 != begin && self.still_reads(begin) == Err(SourceError::Gone) {
+            let gone = format!("{}: gone", self.device);
+            return Err(AppError::new(Kind::Gone, gone));
+        }
+        if unjudged > 0 {
+            let line = format!("{}: {id}: {unjudged} files could not be judged", self.title);
+            log(Priority::Warn, &line);
+        }
+        let files = docs
+            .iter()
+            .map(|(id, row)| (id.inum, id.named, row.name.as_str()));
+        let found = alike(files, &self.numbered);
+        self.numbered.extend(found);
+        let shown = |named| named != Named::Whole || rescue.all;
+        let docs = docs.into_iter().filter(|(id, _)| shown(id.named));
+        Ok(docs.map(|(id, row)| self.rescued_row(id, row)).collect())
     }
 
     /// As [`Self::trusted_file`], in the rescue place, where the file is called @named: refused only for what
@@ -893,9 +963,9 @@ impl Open {
         let doubt = match &file {
             // Perhaps there is no such file at all, which is no doubt.
             Err(e) if e.kind == Kind::NotFound => self.doubt(inum)?,
-            _ => self.doubt_or_failure(inum)?,
+            _ => self.doubt_or_failure(inum, &mut Asked::default())?,
         };
-        let admitted = doubt.as_ref().is_some_and(|d| named.admits(d.kind));
+        let admitted = doubt.as_ref().is_some_and(|d| named.admits(d));
         let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
         given(file, doubted, admitted, true).map_err(|e| e.with_liftable(false))
     }
@@ -909,7 +979,7 @@ impl Open {
     }
 
     /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted, or with
-    /// @unverified_too if not even that option [`admits`] it; that comes first, as damage may be why it is
+    /// @unverified_too if it is not [`only_unverified`] either; that comes first, as damage may be why it is
     /// not a file.
     fn trusted_file(
         &mut self,
@@ -919,7 +989,7 @@ impl Open {
     ) -> Result<Given> {
         let file = shown.and_then(|shown| self.regular(inum, shown));
         let doubt = self.doubt(inum)?;
-        let admitted = doubt.as_ref().is_some_and(admits);
+        let admitted = doubt.as_ref().is_some_and(only_unverified);
         let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
         given(file, doubted, admitted, unverified_too)
     }
@@ -1117,6 +1187,7 @@ impl Registry {
             leading: HashMap::new(),
             incomplete: HashMap::new(),
             unreadable: HashSet::new(),
+            numbered: HashSet::new(),
             told: None,
         };
         open.log_damage();
@@ -1247,7 +1318,8 @@ impl Registry {
         let open = self.volumes.iter().find(|v| v.uuid == uuid)?;
         let mut parts: Vec<String> = open.warning(dir).into_iter().collect();
         if RescueId::parse(id).is_some() {
-            if !self.rescue(open)?.all {
+            // It may have been switched off since the listing: what is said of the disk stays.
+            if self.rescue(open).is_some_and(|rescue| !rescue.all) {
                 parts.push(texts::RESCUE_ONLY.to_string());
             }
             parts.push(texts::RESCUE_CHECK.to_string());
@@ -1378,13 +1450,16 @@ impl Registry {
     }
 
     /// The regular file @id opened, if it can be trusted, or with @unverified_too also if it only cannot
-    /// be verified ([`admits`]): a new handle, bound to this open of its volume, and its size. In the list
+    /// be verified ([`only_unverified`]): a new handle, bound to this open of its volume, and its size. In the list
     /// it is either way. In the rescue place @unverified_too does not count, but what @id says of the file
     /// ([`Named::admits`]).
     pub fn open_document(&mut self, id: &str, unverified_too: bool) -> Result<Opened> {
         let named = RescueId::parse(id).map(|id| id.named);
         let mut asked = None;
         let opened = self.on(id, |open, inum| {
+            if named == Some(Named::Folder) {
+                return Err(AppError::new(Kind::NotFound, format!("{id}: not a file")));
+            }
             let judged = open.vol()?.errors();
             let shown = open.shown(inum);
             let may_be_file = open.may_be_file(inum, &shown);
@@ -1408,7 +1483,7 @@ impl Registry {
                 doubted,
             } = opened?;
             let rescued = if named == Some(Named::Incomplete) {
-                Some(Rescued::new(size, doubted, open.gone_from(file)?))
+                Some(Rescued::new(size, judged, doubted, open.gone_from(file)?))
             } else {
                 None
             };
@@ -1462,7 +1537,7 @@ impl Registry {
     /// whatever has been opened since. If the engine met an error since the file was judged, in this
     /// read too, it is judged again before the bytes are given out: what was sound in memory may have
     /// been read again, and badly. While it cannot be trusted every read is refused, but for one that the
-    /// option its handle was opened with [`admits`]. A file of which a read failed, whatever the reason, is
+    /// option its handle was opened with lifts. A file of which a read failed, whatever the reason, is
     /// in the list: it was not completely read. So is one found doubtful and given out. One called
     /// [`Named::Incomplete`] has zeroes for what cannot be had, and the list says how many bytes that are.
     pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
@@ -1480,7 +1555,7 @@ impl Registry {
                     lists_of(&self.lists).add(h.list, loss);
                 }
                 self.rescued.insert(handle, rescued);
-                read.map(|buf| (buf, None))
+                read
             }
         };
         if let Err(e) = &read
@@ -1511,6 +1586,8 @@ impl Registry {
 
     /// As [`Self::read`], @handle being @h, of a file called [`Named::Incomplete`]; what it did not get is
     /// noted in @rescued. Only what is lost is zeroes: a device that is gone or does not answer is an error.
+    /// If the engine met an error since the file was judged, in this read too, it is judged again: a leaf read again
+    /// badly may have lost extents, which read as holes. What speaks against it then is given with the bytes.
     fn read_rescued(
         &mut self,
         handle: u64,
@@ -1518,9 +1595,9 @@ impl Registry {
         rescued: &mut Rescued,
         offset: u64,
         len: usize,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Vec<u8>, Option<AppError>)> {
         let i = self.volume_of(handle, h)?;
-        self.on_volume(i, h.inum, |open, _| {
+        self.on_volume(i, h.inum, |open, inum| {
             let mut buf = vec![0; len];
             let n = open
                 .vol()?
@@ -1528,7 +1605,15 @@ impl Registry {
                 .map_err(|e| AppError::fs(&e, Kind::Io))?;
             buf.truncate(n);
             rescued.was_read(offset, n);
-            Ok(buf)
+            let errors = open.vol()?.errors();
+            if errors == rescued.judged {
+                return Ok((buf, None));
+            }
+            let doubt = open.doubt_or_failure(inum, &mut Asked::default())?;
+            let doubted = doubt.map(|d| AppError::doubted(&open.doc_id(inum), &d));
+            let gone = open.gone_from(h.file)?;
+            rescued.judged_again(errors, doubted.clone(), gone);
+            Ok((buf, doubted))
         })
     }
 
@@ -1557,7 +1642,7 @@ impl Registry {
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
                 if !still_reads_on(h, &doubt) {
-                    return Err(e.with_liftable(h.named.is_none() && admits(&doubt)));
+                    return Err(e.with_liftable(h.named.is_none() && only_unverified(&doubt)));
                 }
                 doubted = Some(e);
             }
@@ -1845,6 +1930,7 @@ mod tests {
             leading: HashMap::new(),
             incomplete: HashMap::new(),
             unreadable: HashSet::new(),
+            numbered: HashSet::new(),
             told: None,
         };
         let id = open.doc_id(ROOT);
@@ -2120,10 +2206,10 @@ mod tests {
             (DoubtKind::Unread, false),
         ] {
             let doubt = Doubt::new(kind, "doubted");
-            assert_eq!(admits(&doubt), admitted, "{kind:?}");
+            assert_eq!(only_unverified(&doubt), admitted, "{kind:?}");
             let unread = Some(Doubt::new(DoubtKind::Unread, "unread"));
             let both = Doubt::worst(unread, Some(doubt)).unwrap();
-            assert!(!admits(&both), "{kind:?}, and something unread");
+            assert!(!only_unverified(&both), "{kind:?}, and something unread");
         }
     }
 
@@ -2147,11 +2233,49 @@ mod tests {
         let damaged = Doubt::new(DoubtKind::Damaged, "doubted");
         assert!(still_reads_on(&handle(true), &unverified));
         assert!(!still_reads_on(&handle(false), &unverified));
-        for doubt in [unchecked, damaged] {
+        for doubt in [&unchecked, &damaged] {
             for on in [false, true] {
-                assert!(!still_reads_on(&handle(on), &doubt), "{doubt:?}, {on}");
+                assert!(!still_reads_on(&handle(on), doubt), "{doubt:?}, {on}");
             }
         }
+        let there = Handle {
+            named: Some(Named::Unverified),
+            ..handle(false)
+        };
+        assert!(still_reads_on(&there, &unverified));
+        for doubt in [&unchecked, &damaged] {
+            assert!(!still_reads_on(&there, doubt), "{doubt:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_device_that_is_gone_fails_the_names_of_a_folder() {
+        for (kind, fails) in [
+            (Kind::Timeout, false),
+            (Kind::Refused, false),
+            (Kind::Gone, true),
+            (Kind::Internal, true),
+        ] {
+            let judged = careful(Err(AppError::new(kind, "failed")));
+            assert_eq!(
+                judged.map_err(|e| e.kind),
+                if fails { Err(kind) } else { Ok(None) }
+            );
+        }
+        assert_eq!(careful(Ok(Named::Whole)), Ok(Some(Named::Whole)));
+    }
+
+    #[test]
+    fn a_rescue_switched_off_after_a_listing_does_not_take_back_its_warning() {
+        let (r, _, _) = one_volume(false);
+        let id = RescueId {
+            uuid: [7; 16],
+            choice: Rescue::default().choice,
+            named: Named::Folder,
+            inum: ROOT,
+        };
+        let warning = r.warning(&id.to_string());
+        assert_eq!(warning.as_deref(), Some(texts::RESCUE_CHECK));
     }
 
     #[test]

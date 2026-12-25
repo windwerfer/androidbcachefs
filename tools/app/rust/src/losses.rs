@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use abfs_android_glue::{Priority, log};
-use abfs_fs_read::{Cause, DoubtKind, SubvolInum, Super};
+use abfs_fs_read::{Cause, Doubt, DoubtKind, SubvolInum, Super};
 use abfs_ui::texts;
 
 use crate::error::{AppError, Kind};
@@ -62,13 +62,12 @@ pub struct Missing {
 }
 
 impl Missing {
-    /// What is known after @new, @old being known before: a read that was not of the whole file does not take
-    /// back what an earlier one found.
+    /// What is known after @new, @old being known before: the larger number, also after a read with fewer gaps, as
+    /// the copy that somebody kept may be the earlier one. Of equal ones that of a whole read.
     fn known(old: Option<Missing>, new: Option<Missing>) -> Option<Missing> {
-        match (old, new) {
-            (Some(old), Some(new)) if new.more && (!old.more || old.bytes > new.bytes) => Some(old),
-            (old, new) => new.or(old),
-        }
+        old.into_iter()
+            .chain(new)
+            .max_by_key(|missing| (missing.bytes, !missing.more))
     }
 }
 
@@ -428,10 +427,13 @@ impl Lists {
     }
 
     /// What the list @id says of the file @inum; None if nothing, or only that its disk was gone.
-    pub(crate) fn met(&self, id: u64, inum: SubvolInum) -> Option<DoubtKind> {
+    pub(crate) fn met(&self, id: u64, inum: SubvolInum) -> Option<Doubt> {
         let (_, entry) = self.get(id)?.entries.get(&inum)?;
         let of_file = entry.what == What::File && entry.kind != Kind::Gone;
-        of_file.then(|| entry.doubt())
+        of_file.then(|| Doubt {
+            unchecked: entry.unchecked,
+            ..Doubt::new(entry.doubt(), "it is in the list")
+        })
     }
 
     pub(crate) fn listed(&self, id: u64) -> Option<Listed> {
@@ -498,7 +500,6 @@ impl Lists {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abfs_fs_read::Doubt;
 
     fn entry(inum: u64, kind: Kind) -> Entry {
         let e = AppError::new(kind, "failed");
@@ -608,10 +609,12 @@ mod tests {
             (missing(5, true), missing(5, true)),
             (missing(3, true), missing(5, true)),
             (None, missing(5, true)),
-            (missing(4, false), missing(4, false)),
-            (missing(9, true), missing(4, false)),
-            (missing(0, false), missing(0, false)),
-            (missing(7, false), missing(7, false)),
+            (missing(4, false), missing(5, true)),
+            (missing(5, false), missing(5, false)),
+            (missing(5, true), missing(5, false)),
+            (missing(9, true), missing(9, true)),
+            (missing(0, false), missing(9, true)),
+            (missing(12, false), missing(12, false)),
         ] {
             let rescued = Entry {
                 missing: found,
@@ -644,12 +647,21 @@ mod tests {
         ] {
             lists.add(id, entry(inum, kind));
             let of = |list, inum| lists.met(list, SubvolInum { subvol: 1, inum });
-            assert_eq!(of(id, inum), is, "{kind:?}");
+            assert_eq!(of(id, inum).map(|d| d.kind), is, "{kind:?}");
             assert_eq!(of(id, 9), None, "not in it");
             assert_eq!(of(id + 1, inum), None, "no such list");
         }
         lists.add(id, folder(5, Kind::Damaged));
         assert_eq!(lists.met(id, SubvolInum { subvol: 1, inum: 5 }), None);
+        for unchecked in [false, true] {
+            let found = Entry {
+                unchecked,
+                ..entry(6, Kind::Unverified)
+            };
+            lists.add(id, found);
+            let met = lists.met(id, SubvolInum { subvol: 1, inum: 6 });
+            assert_eq!(met.map(|d| d.unchecked), Some(unchecked));
+        }
     }
 
     #[test]

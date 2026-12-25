@@ -10,7 +10,7 @@ use with the USB OTG MVP (roadmap goal 5).
 
 - One root per opened bcachefs filesystem. It appears when the user has granted USB permission and
   the filesystem has opened, and disappears when the disk is unplugged or closed; the provider
-  notifies the roots URI each time.
+  notifies the roots URI each time. Another for its damaged files is there only on request (*The rescue place*).
 - A root's title is the filesystem's label, or its UUID if it has none.
 - A root's summary is the device's name. Before it stands what is known of the disk's damage, also if only the data of files is
   concerned: that it is damaged, or that not everything could be read. After a replug only that it is damaged is still known. After the name
@@ -53,18 +53,23 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## The rescue place
 
-- A second root, "Rescue: TITLE", behind the disk's own, only while the user has it on in our app. It can be on only for an open
-  disk of which damage is known or not everything could be read. It goes when the disk is closed or unplugged and is never kept.
+- A second root, "Rescue: TITLE", behind the disk's own, only while the user has it on in our app. It can be on only for an open disk of
+  which damage is known or not everything could be read. It goes when the disk is closed or unplugged and is never kept.
 - Its root id is `UUID:zeroes`, its document ids `UUID:zeroes:NAMED:subvol:inum`: `zeroes` is how a file is rescued, NAMED (`folder`,
-  `whole`, `unverified`, `incomplete`) as what the document was listed, which decides how it is read. No id of one place is found in, or a child
-  in, the other. While the place is off its ids throw `FileNotFoundException`. The disk's own root refuses what it refused before.
-- It lists every folder, and of the files only those known to be damaged, unread or unverified; with "all files" also the others. A
-  warning above each folder says so. A listing leaves out what the normal one does.
-- `NAME.incomplete`, of the type `application/octet-stream`: a damaged or unread file. What cannot be had is zeroes at its place, at the full
-  size. `STEM.unverified.EXT`, of its own type: read as it is, an error where a checksum is wrong. A file with its own name: nothing is known to
-  be wrong; a wrong checksum is an error. A name is cut before these words to stay within 255 bytes.
-- Zeroes stand only for data that is damaged or behind a bad sector. A device that is gone or does not answer in time is an IO error.
-- How much is missing of a file is in our app's list, not told to the reading app: "at least" so much if it was not read to its end.
+  `whole`, `unverified`, `incomplete`) as what the document was listed, which decides how it is read. No id of one place is found in, or a
+  child in, the other. While the place is off its ids throw `FileNotFoundException`. The disk's own root refuses what it refused before.
+- It lists every folder, and of the files only those known to be damaged, unread or unverified; with "all files" also the others. A warning
+  above each folder says so. A listing leaves out what the normal one does.
+- `NAME.incomplete`, of the type `application/octet-stream`: a damaged or unread file. What cannot be had is zeroes at its place, at the
+  full size. `STEM.unverified.EXT`, of its own type: a file that cannot be verified, but in which no loss could go unnoticed; read as it is,
+  an error where a checksum is wrong. A file with its own name: nothing is known to be wrong; a wrong checksum is an error. A name is cut
+  before these words to stay within 255 bytes. Two files of a folder that would be called the same have their inode's number before the word
+  (`NAME.4099.incomplete`).
+- A file that could not be judged is called `incomplete`: the device did not answer, or the listing had taken 10 s for judging.
+- Zeroes stand for data that is damaged or behind a bad sector, for what a lost or unreadable btree node would have told of, and for shared
+  data that a writer marked as not found. A device that is gone or does not answer in time is an IO error.
+- How much is missing of a file is in our app's list, not told to the reading app: "at least" so much if it was not read to its end or not
+  all could be told.
 
 ## Read-only behaviour
 
@@ -76,33 +81,30 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Failure
 
-- `openDocument` of a file that cannot be trusted throws `FileNotFoundException`: no descriptor, no
-  byte. Its message starts with why: `Damaged` (something of the file is missing or wrong),
-  `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
-  copy) or `Unread` (that metadata could not be read; the disk may be sound). If the option below
-  would open the file, or a loss in it could not be noticed, that of `Unverified` ends with the name of our app, as do those of a file that is
-  `Damaged` or `Unread`: it has a warning about such files, over its screen, or behind a button on its first screen once the user has closed one. A wrong checksum in the
-  file's data is found only by reading it, and fails that read.
-  One exception, off unless the user has allowed it: with the option "Open unverified files too" a file refused as `Unverified` opens under
-  its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A file that is open keeps
-  to the option as it was at its open: it has to be opened again. A read that fails is an error with
-  it too.
+- `openDocument` of a file that cannot be trusted throws `FileNotFoundException`: no descriptor, no byte, but in the rescue place, whose
+  names say what a file is. Its message starts with why: `Damaged` (something of the file is missing or wrong), `Unverified` (it looks
+  whole, but metadata on the way to it failed its checksum and has no good copy) or `Unread` (that metadata could not be read; the disk may
+  be sound). If the option below would open the file, or a loss in it could not be noticed, that of `Unverified` ends with the name of our
+  app, as do those of a file that is `Damaged` or `Unread`: it has a warning about such files, over its screen, or behind a button on its
+  first screen once the user has closed one. A wrong checksum in the file's data is found only by reading it, and fails that read. One
+  exception in the disk's own root, off unless the user has allowed it: with the option "Open unverified files too" a file refused as
+  `Unverified` opens under its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A file that
+  is open keeps to the option as it was at its open: it has to be opened again. A read that fails is an error with it too.
 - An entry that cannot be read, or whose row cannot be made, because of damage or a failed read is left out of its folder's listing, and
   logged; the other entries are listed, also those behind a part of the folder that cannot be read. The listing fails only if nothing of the
   folder can be read, or if the whole device fails.
 - A listing carries a warning (`EXTRA_ERROR` in the cursor's extras) if entries of the folder were left out, and in every folder if the
   disk's metadata is damaged or could not be read whole. It says *damaged* only of damage, else that something could not be read. How many
-  entries were left out it says only if each of them would be shown. Damage
-  only in the data of files gives no warning in folders; a sound disk gives none anywhere. No other app is told more while it copies a folder.
+  entries were left out it says only if each of them would be shown. Damage only in the data of files gives no warning in folders; a sound
+  disk gives none anywhere; the rescue place has its own above each folder. No other app is told more while it copies a folder.
 - When the disk is known to be worse than was told, the provider notifies the roots URI and, for the open folders, the URI set on each
   listing's cursor. Only then: a few times for each open of a disk, however many reads fail.
 - A failed read gives the reading app an IO error on its descriptor; the provider does not crash.
-- After the disk is unplugged, open descriptors fail every further read with an IO error, the root
-  disappears, and queries on its documents throw `FileNotFoundException`. A descriptor opened before
-  the unplug keeps failing after the same disk is plugged in again; `openDocument` of the same id
-  then returns a new descriptor that reads.
-- An encrypted filesystem whose key has not been given shows its root with no children until the
-  user enters the key in our app; the provider never asks for a key itself.
+- After the disk is unplugged, open descriptors fail every further read with an IO error, the root disappears, and queries on its documents
+  throw `FileNotFoundException`. A descriptor opened before the unplug keeps failing after the same disk is plugged in again; `openDocument`
+  of the same id then returns a new descriptor that reads.
+- An encrypted filesystem whose key has not been given shows its root with no children until the user enters the key in our app; the
+  provider never asks for a key itself.
 
 ## Checks
 
@@ -133,7 +135,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new); *Failure*: the message for a damaged file names our app too |
+| 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new); *Roots*, *Failure*: what it changes there |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *Roots*: the summary; *Failure*: a folder listed in part, the warning on a listing, when a change is told; *Checks*: the damage test |
 | 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: when the message for `Unverified` names our app, and where that tells of it; a file open from before the option |
 | 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |

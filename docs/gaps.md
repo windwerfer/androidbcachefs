@@ -481,7 +481,10 @@ Withdrawn: it concerned tooling outside this repository.
 - **What the rescue place does not show** (plan-damage D8, `api::set_rescue`): it has every folder, as nobody knows which have damaged files. Damage in a file's data is known only once some app has read the
   file, so without "all files" a damaged file that nobody tried is missing from it. A folder open in another app is not listed again when a
   further file is found damaged, only when the disk as a whole is known to be worse or the switch changes. A bad sector told only as EIO, as of an image file,
-  is an error there too. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
+  is an error there too. A listing there judges each file, for at most 10 s, then the rest is called `incomplete`, sound ones too. The damage test took about 45 microseconds a file on the dev container; how long it takes
+  in a large folder of a real disk is not measured, nor one of a file with very many hard links. That a leaf of the extents which left the memory comes
+  back with a part missing while a file is copied has a unit test only, as no test can make the engine forget a node. A file whose own name
+  already has such a number and word in it can still have the name of another one. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
   from the next listing on.
 - **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`) can give
   out a wrong file, as it says itself. Two kinds have no sign of their own: a part that was overwritten in the same size, if the newer extent

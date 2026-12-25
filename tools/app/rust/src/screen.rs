@@ -329,7 +329,8 @@ fn shown_entry(entry: &Entry) -> abfs_ui::Entry {
     let (what, unnamed) = match (entry.what, entry.doubt()) {
         (What::Folder, _) => (texts::MAY_MISS_ENTRIES, texts::FOLDER),
         (What::File, DoubtKind::Damaged) => (texts::IS_DAMAGED, texts::FILE),
-        (What::File, DoubtKind::Unverified) if entry.unchecked => {
+        // With a number the parts are more than possible.
+        (What::File, DoubtKind::Unverified) if entry.unchecked && entry.missing.is_none() => {
             (texts::IS_UNCHECKED, texts::FILE)
         }
         (What::File, DoubtKind::Unverified) => (texts::IS_UNVERIFIED, texts::FILE),

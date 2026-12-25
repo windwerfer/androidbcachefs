@@ -5,6 +5,18 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d8 (after the review of the rescue place)
+
+- **`.unverified` only where no loss could go unnoticed** (`Doubt::unchecked` is false), the rule of the option for unverified files. Any other
+  such file is `.incomplete`, and its number "at least": the lost part would read as zeroes with nothing to tell it by.
+- **Of two numbers of missing bytes the larger stays,** also after a later copy with fewer gaps: the copy that somebody kept may be the earlier one.
+- **A number in the name only where two would be the same,** from that listing on until the disk is closed. Always would be simpler, but it would
+  stand in every rescued file's name for something rare.
+- **A listing judges each inode and each entry once, and for at most 10 s;** what is left is `.incomplete`. A bound of time, not of number: the
+  harm is that other calls wait, and how long one judgement takes depends on the disk. The 10 s are a guess, not measured.
+- **Extents marked as lost are counted once, as before:** the engine counts them among the inode's sectors like any other extent, so they are
+  not in `Volume::missing`. Read in the source and seen in `tests/rescue.rs`.
+
 ## 2026-12-25: taken by session damage-d8 (the screens of the rescue)
 
 - **The warning before the rescue is the one there was:** the same screen, the same second before its button can be pressed, the same Cancel. It
