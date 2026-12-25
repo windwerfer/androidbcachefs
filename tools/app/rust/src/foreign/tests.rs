@@ -405,13 +405,13 @@ fn the_text_names_what_was_found_and_neither_alarms_nor_advises() {
     }
     assert_eq!(
         text(&[Foreign::Mbr, Foreign::Ext, Foreign::Btrfs], false),
-        "no bcachefs found. This disk has the marks of a partition table (MBR), ext2/ext3/ext4 and btrfs; \
+        "This disk has the marks of a partition table (MBR), ext2/ext3/ext4 and btrfs; \
          some may be left from an earlier use. \
          This version reads only bcachefs, and only on a disk without partitions."
     );
     assert_eq!(
         text(&[Foreign::Mbr], true),
-        "no bcachefs found. This disk looks like it has a partition table (MBR). \
+        "This disk looks like it has a partition table (MBR). \
          A mark of an earlier bcachefs is still there. \
          This version reads only bcachefs, and only on a disk without partitions."
     );

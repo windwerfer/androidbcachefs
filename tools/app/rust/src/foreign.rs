@@ -311,7 +311,7 @@ fn text(found: &[Foreign], earlier: bool) -> String {
     } else {
         ""
     };
-    format!("no bcachefs found. {is}{earlier} {reads}")
+    format!("{is}{earlier} {reads}")
 }
 
 /// The error for the disk @source, named @device, whose bcachefs superblock could not be read for @e:

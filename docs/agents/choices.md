@@ -16,6 +16,10 @@ moved unchanged.
 - **A screen that is opened, and a page that is turned, begins at its top.** The first screen keeps its place, a list that grew too.
 - **The warning about unverified files is a screen of its own,** not a window over another one: with large text on a small phone a window has
   too little room. Behind it the old screen comes back.
+- **A state is said once, then its reason:** no kind of error before it on the screen (the log has it), and the device after it, small. A disk
+  without bcachefs begins with what it looks like. Once the engine stopped, an open disk "cannot be read until the app starts again".
+- **Contrast:** text has at least 4.5:1 to what is behind it, the outline of a control and a mark at least 3:1 (the numbers of WCAG 2.2, AA), in both
+  looks; a test computes it from the style. egui's own light look has empty boxes nearly without an outline.
 - **Marks and icons are painted,** as a font may lack them, and damage differs from attention by its shape too, not by colour alone.
 - **Appearance** (as the system, light, dark) is on the settings screen, as the owner chose for goal 6 (Q8). The log's own page is not.
 - **The font of tests and pictures** is Ubuntu Light from the crate `epaint_default_fonts`, a development dependency only: it is

@@ -87,14 +87,26 @@ fn memory(bytes: Vec<u8>) -> Arc<dyn BlockSource> {
     })
 }
 
+/// What the app says of a disk without bcachefs, and of no failed read.
+const ONLY: &str = "reads only bcachefs";
+
 /// @source refused as @kind, and what the screen says of it.
 fn refused(source: Arc<dyn BlockSource>, kind: Kind, what: &str) -> String {
     let e = api::open_source(named(source), "stick".into()).expect_err(what);
     assert_eq!(e.kind, kind, "{what}: {e}");
     let after = api::snapshot();
     assert!(after.disks.is_empty(), "{what}: {after:?}");
-    assert_eq!(after.failure, Some(Failure::Other(e.to_string())), "{what}");
-    assert!(api::status().contains(&e.msg), "{what}: {}", api::status());
+    // The useful part first, the device after it.
+    let Some(Failure::Other { why, device }) = after.failure else {
+        panic!("{what}: {:?}", after.failure);
+    };
+    assert_eq!(device, "stick", "{what}");
+    assert!(
+        e.msg.ends_with(&why) && !why.starts_with("stick: "),
+        "{what}: {why}"
+    );
+    let shown = format!("Last failure: {why} (stick)");
+    assert!(api::status().contains(&shown), "{what}: {}", api::status());
     e.msg
 }
 
@@ -102,7 +114,7 @@ fn check_named(name: &str, parts: Parts) {
     let mut disk = vec![0; DISK_BYTES];
     put(&mut disk, parts);
     let says = refused(memory(disk.clone()), Kind::Unsupported, name);
-    assert!(says.starts_with("stick: no bcachefs found. "), "{says}");
+    assert!(says.contains(ONLY), "{says}");
     assert!(says.contains(name), "{name}: {says}");
     for block in [512, 4096] {
         let sim = UsbSim::new(disk.clone(), block).unwrap();
@@ -129,7 +141,7 @@ fn check_failed_reads() {
     for at in [4096, 0, BTRFS_AT as u64] {
         for (e, kind) in [(medium(), Kind::Io), (SourceError::Gone, Kind::Gone)] {
             let says = refused(failing(at, e, usize::MAX), kind, "a failed read");
-            assert!(!says.contains("no bcachefs"), "at {at}: {says}");
+            assert!(!says.contains(ONLY), "at {at}: {says}");
         }
     }
     // Only the engine's read of the superblock: what was there is not known.
@@ -138,7 +150,7 @@ fn check_failed_reads() {
         Kind::Io,
         "a read that failed once",
     );
-    assert!(!says.contains("no bcachefs"), "{says}");
+    assert!(!says.contains(ONLY), "{says}");
     // The stick goes away after its first bytes were read, which name something.
     let mut disk = vec![0; DISK_BYTES];
     put(&mut disk, &[(0, b"XFSB")]);

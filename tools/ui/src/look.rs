@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle, ThemePreference,
-    vec2,
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
+    ThemePreference, vec2,
 };
 
 /// The least height and width of what can be pressed, in points: Android's 48 dp.
@@ -88,6 +88,9 @@ pub(crate) fn apply(ctx: &Context, scale: f32, appearance: ThemePreference) {
             Color32::from_gray(25)
         };
         visuals.widgets.noninteractive.fg_stroke.color = text;
+        // Without an outline egui's empty boxes are all but the colour of what is behind them.
+        let outline = if visuals.dark_mode { 150 } else { 110 };
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(outline));
     });
 }
 
@@ -99,6 +102,60 @@ pub(crate) fn column(room: f32, body: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Theme;
+
+    /// The contrast of two colours that hide what is behind them (W3C, WCAG 2.2, *contrast ratio*).
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |color: Color32| {
+            assert!(color.is_opaque(), "{color:?}");
+            let linear = |part: u8| {
+                let part = f32::from(part) / 255.0;
+                if part <= 0.04045 {
+                    part / 12.92
+                } else {
+                    ((part + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+        };
+        let (a, b) = (light(a) + 0.05, light(b) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn texts_marks_and_controls_stand_out_in_both_looks() {
+        const TEXT: f32 = 4.5;
+        const SHAPE: f32 = 3.0;
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+        let ctx = Context::default();
+        apply(&ctx, 1.0, ThemePreference::System);
+        for theme in [Theme::Light, Theme::Dark] {
+            let style = ctx.style_of(theme);
+            let visuals = &style.visuals;
+            let behind = visuals.panel_fill;
+            let widgets = &visuals.widgets;
+            let is = |what: &str, a, b, least| {
+                let is = contrast(a, b);
+                assert!(is >= least, "{theme:?}, {what}: {is}");
+            };
+            is("text", widgets.noninteractive.fg_stroke.color, behind, TEXT);
+            is("attention", visuals.warn_fg_color, behind, SHAPE);
+            is("damage", visuals.error_fg_color, behind, SHAPE);
+            for (state, of) in [
+                ("at rest", &widgets.inactive),
+                ("hovered", &widgets.hovered),
+                ("pressed", &widgets.active),
+            ] {
+                assert!(of.bg_stroke.width >= 1.0, "{theme:?}, {state}: no outline");
+                is(state, of.bg_stroke.color, behind, SHAPE);
+                // The name of a box is on the screen, that of a button on the button; the mark in
+                // a box has the colour of its name.
+                is(state, of.fg_stroke.color, behind, TEXT);
+                is(state, of.fg_stroke.color, of.weak_bg_fill, TEXT);
+                is(state, of.fg_stroke.color, of.bg_fill, SHAPE);
+            }
+        }
+    }
 
     #[test]
     fn a_factor_that_makes_no_sense_is_not_used() {

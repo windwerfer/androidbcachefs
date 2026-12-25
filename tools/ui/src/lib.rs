@@ -15,7 +15,7 @@ mod warning;
 pub use egui;
 use egui::{CentralPanel, Context, FullOutput, Panel, RawInput, ScrollArea, Ui};
 
-pub use model::{Action, Disk, Entry, Form, Line, List, Shown, Weight};
+pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Shown, Weight};
 
 /// The most entries of a [`List`] on one page of it.
 pub const PAGE: usize = 50;

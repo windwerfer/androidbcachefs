@@ -32,6 +32,13 @@ const ROOT: SubvolInum = SubvolInum {
     inum: BCACHEFS_ROOT_INO as u64,
 };
 
+/// Why a disk is gone, for beside the word that it is: without the source's own word for it.
+fn gone_reason(why: &AppError) -> String {
+    let device = format!(" ({})", SourceError::Gone);
+    let why = why.unnamed();
+    why.strip_suffix(device.as_str()).unwrap_or(why).to_string()
+}
+
 /// The bytes a failed call reads again from its source, to learn whether the device is gone.
 const PROBE_BYTES: usize = 512;
 
@@ -364,7 +371,7 @@ impl Open {
 
     fn disk(&self) -> Disk {
         let access = match (&self.gone, &self.vol) {
-            (Some(why), _) => Access::Gone(why.unnamed().to_string()),
+            (Some(why), _) => Access::Gone(gone_reason(why)),
             (None, Some(_)) => Access::Open,
             (None, None) => Access::Locked,
         };
@@ -838,7 +845,7 @@ impl Registry {
             let mut disk = disk(
                 &sb,
                 device,
-                Access::CannotOpen(error.to_report()),
+                Access::CannotOpen(error.unnamed().to_string()),
                 &sb.damage,
             );
             if error.cause == Cause::Damaged {

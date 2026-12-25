@@ -71,7 +71,12 @@ impl Screen {
             stopped: snapshot.stopped.as_deref().map(one_line),
             opening: snapshot.opening.iter().map(|d| one_line(d)).collect(),
             idle: snapshot.is_idle(),
-            failure: snapshot.other_failure().map(one_line),
+            failure: snapshot
+                .other_failure()
+                .map(|(why, device)| abfs_ui::Failure {
+                    why: one_line(why),
+                    device: one_line(device),
+                }),
             list: self.page(&disks, losses),
             disks: disks
                 .iter()
@@ -145,7 +150,7 @@ fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
     abfs_ui::Disk {
         name: one_line(&disk.title),
         place: one_line(&texts::place(&disk.root_id, &disk.device)),
-        access: one_line(&disk.access_text()),
+        access: one_line(&disk.access_text(stopped)),
         lines: state.into_iter().chain(note).collect(),
         counts: listed.map(|l| l.counts.parts()).unwrap_or_default(),
         root: (disk.access == Access::Open && !stopped).then(|| disk.root_id.clone()),

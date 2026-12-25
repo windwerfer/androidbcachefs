@@ -322,7 +322,7 @@ mod tests {
     fn no_text_of_a_disk_makes_a_line_of_its_own() {
         let hostile = format!("Io: a\n\nLog\n\u{202e}{}", "x".repeat(1 << 20));
         let shown = Snapshot {
-            failure: Some(Failure::Other(hostile)),
+            failure: Some(Failure::other(&hostile, "usb:1")),
             ..Snapshot::default()
         };
         let report = text(Form::Full, &shown, &Kept::new());

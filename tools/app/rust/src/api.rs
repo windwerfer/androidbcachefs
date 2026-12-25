@@ -64,19 +64,23 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
     .map_err(AppError::from)?
 }
 
-/// @result of a step of an open, its outcome remembered for the screen: see [`noted`].
-fn remembered<T>(result: std::result::Result<T, Refused>) -> Result<T> {
-    noted(&mut shown().failure, result)
+/// @result of a step of an open of @device, its outcome remembered for the screen: see [`noted`].
+fn remembered<T>(device: &str, result: std::result::Result<T, Refused>) -> Result<T> {
+    noted(&mut shown().failure, device, result)
 }
 
 /// @result, its failure kept in @slot, or @slot emptied if it is Ok: a step that succeeds clears
 /// an earlier open's failure, and the open's last step leaves its own outcome.
-fn noted<T>(slot: &mut Option<Failure>, result: std::result::Result<T, Refused>) -> Result<T> {
+fn noted<T>(
+    slot: &mut Option<Failure>,
+    device: &str,
+    result: std::result::Result<T, Refused>,
+) -> Result<T> {
     *slot = None;
     result.map_err(|refused| {
         *slot = Some(match refused.disk {
             Some(disk) => Failure::Disk(*disk),
-            None => Failure::Other(refused.error.to_report()),
+            None => Failure::other(refused.error.unnamed(), device),
         });
         refused.error
     })
@@ -111,7 +115,7 @@ pub fn open_source(dev: NamedSource, device: String) -> Result<String> {
 /// As [`open_source`], in an open already shown.
 fn register(dev: NamedSource, device: String) -> Result<String> {
     let shown = device.clone();
-    let root = remembered(on_engine(move |r| r.open(dev, &device)))?;
+    let root = remembered(&shown, on_engine(move |r| r.open(dev, &device)))?;
     log(Priority::Info, &format!("{shown}: opened, root {root}"));
     Ok(root)
 }
@@ -134,7 +138,7 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
         .map_err(|e| at(usbfs_kind(&e), &e))
         .and_then(|transport| UsbDisk::open(transport, &name).map_err(|e| at(init_kind(&e), &e)))
         .and_then(|disk| Aligned::new(disk).map_err(|e| at(source_kind(&e), &e)));
-    let source = remembered(disk.map_err(Refused::from))?;
+    let source = remembered(&name, disk.map_err(Refused::from))?;
     let dev = NamedSource {
         name: CString::new(name.clone())
             .map_err(|_| AppError::new(Kind::Unsupported, "the USB device's name has a NUL"))?,
@@ -182,7 +186,7 @@ pub fn open_image(dir: &Path, name: &str) -> Result<String> {
     let dev = NamedSource {
         name: CString::new(device.clone())
             .map_err(|_| AppError::new(Kind::Unsupported, "the image's name has a NUL"))?,
-        source: Arc::new(remembered(source.map_err(Refused::from))?),
+        source: Arc::new(remembered(&device, source.map_err(Refused::from))?),
     };
     open_source(dev, device)
 }
@@ -369,11 +373,11 @@ mod tests {
     #[test]
     fn a_failure_is_kept_until_a_success() {
         let mut slot = None;
-        let first = Refused::from(AppError::new(Kind::Io, "first"));
-        let e = noted::<()>(&mut slot, Err(first)).unwrap_err();
+        let first = Refused::from(AppError::new(Kind::Io, "usb:1: first"));
+        let e = noted::<()>(&mut slot, "usb:1", Err(first)).unwrap_err();
         assert_eq!(e.kind, Kind::Io);
-        assert_eq!(slot, Some(Failure::Other("Io: first".into())));
-        assert_eq!(noted(&mut slot, Ok(3)).unwrap(), 3);
+        assert_eq!(slot, Some(Failure::other("first", "usb:1")));
+        assert_eq!(noted(&mut slot, "usb:1", Ok(3)).unwrap(), 3);
         assert_eq!(slot, None);
     }
 

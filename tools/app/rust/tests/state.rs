@@ -149,7 +149,7 @@ fn check_refused() {
     let Some(Failure::Disk(disk)) = &after.failure else {
         panic!("{after:?}");
     };
-    assert_eq!(disk.access, Access::CannotOpen(e.to_string()));
+    assert_eq!(disk.access, Access::CannotOpen(e.unnamed().to_string()));
     assert_eq!(
         (disk.state, disk.not_removed_safely),
         (DiskState::NoDamageRecorded, true)

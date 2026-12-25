@@ -20,12 +20,14 @@ pub const UNREAD: &str =
 pub const DAMAGE_RECORDED: &str = "Damage recorded on the disk. Copy your files first.";
 pub const DAMAGE_FOUND: &str = "Damage found while reading. Copy your files first.";
 /// Of an earlier state of a disk: what to do about damage is said of the disk as it is now.
-pub const DAMAGE_THEN: &str = "Damage was known then.";
-/// A note beside any state, no error (decision of 2026-12-23).
+pub const DAMAGE_THEN: &str = "This earlier state of the disk was known to be damaged.";
+/// A note beside any state, no error, in the owner's words (decision of 2026-12-23).
 pub const NOT_REMOVED_SAFELY: &str = "This stick was not removed safely.";
 
 /// Whether a disk's files can be reached.
 pub const OPEN: &str = "open, read-only";
+/// Of an open disk once the engine stopped.
+pub const STOPPED: &str = "cannot be read until the app starts again";
 pub const LOCKED: &str = "locked: encrypted, this version takes no key";
 pub const CLOSED: &str = "closed";
 pub const SUPERSEDED: &str = "an earlier state of this disk, it was written to since";

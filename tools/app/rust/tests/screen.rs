@@ -139,6 +139,7 @@ fn an_open_disk_is_asked_for_by_its_root_unless_the_engine_stopped() {
     let frame = test.settle();
     assert!(frame.has_text("start the app again"), "{}", frame.text());
     assert!(frame.control(texts::OPEN_FILES).is_none());
+    assert!(frame.has_text(texts::STOPPED) && !frame.has_text(texts::OPEN));
 }
 
 #[test]
@@ -171,11 +172,19 @@ fn what_is_known_beside_the_open_disks_is_told() {
     );
 
     let mut test = Test::new(Snapshot {
-        failure: Some(Failure::Other("a\n\u{202e}b".into())),
+        failure: Some(Failure::Other {
+            why: "a\n\u{202e}b".into(),
+            device: "usb:3".into(),
+        }),
         ..Snapshot::default()
     });
     let frame = test.settle();
-    for text in [texts::NO_DISK, texts::LAST_FAILURE, "a\u{fffd}\u{fffd}b"] {
+    for text in [
+        texts::NO_DISK,
+        texts::LAST_FAILURE,
+        "a\u{fffd}\u{fffd}b",
+        "usb:3",
+    ] {
         assert!(frame.has_text(text), "{text}: {}", frame.text());
     }
 }

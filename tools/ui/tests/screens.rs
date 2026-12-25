@@ -112,12 +112,9 @@ fn begins_with(frame: &Frame, text: &str) -> bool {
 
 /// Every text of @shown that the first screen has to have.
 fn texts_of(shown: &Shown) -> Vec<String> {
-    let mut texts: Vec<String> = shown
-        .stopped
-        .iter()
-        .chain(&shown.failure)
-        .cloned()
-        .collect();
+    let mut texts: Vec<String> = shown.stopped.iter().cloned().collect();
+    let failure = shown.failure.iter();
+    texts.extend(failure.flat_map(|f| [f.why.clone(), f.device.clone()]));
     texts.extend(shown.opening.iter().map(|d| texts::opening(d)));
     texts.extend(shown.idle.then(|| texts::NO_DISK.to_string()));
     for disk in &shown.disks {

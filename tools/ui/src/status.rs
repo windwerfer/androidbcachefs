@@ -34,10 +34,11 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown) -> Option<Pressed> {
         pressed = pressed.or(card(ui, |ui| disk(ui, one)));
         ui.add_space(GAP);
     }
-    if let Some(why) = &shown.failure {
+    if let Some(failure) = &shown.failure {
         card(ui, |ui| {
             title(ui, texts::LAST_FAILURE);
-            text(ui, why.as_str());
+            text(ui, failure.why.as_str());
+            small(ui, &failure.device);
         });
     }
     pressed

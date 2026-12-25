@@ -18,7 +18,7 @@ pub struct Shown {
     /// Whether none is connected or being opened.
     pub idle: bool,
     /// Why the last open failed, if that was no disk of [`Shown::disks`].
-    pub failure: Option<String>,
+    pub failure: Option<Failure>,
     /// The page of the list that [`crate::Screens::wanted`] names; None if it is no longer kept.
     pub list: Option<List>,
     pub unverified_too: bool,
@@ -27,6 +27,13 @@ pub struct Shown {
     pub text_scale: f32,
     /// What the app and its engine are, a line each.
     pub versions: Vec<String>,
+}
+
+/// An open that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub why: String,
+    pub device: String,
 }
 
 /// How much a line asks for the user's attention.

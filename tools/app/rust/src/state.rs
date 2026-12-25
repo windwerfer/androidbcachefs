@@ -118,8 +118,10 @@ impl Disk {
         self.known().is_damage() || self.listed.is_some_and(|l| l.counts.any())
     }
 
-    pub(crate) fn access_text(&self) -> String {
+    /// @stopped: the engine makes no call any more ([`Snapshot::stopped`]).
+    pub(crate) fn access_text(&self, stopped: bool) -> String {
         match &self.access {
+            Access::Open if stopped => texts::STOPPED.to_string(),
             Access::Open => texts::OPEN.to_string(),
             Access::Locked => texts::LOCKED.to_string(),
             Access::Gone(why) => texts::gone(why),
@@ -152,13 +154,13 @@ impl Disk {
     }
 
     /// Its lines in a text.
-    fn lines(&self) -> Vec<String> {
+    fn lines(&self, stopped: bool) -> Vec<String> {
         let mut lines = vec![format!(
             "{} ({}) on {}: {}",
             self.title,
             self.root_id,
             self.device,
-            self.access_text()
+            self.access_text(stopped)
         )];
         lines.extend(self.state_text().map(String::from));
         lines.extend(self.listed.and_then(|l| l.counts.line()));
@@ -173,7 +175,19 @@ pub enum Failure {
     /// Of a disk whose superblock was read: [`Access::CannotOpen`].
     Disk(Disk),
     /// Any other: no such device, no bcachefs, open already.
-    Other(String),
+    Other { why: String, device: String },
+}
+
+impl Failure {
+    /// @error of the open of @device, which stands by itself, not also before the reason.
+    pub(crate) fn other(error: &str, device: &str) -> Failure {
+        let why = error.strip_prefix(device);
+        let why = why.and_then(|rest| rest.strip_prefix(": "));
+        Failure::Other {
+            why: why.unwrap_or(error).to_string(),
+            device: device.to_string(),
+        }
+    }
 }
 
 /// What the app knows, as of the last call that ended.
@@ -227,24 +241,25 @@ impl Snapshot {
         others
     }
 
-    /// Why the last open failed, if that was no disk with bcachefs.
-    pub(crate) fn other_failure(&self) -> Option<&str> {
+    /// Why the last open failed, if that was no disk with bcachefs, and of which device.
+    pub(crate) fn other_failure(&self) -> Option<(&str, &str)> {
         match &self.failure {
-            Some(Failure::Other(e)) => Some(e),
+            Some(Failure::Other { why, device }) => Some((why, device)),
             Some(Failure::Disk(_)) | None => None,
         }
     }
 
     pub(crate) fn lines(&self) -> Vec<String> {
+        let stopped = self.stopped.is_some();
         let mut lines: Vec<String> = self.stopped.iter().cloned().collect();
         lines.extend(self.opening.iter().map(|device| texts::opening(device)));
-        lines.extend(self.disks.iter().flat_map(Disk::lines));
+        lines.extend(self.disks.iter().flat_map(|d| d.lines(stopped)));
         if self.is_idle() {
             lines.push(texts::NO_DISK.to_string());
         }
-        lines.extend(self.others().iter().flat_map(Disk::lines));
+        lines.extend(self.others().iter().flat_map(|d| d.lines(stopped)));
         let failure = self.other_failure();
-        lines.extend(failure.map(|e| format!("{}: {e}", texts::LAST_FAILURE)));
+        lines.extend(failure.map(|(why, on)| format!("{}: {why} ({on})", texts::LAST_FAILURE)));
         lines
     }
 }
@@ -359,18 +374,18 @@ mod tests {
         let unsafely = "This stick was not removed safely.";
         for state in STATES {
             for access in [Access::Open, Access::Locked] {
-                let lines = disk(access.clone(), state, false).lines();
+                let lines = disk(access.clone(), state, false).lines(false);
                 assert_eq!(lines[1..], [state.text()], "{access:?}");
-                let lines = disk(access, state, true).lines();
+                let lines = disk(access, state, true).lines(false);
                 assert_eq!(lines[1..], [state.text(), unsafely]);
             }
             // Gone or refused: only what is more than that.
             let more = !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread);
             let want: Vec<&str> = more.then_some(state.text()).into_iter().collect();
-            let gone = disk(Access::Gone("why".into()), state, true).lines();
+            let gone = disk(Access::Gone("why".into()), state, true).lines(false);
             assert_eq!(gone[0], "t (id) on d: gone: why");
             assert_eq!(gone[1..], want);
-            let refused = disk(Access::CannotOpen("why".into()), state, false).lines();
+            let refused = disk(Access::CannotOpen("why".into()), state, false).lines(false);
             assert_eq!(refused[0], "t (id) on d: cannot be opened: why");
             assert_eq!(refused[1..], want);
         }
@@ -395,9 +410,12 @@ mod tests {
         let mut is = disk(Access::Open, DiskState::DamageFound, false);
         is.listed = listed(2, 30_000, None);
         let counts = "So far: 2 files damaged, 30000 files cannot be verified.";
-        assert_eq!(is.lines()[1..], [DiskState::DamageFound.text(), counts]);
+        assert_eq!(
+            is.lines(false)[1..],
+            [DiskState::DamageFound.text(), counts]
+        );
         is.listed = listed(0, 0, None);
-        assert_eq!(is.lines().len(), 2, "an empty list says nothing");
+        assert_eq!(is.lines(false).len(), 2, "an empty list says nothing");
     }
 
     #[test]
@@ -406,7 +424,7 @@ mod tests {
         is.listed = listed(1, 0, Some(DiskState::DamageFound));
         assert_eq!(is.known(), DiskState::DamageFound);
         assert_eq!(
-            is.lines()[1..],
+            is.lines(false)[1..],
             [DiskState::DamageFound.text(), "So far: 1 file damaged."]
         );
     }
@@ -449,7 +467,7 @@ mod tests {
             let mut want = vec![format!("t (id) on d: {}", texts::SUPERSEDED)];
             want.extend(then.then(|| texts::DAMAGE_THEN.to_string()));
             want.push("So far: 1 file damaged.".into());
-            assert_eq!(was.lines(), want, "{state:?}");
+            assert_eq!(was.lines(false), want, "{state:?}");
         }
     }
 
@@ -485,10 +503,13 @@ mod tests {
         let mut snapshot = Snapshot::default();
         let none = "No bcachefs disk is open. Plug in a USB disk and allow access.";
         assert_eq!(snapshot.text(), none);
-        snapshot.failure = Some(Failure::Other("Io: e".into()));
-        assert_eq!(snapshot.text(), format!("{none}\nLast failure: Io: e"));
+        snapshot.failure = Some(Failure::other("usb:1: e", "usb:1"));
+        assert_eq!(snapshot.text(), format!("{none}\nLast failure: e (usb:1)"));
         snapshot.opening.push("usb:1".into());
-        assert_eq!(snapshot.text(), "Opening usb:1 ...\nLast failure: Io: e");
+        assert_eq!(
+            snapshot.text(),
+            "Opening usb:1 ...\nLast failure: e (usb:1)"
+        );
         snapshot.failure = Some(Failure::Disk(disk(
             Access::CannotOpen("why".into()),
             DiskState::DamageRecorded,
@@ -502,7 +523,10 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 6, "{text}");
         assert_eq!(lines[0], "restart the app");
-        assert_eq!(lines[2], "t (id) on d: open, read-only");
+        assert_eq!(
+            lines[2],
+            "t (id) on d: cannot be read until the app starts again"
+        );
         assert_eq!(lines[4], "t (id) on d: cannot be opened: why");
     }
 }

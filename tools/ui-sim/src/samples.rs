@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Made-up states of the app, for the tests and the pictures.
 
-use abfs_ui::{Disk, Entry, Line, List, PAGE, Shown, Weight, texts};
+use abfs_ui::{Disk, Entry, Failure, Line, List, PAGE, Shown, Weight, texts};
 
 const UUID: &str = "8a3c1e52-6b0d-4c3f-9f1e-0123456789ab";
 const DEVICE: &str = "usb:/dev/bus/usb/001/002";
@@ -75,7 +75,10 @@ pub fn states() -> Vec<(&'static str, Shown)> {
     let one = |disk| shown(vec![disk]);
     let failed = |why: &str| Shown {
         idle: true,
-        failure: Some(why.into()),
+        failure: Some(Failure {
+            why: why.into(),
+            device: DEVICE.into(),
+        }),
         ..shown(Vec::new())
     };
     vec![
@@ -122,7 +125,7 @@ pub fn states() -> Vec<(&'static str, Shown)> {
             "gone",
             one(refused(
                 "Backup",
-                &texts::gone("Gone: the device was removed"),
+                &texts::gone("reading block 1234: EIO"),
                 &[],
             )),
         ),
@@ -143,17 +146,14 @@ pub fn states() -> Vec<(&'static str, Shown)> {
                 idle: true,
                 ..one(refused(
                     "Backup",
-                    &texts::cannot_be_opened("Damaged: the disk could not be opened"),
+                    &texts::cannot_be_opened("reading the superblock: wrong checksum"),
                     &[(Damage, texts::DAMAGE_FOUND)],
                 ))
             },
         ),
         (
             "not-bcachefs",
-            failed(
-                "Unsupported: usb:/dev/bus/usb/001/002: no bcachefs found. This disk looks like it has NTFS. \
-                 This app reads only bcachefs.",
-            ),
+            failed("This disk looks like it has NTFS. This app reads only bcachefs."),
         ),
         (
             "stopped",
@@ -161,10 +161,11 @@ pub fn states() -> Vec<(&'static str, Shown)> {
                 stopped: Some(
                     "The engine stopped after an internal error. Start the app again.".into(),
                 ),
-                ..one(Disk {
-                    root: None,
-                    ..disk("Holiday photos")
-                })
+                ..one(refused(
+                    "Holiday photos",
+                    texts::STOPPED,
+                    &[(Plain, texts::NO_DAMAGE_RECORDED)],
+                ))
             },
         ),
     ]

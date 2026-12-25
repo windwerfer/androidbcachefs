@@ -191,7 +191,7 @@ fn adler32(bytes: &[u8]) -> u32 {
         let a = (a + u32::from(*byte)) % PRIME;
         (a, (b + a) % PRIME)
     });
-    b << 16 | a
+    (b << 16) | a
 }
 
 fn crc32(bytes: &[u8]) -> u32 {

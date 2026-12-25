@@ -210,15 +210,24 @@ impl Device {
             if in_bar.contains(&name) || rect.top() >= top && rect.bottom() <= self.size.y {
                 return rect.center();
             }
-            let up = rect.center().y > self.size.y / 2.0;
-            let wheel = Event::MouseWheel {
+            // At once and with an end: egui spreads the turn of a wheel over several frames, and what is
+            // left of it at the end of a page would move the next one.
+            let wheel = |phase, y| Event::MouseWheel {
                 unit: MouseWheelUnit::Point,
-                delta: vec2(0.0, if up { -40.0 } else { 40.0 }),
-                phase: TouchPhase::Move,
+                delta: vec2(0.0, y),
+                phase,
                 source: MouseWheelSource::Unknown,
                 modifiers: Modifiers::NONE,
             };
-            self.frame(vec![Event::PointerMoved(middle), wheel], draw);
+            let by = middle.y - rect.center().y;
+            let moved = Event::PointerMoved(middle);
+            let turn = vec![
+                moved,
+                wheel(TouchPhase::Start, 0.0),
+                wheel(TouchPhase::Move, by),
+            ];
+            self.frame(turn, draw);
+            self.frame(vec![wheel(TouchPhase::End, 0.0)], draw);
             frame = self.settle(draw);
         }
         panic!("{name:?} cannot be scrolled to");
