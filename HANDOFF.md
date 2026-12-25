@@ -6,31 +6,30 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project runs with a manager and workers ([manager.md](docs/agents/manager.md)).
-GitHub's `main`: all 9 gates and the licences passed at the rescue (D8, 564c6e8 with one lint fix), coverage 93.1% without `jni.rs` and
-`view/gl.rs`. Look at GitHub's own checks and SonarCloud for the newest push.
+`main` has D9 since 2026-12-25: all 9 gates and the licences passed here on f611fc5, from which `main` differs by documents only.
+Look at GitHub's own checks and SonarCloud for the newest push.
 
-- **On `main`, reviewed and tested:** D1 to D6 and D8 (D5: damage told in other apps' lists; D6 and D8: the rescue, a place of its own in the Files app), D12 ("Open unverified files too"), S1 to S6: the app's own
+- **On `main`, reviewed and tested:** D1 to D6, D8 and D9 (the notifications; D5: damage told in other apps' lists; D6 and D8: the rescue, a place of its own in the Files app), D12 ("Open unverified files too"), S1 to S6: the app's own
   screens, "Open in the file browser", "Share", the settings file, the warning after a refusal; the page of the
   full report and the new advice; and `scripts/ui-smoke.sh` (S7).
   **The first run on the tablet** (2026-12-25, `scripts/ui-smoke.sh`, the app of 998e6f5): 7 of 11 parts passed, the pictures look right. Two failed by the
-  script (corrected), one because Android asked which app opens a disk (corrected on `d9`), one because the tablet stayed locked. D5 and D8 in the Files app
+  script (corrected), one because Android asked which app opens a disk (corrected), one because the tablet stayed locked. D5 and D8 in the Files app
   have not been looked at on a device. What the app cannot notice is in G38, the screens' limits in G40.
-- **D9, the notifications:** branch `d9` (GitHub `test/d9`, 925c5fc, on `main`), worktree `/var/tmp/abfs/wt-d9`. Reviewed, cured; at 3175bd7 all 9 gates and the
-  licences passed, coverage 92.9%. After that came one small Java change (a disk opens in the system's file browser). The second cloud computer builds that and
-  runs all 9 gates on it. Deliberate faults that no quick test noticed have tests now (the question for notifications); not a path in the
-  text of the disk's notification (`notices.rs` `lines`). Java: 842 lines before, about 1060 with it.
+- **D9** has not run on a device. Java: 842 lines before it, 1059 now.
+- **Check A, being built by the second cloud computer** on f611fc5: a key that names a snapshot which does not exist makes a folder damaged and a
+  file unverified. Its first try: 353 of 390 changed folder entries were wrong and silent, 0 with it; no false alarm. The patches come through
+  the exchange artifact. The first cloud computer: 5 rounds of the damage test on f611fc5.
 - **Two cloud computers** (cloud-jobs.md) compile and test. The queue of heavy jobs here is mostly taken by other projects.
 - **No app of ours is on the tablet:** the script removed it.
 
 ## Exact next step
-1. D9: tests for those three, the report of the second cloud computer, `main` (then `ci.sh` in the cloud for the last step, and push), `scripts/android-build.sh` here.
+1. Check A: read the report and the patches, a separate review worker, all gates, `main`.
 2. The tablet again: tell the owner, `scripts/ui-smoke.sh` (tablet unlocked, no stick; it has to be unlocked once near the end). Then with the owner: D5, D8 and
    D9 in the Files app with a damaged image or a stick, light and dark (G38).
 3. Small, open: the engine's own messages with file paths may reach logcat in release
-   builds; whether a btree node that arrives wrong once is read again (end of G38); `report.txt` on the tablet; a check worth
-   having: an entry that names a snapshot that does not exist (finds a file missing from a disk changed before its checksum was made; needs an image with
-   snapshots first); jni-boundary.md says an
+   builds; whether a btree node that arrives wrong once is read again (end of G38); `report.txt` on the tablet; jni-boundary.md says an
    `Internal` error is logged with its message, a release build leaves out a panic's text; the gate row of `ui-smoke.sh` for AGENTS.md.
+4. Later, a cloud job: which cases of the damage test find a fault that no other finds, for a short set at every change and the full one before a release.
 
 ## Questions to the owner
 1. The name: "bcachefs reader" (the icon) or "androidbcachefs" (the screens)? Recommended: "bcachefs reader" everywhere.
