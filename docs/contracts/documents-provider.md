@@ -65,11 +65,11 @@ use with the USB OTG MVP (roadmap goal 5).
   an error where a checksum is wrong. A file with its own name: nothing is known to be wrong; a wrong checksum is an error. A name is cut
   before these words to stay within 255 bytes. Two files of a folder that would be called the same have their inode's number before the word
   (`NAME.4099.incomplete`).
-- A file that could not be judged is called `incomplete`: the device did not answer, or the listing had taken 10 s for judging.
+- A file that could not be judged is `incomplete`, and the warning says so: no answer of the device, or 10 s of judging in this listing.
 - Zeroes stand for data that is damaged or behind a bad sector, for what a lost or unreadable btree node would have told of, and for shared
   data that a writer marked as not found. A device that is gone or does not answer in time is an IO error.
-- How much is missing of a file is in our app's list, not told to the reading app: "at least" so much if it was not read to its end or not
-  all could be told.
+- How much is missing of a file is in our app's list, not told to the reading app: "at least" so much if it was not read to its end, not
+  all could be told, or that changed after the open. If nothing is known of it, that is said in place of a number.
 
 ## Read-only behaviour
 

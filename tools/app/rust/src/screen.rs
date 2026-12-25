@@ -76,14 +76,9 @@ impl Screen {
         }
     }
 
-    /// The warning about a file that cannot be verified, until the user answers it; @unchecked as
-    /// the file's refusal has it ([`crate::error::AppError::unchecked`]).
-    pub fn warn_unverified(&mut self, unchecked: bool) {
-        self.screens.warn(if unchecked {
-            Warning::Unchecked
-        } else {
-            Warning::Unverified
-        });
+    /// The warning @which, until the user answers it ([`Screens::warn`]).
+    pub fn warn(&mut self, which: Warning) {
+        self.screens.warn(which);
     }
 
     /// The user is back in the app ([`Screens::resumed`]).
@@ -113,13 +108,13 @@ impl Screen {
         let told = std::mem::replace(&mut self.told, now);
         // Once the option is on there is nothing left to allow.
         if now.unverified > told.unverified && !snapshot.settings.unverified_too {
-            self.warn_unverified(false);
+            self.warn(Warning::Unverified);
         }
         if now.unchecked > told.unchecked {
-            self.warn_unverified(true);
+            self.warn(Warning::Unchecked(now.unchecked_on));
         }
         if now.damaged > told.damaged {
-            self.screens.warn(Warning::Damaged);
+            self.warn(Warning::Damaged(now.damaged_on));
         }
     }
 
@@ -329,7 +324,7 @@ fn shown_entry(entry: &Entry) -> abfs_ui::Entry {
     let (what, unnamed) = match (entry.what, entry.doubt()) {
         (What::Folder, _) => (texts::MAY_MISS_ENTRIES, texts::FOLDER),
         (What::File, DoubtKind::Damaged) => (texts::IS_DAMAGED, texts::FILE),
-        // With a number the parts are more than possible.
+        // Once it was rescued it is said what is known of the parts.
         (What::File, DoubtKind::Unverified) if entry.unchecked && entry.missing.is_none() => {
             (texts::IS_UNCHECKED, texts::FILE)
         }

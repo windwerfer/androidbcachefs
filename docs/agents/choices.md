@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d8 (after the second review of the rescue place)
+
+- **A refused file leads to the rescue of its own disk,** in place of all disks that can have it (below, *the screens of the rescue*): the refusal
+  carries the number of the disk's open (`AppError::place`). If that disk is gone there is no offer. The button names the disk where files of
+  several can be reached, with its UUID and device where two have the same name.
+- **One warning of each kind waits, the newest,** and of the two about files that cannot be verified, which have the same line on the first
+  screen, the one with something to decide comes first. The other one's line is there once such files are allowed.
+- **"At least" for good once the number of bytes gone without a trace changed after the open:** what was read before may miss more than that.
+  Of two equal numbers of whole reads the one that says less stays.
+
 ## 2026-12-25: taken by session damage-d8 (after the review of the rescue place)
 
 - **`.unverified` only where no loss could go unnoticed** (`Doubt::unchecked` is false), the rule of the option for unverified files. Any other

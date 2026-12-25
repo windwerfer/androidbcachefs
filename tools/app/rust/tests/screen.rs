@@ -10,7 +10,7 @@ use abfs_app::screen::Screen;
 use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_fs_read::{Cause, Doubt, DoubtKind, SubvolInum};
 use abfs_ui::egui::{Context, RawInput, Theme, vec2};
-use abfs_ui::{Action, PAGE, texts};
+use abfs_ui::{Action, PAGE, Warning, texts};
 use abfs_ui_sim::{Device, Draw, Frame};
 
 struct Test {
@@ -253,9 +253,20 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     torn.missing = Some(Missing {
         bytes: 512,
         more: true,
+        whole: false,
     });
     let mut unchecked = entry(7, What::File, Kind::Unverified, Some("/holes"));
     unchecked.unchecked = true;
+    let mut copied = Entry {
+        path: Some("/copied".into()),
+        ..unchecked.clone()
+    };
+    copied.inum.inum = 8;
+    copied.missing = Some(Missing {
+        bytes: 0,
+        more: true,
+        whole: true,
+    });
     let mut met = counts(1, 1);
     met.unread.more = true;
     let entries = vec![
@@ -266,11 +277,13 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
         entry(5, What::File, Kind::Unverified, Some("alone")),
         entry(6, What::File, Kind::Damaged, None),
         unchecked,
+        copied,
     ];
     test.losses = whole(met, entries);
     assert_eq!(test.press(texts::SHOW_LIST), []);
     let frame = test.settle();
     let missing = texts::missing(texts::IS_DAMAGED, 512, true);
+    let not_told = texts::missing(texts::IS_UNVERIFIED, 0, true);
     let below = texts::below_unknown("somewhere");
     let unnamed = texts::unnamed(texts::FILE, 6);
     for text in [
@@ -300,6 +313,7 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     for (name, wrong) in [
         ("top.txt", texts::IS_UNVERIFIED),
         ("holes", texts::IS_UNCHECKED),
+        ("copied", not_told.as_str()),
     ] {
         let mut below = frame.texts.iter().skip_while(|t| t.text != name).skip(1);
         assert_eq!(below.next().map(|t| t.text.as_str()), Some(wrong), "{name}");
@@ -428,16 +442,16 @@ fn the_setting_is_the_one_of_the_app() {
     press(&mut test, texts::UNVERIFIED_TOO);
     assert!(!on(&mut test));
 
-    test.screen.warn_unverified(false);
+    test.screen.warn(Warning::Unverified);
     assert_eq!(press(&mut test, texts::CANCEL), [Action::CloseWarning]);
     assert!(!on(&mut test));
     test.screen.resumed();
-    test.screen.warn_unverified(true);
+    test.screen.warn(Warning::Unchecked(None));
     assert!(test.settle().control(texts::OPEN_ANYWAY).is_none());
     assert_eq!(press(&mut test, texts::CLOSE), [Action::CloseWarning]);
     assert!(!on(&mut test));
     test.screen.resumed();
-    test.screen.warn_unverified(false);
+    test.screen.warn(Warning::Unverified);
     test.wait(1.0);
     let asked = press(&mut test, texts::OPEN_ANYWAY);
     assert_eq!(asked, [Action::SetUnverifiedToo(true)]);
@@ -567,10 +581,65 @@ fn a_damaged_file_that_was_refused_brings_its_warning_and_a_disk_that_is_gone_no
     ] {
         let mut test = Test::new(rescuable(None));
         test.settle();
-        let e = AppError::new(kind, "why").with_rescuable(true);
+        let e = AppError::new(kind, "why").with_place(Some(9));
         assert_eq!(test.snapshot.refused.count(&e), warns, "{kind:?}");
         let frame = test.settle();
         assert_eq!(frame.has_text(texts::NOT_WHOLE_RESCUE), warns, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_refused_file_leads_to_the_rescue_of_its_own_disk_only() {
+    // Two disks with the same label; the second one can have the rescue as the open 10.
+    let mut two = rescuable(None);
+    let mut other = two.disks[0].clone();
+    other.root_id = "other".into();
+    two.disks.push(other);
+    two.rescues.push(Offer {
+        root_id: "other".into(),
+        open: 10,
+        on: None,
+    });
+    for (e, alone, offered) in [
+        (
+            refusal(DoubtKind::Damaged, false),
+            texts::NOT_WHOLE_IS,
+            texts::NOT_WHOLE_RESCUE,
+        ),
+        (
+            refusal(DoubtKind::Unverified, true),
+            texts::UNCHECKED_IS,
+            texts::UNCHECKED_RESCUE,
+        ),
+    ] {
+        for (place, root) in [(9, "id:zeroes"), (10, "other:zeroes")] {
+            let mut test = Test::new(two.clone());
+            test.settle();
+            test.snapshot
+                .refused
+                .count(&e.clone().with_place(Some(place)));
+            let frame = test.settle();
+            assert!(frame.has_text(offered), "{place}: {}", frame.text());
+            let names: Vec<&str> = frame.controls.iter().map(|c| c.name.as_str()).collect();
+            let [rescue, texts::CLOSE] = names[..] else {
+                panic!("{place}: {names:?}");
+            };
+            test.press(rescue);
+            test.wait(1.0);
+            let asked = test.press(texts::SHOW_RESCUED);
+            assert!(
+                matches!(&asked[..], [Action::StartRescue { open, root: of }]
+                    if *open == place && of == root),
+                "{place}: {asked:?}"
+            );
+        }
+        // Its disk is gone, and the other one has nothing of it.
+        let mut test = Test::new(two.clone());
+        test.settle();
+        test.snapshot.refused.count(&e.with_place(Some(8)));
+        let frame = test.settle();
+        assert!(frame.has_text(alone), "{}", frame.text());
+        assert_eq!(frame.controls.len(), 1, "Close alone");
     }
 }
 
@@ -693,7 +762,7 @@ fn a_disk_that_goes_while_the_warning_is_shown_changes_the_screen_behind_it() {
         (Snapshot::default(), texts::LIST_GONE.to_string()),
     ] {
         test.screen.resumed();
-        test.screen.warn_unverified(false);
+        test.screen.warn(Warning::Unverified);
         test.settle();
         test.snapshot = snapshot;
         let frame = test.settle();

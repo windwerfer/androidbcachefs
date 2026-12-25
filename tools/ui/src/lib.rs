@@ -13,6 +13,7 @@ mod status;
 pub mod texts;
 mod warning;
 
+use std::mem::discriminant;
 use std::sync::Arc;
 
 pub use egui;
@@ -48,8 +49,8 @@ pub struct Screens {
     since: Option<f64>,
     /// The user has closed a warning: another one waits behind a button on the first screen.
     quiet: bool,
-    /// The warning behind that button.
-    later: Option<Warning>,
+    /// The warnings that wait behind such buttons, one of each kind.
+    later: Vec<Warning>,
     /// How many screens were opened, and how many warnings: egui keeps the place of what scrolls by
     /// name, and with a number in it nothing begins where an earlier one was left.
     opened: u64,
@@ -62,16 +63,20 @@ impl Screens {
     /// The warning @which about a file that did not open over any screen, until one of its buttons is
     /// pressed. The one that allows such files takes the place of another, never the other way round:
     /// it has something to decide. None takes that of the one before a rescue, which the user has
-    /// asked for: it waits. Once the user has closed one, only a line on the first screen leads to it,
-    /// until [`Self::resumed`] or [`Self::disk_opened`]: another app may try such files again and
-    /// again.
+    /// asked for. The one that has no place waits: a line on the first screen leads to it, the newest of
+    /// each kind. Once the user has closed one, only that line does, until [`Self::resumed`] or
+    /// [`Self::disk_opened`]: another app may try such files again and again.
     pub fn warn(&mut self, which: Warning) {
         match self.warning {
             _ if self.quiet => self.keep(which),
             Some(Warning::Rescue(_)) => self.keep(which),
             None => self.show(which),
-            Some(now) if now != which && which == Warning::Unverified => self.show(which),
-            Some(_) => {}
+            Some(now) if now == which => {}
+            Some(now) if which == Warning::Unverified => {
+                self.keep_older(now);
+                self.show(which);
+            }
+            Some(_) => self.keep(which),
         }
     }
 
@@ -87,10 +92,18 @@ impl Screens {
         self.since = None;
     }
 
-    /// @which behind the button on the first screen, unless the other one there has more to decide.
+    /// @which behind the button on the first screen, in place of an earlier one of its kind.
     fn keep(&mut self, which: Warning) {
-        if self.later != Some(Warning::Unverified) {
-            self.later = Some(which);
+        let kind = discriminant(&which);
+        self.later.retain(|other| discriminant(other) != kind);
+        self.later.push(which);
+    }
+
+    /// The same of one that was on the screen: one of its kind that came meanwhile stays.
+    fn keep_older(&mut self, which: Warning) {
+        let kind = discriminant(&which);
+        if self.later.iter().all(|other| discriminant(other) != kind) {
+            self.later.push(which);
         }
     }
 
@@ -102,7 +115,7 @@ impl Screens {
         // The one before a rescue has its button beside the disk.
         if !matches!(which, Warning::Rescue(_)) {
             self.quiet = true;
-            self.keep(which);
+            self.keep_older(which);
         }
         true
     }
@@ -116,7 +129,7 @@ impl Screens {
     /// A disk was opened anew, so that earlier warnings are no more of interest.
     pub fn disk_opened(&mut self) {
         self.quiet = false;
-        self.later = None;
+        self.later.clear();
     }
 
     /// What was drawn is not on the screen, or no more: a warning begins again to be seen.
@@ -217,11 +230,9 @@ impl Screens {
             self.close();
             return Some(action);
         }
-        self.warning = None;
-        let is_rescue = !matches!(action, Action::SetUnverifiedToo(_));
-        if is_rescue && self.later != Some(Warning::Unverified) {
-            // What waits leads to the rescue, and the user is there.
-            self.later = None;
+        if let Some(open) = self.warning.take().and_then(Warning::open) {
+            // What else leads to this rescue: the user is there.
+            self.later.retain(|other| other.open() != Some(open));
         }
         Some(action)
     }
@@ -236,9 +247,9 @@ impl Screens {
             });
             return self.answered(answer?);
         }
-        if shown.unverified_too && self.later == Some(Warning::Unverified) {
+        if shown.unverified_too {
             // Nothing is left to allow.
-            self.later = None;
+            self.later.retain(|which| *which != Warning::Unverified);
         }
         if let Some(report) = &mut self.report {
             let back = parts::back_bar(ui, texts::REPORT);
@@ -256,7 +267,7 @@ impl Screens {
                 if parts::gear_bar(ui, texts::APP) {
                     self.open(Page::Settings);
                 }
-                let later = self.later;
+                let later = &self.later;
                 let pressed = page(ui, "status", |ui| status::draw(ui, shown, later));
                 pressed.and_then(|pressed| match pressed {
                     status::Pressed::Warning(which) => {

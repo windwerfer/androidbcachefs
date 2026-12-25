@@ -194,6 +194,8 @@ pub(crate) struct Rescued {
     /// The bytes that are gone without a trace of where ([`abfs_fs_read::Volume::missing`]), the most found so
     /// far; None: once it could not be told.
     gone: Option<u64>,
+    /// That was another number when the file was judged again, so what was read before may miss more.
+    changed: bool,
     /// What the reads gave as zeroes.
     pub(crate) gaps: Gaps,
     /// What was read at all.
@@ -215,6 +217,7 @@ impl Rescued {
             unchecked: doubted.as_ref().is_some_and(|e| e.unchecked),
             doubted,
             gone,
+            changed: false,
             gaps: Gaps::default(),
             read: Ranges::default(),
             told: None,
@@ -232,6 +235,7 @@ impl Rescued {
         self.judged = errors;
         self.unchecked |= doubted.as_ref().is_some_and(|e| e.unchecked);
         self.doubted = doubted.or(self.doubted.take());
+        self.changed |= self.gone != gone;
         self.gone = self.gone.zip(gone).map(|(old, new)| old.max(new));
     }
 
@@ -240,17 +244,18 @@ impl Rescued {
         self.read.add(offset..offset.saturating_add(len as u64));
     }
 
-    /// None as long as nothing is missing and there is more to read.
+    /// None as long as nothing is known to be missing and there is more to read.
     fn missing(&self) -> Option<Missing> {
         let Gaps { lost, unknown } = &self.gaps;
-        let to_end = self.read.bytes() >= self.size;
+        let whole = self.read.bytes() >= self.size;
         let zeroes = lost.bytes().saturating_add(unknown.bytes());
-        let not_told = self.gone.is_none() || self.unchecked;
+        let not_told = self.gone.is_none() || self.unchecked || self.changed;
         let missing = Missing {
             bytes: zeroes.saturating_add(self.gone.unwrap_or(0)).min(self.size),
-            more: !to_end || not_told || lost.more() || unknown.more(),
+            more: !whole || not_told || lost.more() || unknown.more(),
+            whole,
         };
-        (missing.bytes > 0 || !missing.more).then_some(missing)
+        (missing.bytes > 0 || whole).then_some(missing)
     }
 
     /// Why the file is in the list, if it is one for it.
@@ -453,8 +458,12 @@ mod tests {
             rescued.was_read(0, 100);
             rescued.news().map(|(_, m)| (m.bytes, m.more))
         };
-        assert_eq!(gone(Some(0), &[Some(8)]), Some((8, false)));
-        assert_eq!(gone(Some(8), &[Some(4)]), Some((8, false)), "the larger");
+        assert_eq!(gone(Some(8), &[Some(8)]), Some((8, false)), "the same");
+        // What was read before may miss more than is known now: "at least", for good.
+        for then in [&[Some(8)][..], &[Some(8), Some(8)]] {
+            assert_eq!(gone(Some(0), then), Some((8, true)), "{then:?}");
+        }
+        assert_eq!(gone(Some(8), &[Some(4)]), Some((8, true)), "the larger");
         assert_eq!(gone(Some(8), &[None, Some(8)]), None, "never the whole");
 
         // Not all could be checked: never a whole number, whatever the sums say.
@@ -467,5 +476,23 @@ mod tests {
         rescued.was_read(0, 100);
         let (_, missing) = rescued.news().expect("a number");
         assert_eq!((missing.bytes, missing.more), (10, true));
+    }
+
+    #[test]
+    fn a_file_not_all_checked_and_read_whole_is_told_with_no_number() {
+        let e = AppError::of_doubt(&unchecked(), "why");
+        let mut rescued = Rescued::new(100, 0, Some(e), Some(0));
+        rescued.was_read(0, 60);
+        assert_eq!(rescued.news(), None, "not yet");
+        rescued.was_read(60, 40);
+        let (e, missing) = rescued.news().expect("news");
+        assert_eq!(e.kind, Kind::Unverified);
+        let is = Missing {
+            bytes: 0,
+            more: true,
+            whole: true,
+        };
+        assert_eq!(missing, is);
+        assert_eq!(rescued.news(), None, "once");
     }
 }

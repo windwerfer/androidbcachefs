@@ -53,8 +53,9 @@ pub struct AppError {
     pub unchecked: bool,
     /// It is the refusal of a file that the option would have opened. For Rust only, as @cause.
     pub liftable: bool,
-    /// It is the failure of a file of which the rescue place gives what can be had. For Rust only, as @cause.
-    pub rescuable: bool,
+    /// The number of the open of its disk, if the rescue place there has the file and reads it in another way.
+    /// For Rust only, as @cause.
+    pub place: Option<u64>,
     pub msg: String,
     /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
@@ -71,7 +72,7 @@ impl AppError {
             },
             unchecked: kind == Kind::Unread,
             liftable: false,
-            rescuable: false,
+            place: None,
             msg: msg.into(),
             unnamed: None,
         }
@@ -119,14 +120,16 @@ impl AppError {
         AppError { liftable, ..self }
     }
 
-    /// The same failure of a file; @elsewhere: the rescue place reads it in another way. It gives something
-    /// of it if that is damaged or behind a bad place, not if its disk is gone or locked.
-    pub fn with_rescuable(self, elsewhere: bool) -> AppError {
+    /// The same failure of a file, with its [`Self::place`].
+    pub fn with_place(self, place: Option<u64>) -> AppError {
+        AppError { place, ..self }
+    }
+
+    /// Whether the rescue place may give something of the file: that is damaged or behind a bad place, its disk
+    /// not gone or locked.
+    pub fn rescuable(&self) -> bool {
         let lost = matches!(self.kind, Kind::Damaged | Kind::Unread) || self.cause == Cause::Medium;
-        AppError {
-            rescuable: elsewhere && lost,
-            ..self
-        }
+        self.place.is_some() && lost
     }
 
     /// What it was, without the names of files.
@@ -301,11 +304,10 @@ mod tests {
             (of(Kind::KeyNeeded), false),
             (of(Kind::Gone), false),
             (of(Kind::Damaged).gone(), false),
-            (medium.with_rescuable(true).gone(), false),
+            (medium.with_place(Some(1)).gone(), false),
         ] {
-            assert!(!e.rescuable, "{e}");
-            assert_eq!(e.clone().with_rescuable(true).rescuable, is, "{e}");
-            assert!(!e.with_rescuable(false).rescuable);
+            assert!(!e.rescuable(), "{e}: the place does not have it");
+            assert_eq!(e.with_place(Some(1)).rescuable(), is);
         }
     }
 

@@ -112,6 +112,8 @@ pub const ROOT_RESCUE: &str = "Damaged files, gaps filled with zeroes";
 pub const RESCUE_ONLY: &str = "Only files known to be damaged or not verified are shown here.";
 pub const RESCUE_CHECK: &str = "Parts of a file named incomplete may be missing, replaced by zeroes or old: \
     check each file.";
+/// After them, if the device or the time did not allow it: such a file is called incomplete.
+pub const RESCUE_NOT_ALL: &str = "Not all files could be checked in time.";
 
 /// The button to the rescue of a disk's damaged files.
 pub const RESCUE: &str = "Rescue damaged files";
@@ -136,6 +138,11 @@ pub fn rescue_is_on(name: &str, all: bool) -> String {
     } else {
         format!("{on} It has the files known to be damaged or not verified.")
     }
+}
+
+/// The disk @name where another one has the same name.
+pub fn with_place(name: &str, place: &str) -> String {
+    format!("{name} ({place})")
 }
 
 /// The button that @does something with the disk @name, where there are several.
@@ -183,11 +190,12 @@ pub const IS_UNCHECKED: &str = "cannot be verified, parts may be missing: it doe
 pub const IS_NOT_READ: &str = "not completely read";
 pub const MAY_MISS_ENTRIES: &str = "may miss entries";
 
-/// Of a file that was rescued; @more: at least so many bytes.
+/// Of a file that was rescued; @more: at least so many bytes, so with none nothing is known of them.
 pub fn missing(what: &str, bytes: u64, more: bool) -> String {
     let least = if more { "at least " } else { "" };
     match bytes {
-        0 if !more => format!("{what}, no missing part was found"),
+        0 if more => format!("{what}, copied: how much of it is missing cannot be told"),
+        0 => format!("{what}, no missing part was found"),
         1 => format!("{what}, {least}1 byte missing"),
         _ => format!("{what}, {least}{bytes} bytes missing"),
     }
@@ -208,7 +216,8 @@ pub const NOT_SAVED: &str = "The settings could not be saved. They last until th
 /// button to that warning.
 pub const REFUSED: &str = "A file that cannot be verified was not opened, or not read to its end.";
 /// The same of a file that is damaged or could not be read.
-pub const REFUSED_NOT_WHOLE: &str = "A damaged file was not opened, or not read to its end.";
+pub const REFUSED_NOT_WHOLE: &str =
+    "A file that is damaged or could not be read was not opened, or not read to its end.";
 pub const ABOUT_REFUSED: &str = "What this means";
 
 /// After why a file was refused, if this app has a warning about it, for the app that asked for it. The name is the one under
@@ -275,16 +284,17 @@ pub const UNCHECKED_IS: &str = "Part of the disk's index is damaged or could not
     missing, and bcachefs can't tell whether they are. That is why it does not open, even if files that can't be \
     verified are allowed.";
 pub const CLOSE: &str = "Close";
-/// In place of [`UNCHECKED_IS`] if a disk can have the rescue: its button is below.
+/// In place of [`UNCHECKED_IS`] if the file's disk can have the rescue: its button is below.
 pub const UNCHECKED_RESCUE: &str = "Part of the disk's index is damaged or could not be read. Parts of this file may \
-    be missing, and bcachefs can't tell whether they are. You can still get what can be read of it.";
+    be missing, and bcachefs can't tell whether they are. You may still get a part of it.";
 
 /// The warning about a file that is damaged or could not be read, with [`CLOSE`].
 pub const NOT_WHOLE: &str = "This file is damaged or could not be read.";
-pub const NOT_WHOLE_IS: &str = "The app that opened it got an error, not wrong data.";
-/// The same if a disk can have the rescue.
-pub const NOT_WHOLE_RESCUE: &str = "The app that opened it got an error, not wrong data. You can still get what \
-    can be read of it.";
+pub const NOT_WHOLE_IS: &str = "The app that opened it got an error. It may have kept a part of the file: do not \
+    use that copy.";
+/// The same if its disk can have the rescue.
+pub const NOT_WHOLE_RESCUE: &str = "The app that opened it got an error. It may have kept a part of the file: do \
+    not use that copy. You may still get a part of it.";
 
 #[cfg(test)]
 mod tests {
@@ -294,6 +304,11 @@ mod tests {
     fn what_is_missing_is_said_with_at_least_if_there_may_be_more() {
         for (bytes, more, is) in [
             (0, false, "damaged, no missing part was found"),
+            (
+                0,
+                true,
+                "damaged, copied: how much of it is missing cannot be told",
+            ),
             (1, false, "damaged, 1 byte missing"),
             (1, true, "damaged, at least 1 byte missing"),
             (512, false, "damaged, 512 bytes missing"),

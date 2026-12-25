@@ -484,7 +484,8 @@ Withdrawn: it concerned tooling outside this repository.
   is an error there too. A listing there judges each file, for at most 10 s, then the rest is called `incomplete`, sound ones too. The damage test took about 45 microseconds a file on the dev container; how long it takes
   in a large folder of a real disk is not measured, nor one of a file with very many hard links. That a leaf of the extents which left the memory comes
   back with a part missing while a file is copied has a unit test only, as no test can make the engine forget a node. A file whose own name
-  already has such a number and word in it can still have the name of another one. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
+  already has such a number and word in it can still have the name of another one. The number is given by a listing: asked for by its id before the
+  first one, such a file has the name without it, and another one afterwards. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
   from the next listing on.
 - **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`) can give
   out a wrong file, as it says itself. Two kinds have no sign of their own: a part that was overwritten in the same size, if the newer extent
@@ -524,8 +525,9 @@ Withdrawn: it concerned tooling outside this repository.
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
 - **The rescue of damaged files on our screens** (plan-damage D8), never seen on a device: whether the Files app opens at the place, and
-  whether it has it in its side menu at once after the press. The warnings about a refused file do not say which file or disk it is, so with several
-  disks that can be rescued there is a button for each. "Show all files" is kept for one open of the disk, until Android ends the process or our
+  whether it has it in its side menu at once after the press. The warnings about a refused file do not say which file it is, and offer the rescue of its
+  disk alone; of two files of one kind refused one after the other only the newer one's waits behind the line on the first screen. A damaged
+  file whose inode is lost brings no warning, as the rescue place does not have it: it is in the disk's list and count. "Show all files" is kept for one open of the disk, until Android ends the process or our
   screen is made anew.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
   ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified

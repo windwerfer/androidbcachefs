@@ -192,18 +192,27 @@ pub struct Refusals {
     pub unchecked: u64,
     /// Of files that are damaged or could not be read ([`AppError::rescuable`]).
     pub damaged: u64,
+    /// The [`AppError::place`] of the last one of @unchecked.
+    pub unchecked_on: Option<u64>,
+    /// That of the last one of @damaged.
+    pub damaged_on: Option<u64>,
 }
 
 impl Refusals {
     /// @e counted, if it is such a refusal; whether it is.
     pub fn count(&mut self, e: &AppError) -> bool {
-        let of = match e.kind {
-            Kind::Unverified if e.unchecked => &mut self.unchecked,
-            Kind::Unverified if e.liftable => &mut self.unverified,
-            _ if e.rescuable => &mut self.damaged,
+        match e.kind {
+            Kind::Unverified if e.unchecked => {
+                self.unchecked += 1;
+                self.unchecked_on = e.place;
+            }
+            Kind::Unverified if e.liftable => self.unverified += 1,
+            _ if e.rescuable() => {
+                self.damaged += 1;
+                self.damaged_on = e.place;
+            }
             _ => return false,
-        };
-        *of += 1;
+        }
         true
     }
 }

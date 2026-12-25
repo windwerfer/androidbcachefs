@@ -2598,6 +2598,8 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
         shown.list(&root_id).unwrap();
         let e = api::open(file_id.clone(), "r").unwrap_err();
         assert_eq!(e.kind, Kind::Damaged, "{what}: {e}");
+        let offers = e.rescuable() || e.msg.ends_with(texts::APP_TELLS_MORE);
+        assert!(!offers, "{what}: the rescue place does not have it: {e}");
         let lost = (What::File, Kind::Damaged, at("/random-1m.bin"));
         assert!(list().contains(&lost), "{what}: {:?}", list());
         shown.close();
@@ -2921,7 +2923,10 @@ fn check_rescue_by_hand(image: &Path, patches: Vec<Patch>, file: &str) {
     let mut app = ByHand::new();
     assert!(!app.text().contains(texts::NOT_WHOLE_IS));
     let e = shown.read(file).unwrap_err();
-    assert!(e.rescuable && e.msg.ends_with(texts::APP_TELLS_MORE), "{e}");
+    assert!(
+        e.rescuable() && e.msg.ends_with(texts::APP_TELLS_MORE),
+        "{e}"
+    );
     let text = app.text();
     assert!(text.contains(texts::NOT_WHOLE_RESCUE), "{text}");
     let on = || api::snapshot().rescues[0].on;
@@ -3087,11 +3092,17 @@ fn check_rescued(
         (sectors.range(..end / SECTOR).count() * SECTOR) as u64
     };
     let bytes = lost_until(want.len());
-    assert_eq!(missing, Missing { bytes, more: false });
+    let whole = Missing {
+        bytes,
+        more: false,
+        whole: true,
+    };
+    assert_eq!(missing, whole);
     let half = lost_until(if no_trace { want.len() } else { READ_SIZE });
     let at_least = (half > 0).then_some(Missing {
         bytes: half,
         more: true,
+        whole: false,
     });
     assert_eq!(after_half, at_least, "read to {READ_SIZE}");
     println!("damage: rescue: {missing:?}, from {first} to {last}, after a part {after_half:?}");
@@ -3352,8 +3363,8 @@ fn check_unwritten(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
     let got = shown.read(there).unwrap();
     let wrong = (0..want.len()).filter(|at| got[*at] != want[*at]).count();
     assert!(got.len() == want.len() && wrong > 0, "{wrong}");
-    let missing = shown.missing("/random-1m.bin");
-    assert!(missing.is_none_or(|missing| missing.more), "{missing:?}");
+    let missing = shown.missing("/random-1m.bin").expect("it was copied");
+    assert!(missing.whole && missing.more, "{missing:?}");
     let as_unverified = there.replace(":incomplete:", ":unverified:");
     assert_eq!(
         shown.read(&as_unverified).unwrap_err().kind,
@@ -3496,6 +3507,7 @@ fn refused_since(before: Refusals) -> Refusals {
         unverified: after.unverified - before.unverified,
         unchecked: after.unchecked - before.unchecked,
         damaged: after.damaged - before.damaged,
+        ..after
     }
 }
 

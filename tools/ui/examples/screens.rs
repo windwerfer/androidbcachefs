@@ -56,16 +56,20 @@ fn main() -> std::io::Result<()> {
             Way::Press(&[texts::SETTINGS, texts::REPORT_FULL, texts::READ]),
         ),
         ("warning", damaged.clone(), Way::Warn(Warning::Unverified)),
-        ("warning-unchecked", damaged, Way::Warn(Warning::Unchecked)),
+        (
+            "warning-unchecked",
+            damaged,
+            Way::Warn(Warning::Unchecked(None)),
+        ),
         (
             "warning-unchecked-rescue",
             rescue.clone(),
-            Way::Warn(Warning::Unchecked),
+            Way::Warn(Warning::Unchecked(Some(1))),
         ),
         (
             "warning-damaged",
             rescue.clone(),
-            Way::Warn(Warning::Damaged),
+            Way::Warn(Warning::Damaged(Some(1))),
         ),
         ("warning-rescue", rescue, Way::Press(&[texts::RESCUE])),
         ("rescue-on", rescue_on, first),

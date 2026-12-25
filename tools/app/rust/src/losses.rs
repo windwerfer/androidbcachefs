@@ -59,15 +59,18 @@ pub struct Missing {
     pub bytes: u64,
     /// At least so many: the file was not read to its end, or not all could be told.
     pub more: bool,
+    /// It was read to its end. Then @bytes can be 0 also with @more: nothing is known of them.
+    pub whole: bool,
 }
 
 impl Missing {
     /// What is known after @new, @old being known before: the larger number, also after a read with fewer gaps, as
-    /// the copy that somebody kept may be the earlier one. Of equal ones that of a whole read.
+    /// the copy that somebody kept may be the earlier one. Of equal ones that of a whole read,
+    /// and of two such the one that says less.
     fn known(old: Option<Missing>, new: Option<Missing>) -> Option<Missing> {
         old.into_iter()
             .chain(new)
-            .max_by_key(|missing| (missing.bytes, !missing.more))
+            .max_by_key(|missing| (missing.bytes, missing.whole, missing.more))
     }
 }
 
@@ -602,10 +605,24 @@ mod tests {
     #[test]
     fn a_rescued_file_with_gaps_comes_before_what_was_skipped_and_keeps_its_number() {
         let (mut lists, id) = one();
-        let missing = |bytes, more| Some(Missing { bytes, more });
+        let missing = |bytes, more| {
+            let whole = !more;
+            Some(Missing { bytes, more, whole })
+        };
+        // Read to its end, and still not all could be told.
+        let not_told = |bytes| {
+            Some(Missing {
+                bytes,
+                more: true,
+                whole: true,
+            })
+        };
         lists.add(id, entry(1, Kind::Damaged));
         lists.add(id, entry(2, Kind::Unverified));
         for (found, is) in [
+            (missing(0, false), missing(0, false)),
+            (not_told(0), not_told(0)),
+            (missing(0, false), not_told(0)),
             (missing(5, true), missing(5, true)),
             (missing(3, true), missing(5, true)),
             (None, missing(5, true)),
@@ -615,6 +632,8 @@ mod tests {
             (missing(9, true), missing(9, true)),
             (missing(0, false), missing(9, true)),
             (missing(12, false), missing(12, false)),
+            (not_told(12), not_told(12)),
+            (missing(12, false), not_told(12)),
         ] {
             let rescued = Entry {
                 missing: found,

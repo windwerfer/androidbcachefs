@@ -303,6 +303,8 @@ struct Open {
     /// The files that have their number in their name in the rescue place ([`alike`]), from the first listing on
     /// that needs it.
     numbered: HashSet<SubvolInum>,
+    /// The directories of which not every file could be judged at the last listing in the rescue place.
+    unjudged: HashSet<SubvolInum>,
     /// As of the last call; None before the end of the open.
     told: Option<Said>,
 }
@@ -940,6 +942,9 @@ impl Open {
         if unjudged > 0 {
             let line = format!("{}: {id}: {unjudged} files could not be judged", self.title);
             log(Priority::Warn, &line);
+            self.unjudged.insert(id.inum);
+        } else {
+            self.unjudged.remove(&id.inum);
         }
         let files = docs
             .iter()
@@ -1188,6 +1193,7 @@ impl Registry {
             incomplete: HashMap::new(),
             unreadable: HashSet::new(),
             numbered: HashSet::new(),
+            unjudged: HashSet::new(),
             told: None,
         };
         open.log_damage();
@@ -1323,6 +1329,9 @@ impl Registry {
                 parts.push(texts::RESCUE_ONLY.to_string());
             }
             parts.push(texts::RESCUE_CHECK.to_string());
+            if open.unjudged.contains(&dir) {
+                parts.push(texts::RESCUE_NOT_ALL.to_string());
+            }
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -1456,6 +1465,7 @@ impl Registry {
     pub fn open_document(&mut self, id: &str, unverified_too: bool) -> Result<Opened> {
         let named = RescueId::parse(id).map(|id| id.named);
         let mut asked = None;
+        let mut place = None;
         let opened = self.on(id, |open, inum| {
             if named == Some(Named::Folder) {
                 return Err(AppError::new(Kind::NotFound, format!("{id}: not a file")));
@@ -1463,6 +1473,10 @@ impl Registry {
             let judged = open.vol()?.errors();
             let shown = open.shown(inum);
             let may_be_file = open.may_be_file(inum, &shown);
+            // Without its inode the rescue place does not have it either.
+            if matches!(shown, Ok(Some(_))) && may_be_file && named != Some(Named::Incomplete) {
+                place = Some(open.serial);
+            }
             let opened = match named {
                 None => open.trusted_file(inum, shown, unverified_too),
                 Some(named) => open.rescued_file(inum, shown, named),
@@ -1502,11 +1516,10 @@ impl Registry {
                 size,
             ))
         });
-        let elsewhere = asked.is_some() && named != Some(Named::Incomplete);
         if let Some((list, file, path, doubted)) = asked {
             self.doubted(list, file, path, opened.as_ref().err().unwrap_or(&doubted));
         }
-        let (opened, rescued, size) = opened.map_err(|e| e.with_rescuable(elsewhere))?;
+        let (opened, rescued, size) = opened.map_err(|e| e.with_place(place))?;
         self.last_handle += 1;
         let handle = self.last_handle;
         self.handles.insert(handle, opened);
@@ -1568,9 +1581,8 @@ impl Registry {
             let loss = Loss::new(What::File, h.file, h.path, e);
             lists_of(&self.lists).add(h.list, loss);
         }
-        let elsewhere = h.named != Some(Named::Incomplete);
-        read.map(|(buf, _)| buf)
-            .map_err(|e| e.with_rescuable(elsewhere))
+        let place = (h.named != Some(Named::Incomplete)).then_some(h.serial);
+        read.map(|(buf, _)| buf).map_err(|e| e.with_place(place))
     }
 
     /// The volume that @handle, which is @h, was opened on, if it is still open.
@@ -1931,6 +1943,7 @@ mod tests {
             incomplete: HashMap::new(),
             unreadable: HashSet::new(),
             numbered: HashSet::new(),
+            unjudged: HashSet::new(),
             told: None,
         };
         let id = open.doc_id(ROOT);
@@ -2267,7 +2280,7 @@ mod tests {
 
     #[test]
     fn a_rescue_switched_off_after_a_listing_does_not_take_back_its_warning() {
-        let (r, _, _) = one_volume(false);
+        let (mut r, _, _) = one_volume(false);
         let id = RescueId {
             uuid: [7; 16],
             choice: Rescue::default().choice,
@@ -2276,6 +2289,11 @@ mod tests {
         };
         let warning = r.warning(&id.to_string());
         assert_eq!(warning.as_deref(), Some(texts::RESCUE_CHECK));
+        // That not every name was checked is said there, not of the normal folder.
+        r.volumes[0].unjudged.insert(ROOT);
+        let both = format!("{} {}", texts::RESCUE_CHECK, texts::RESCUE_NOT_ALL);
+        assert_eq!(r.warning(&id.to_string()), Some(both));
+        assert_eq!(r.warning(&r.volumes[0].doc_id(ROOT)), None);
     }
 
     #[test]

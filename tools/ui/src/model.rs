@@ -133,12 +133,24 @@ pub enum Form {
 pub enum Warning {
     /// It cannot be verified, and opens if the user allows such files.
     Unverified,
-    /// Not all of it could be checked, so that it does not open then either.
-    Unchecked,
-    /// It is damaged or could not be read whole.
-    Damaged,
+    /// Not all of it could be checked, so that it does not open then either. With the [`Rescue::open`] of its
+    /// disk, if the rescue there may have it.
+    Unchecked(Option<u64>),
+    /// It is damaged or could not be read whole. With the same number.
+    Damaged(Option<u64>),
     /// What a rescued file is, before the rescue of the disk with this [`Rescue::open`] is on.
     Rescue(u64),
+}
+
+impl Warning {
+    /// The number of the disk that it leads to.
+    pub(crate) fn open(self) -> Option<u64> {
+        match self {
+            Warning::Unverified => None,
+            Warning::Unchecked(open) | Warning::Damaged(open) => open,
+            Warning::Rescue(open) => Some(open),
+        }
+    }
 }
 
 /// What the user asked for.

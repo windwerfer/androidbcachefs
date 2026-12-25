@@ -8,7 +8,7 @@ use egui::Ui;
 
 use crate::look::GAP;
 use crate::parts::{button, button_if, text, title};
-use crate::{Action, Rescue, Shown, Warning, texts};
+use crate::{Action, Disk, Rescue, Shown, Warning, texts};
 
 /// So many seconds a warning is on the screen before it can be answered with what has an effect: a tap
 /// meant for what was there before must not do that.
@@ -29,34 +29,33 @@ pub(crate) fn draw(
     number: u64,
     age: f64,
 ) -> Option<Answer> {
-    let can_rescue = rescues(shown).next().is_some();
+    let offer = which.open().and_then(|open| offer_of(shown, open));
     match which {
         Warning::Unverified => {
             words(ui, texts::WARNING, texts::WARNING_IS);
             let allow = Action::SetUnverifiedToo(true);
             guarded(ui, texts::OPEN_ANYWAY, number, age, allow)
         }
-        Warning::Unchecked => {
-            let is = if can_rescue {
-                texts::UNCHECKED_RESCUE
-            } else {
-                texts::UNCHECKED_IS
+        Warning::Unchecked(_) => {
+            let is = match offer {
+                Some(_) => texts::UNCHECKED_RESCUE,
+                None => texts::UNCHECKED_IS,
             };
             words(ui, texts::WARNING, is);
-            offers(ui, shown, number)
+            leave(ui, shown, offer, number)
         }
-        Warning::Damaged => {
-            let is = if can_rescue {
-                texts::NOT_WHOLE_RESCUE
-            } else {
-                texts::NOT_WHOLE_IS
+        Warning::Damaged(_) => {
+            let is = match offer {
+                Some(_) => texts::NOT_WHOLE_RESCUE,
+                None => texts::NOT_WHOLE_IS,
             };
             words(ui, texts::NOT_WHOLE, is);
-            offers(ui, shown, number)
+            leave(ui, shown, offer, number)
         }
-        Warning::Rescue(open) => match rescues(shown).find(|(_, rescue)| rescue.open == open) {
-            Some((name, rescue)) => {
-                words(ui, &texts::rescue_of(name), texts::RESCUE_IS);
+        Warning::Rescue(open) => match offer {
+            Some((disk, rescue)) => {
+                let name = texts::rescue_of(&called(shown, disk));
+                words(ui, &name, texts::RESCUE_IS);
                 let start = Action::StartRescue {
                     open,
                     root: rescue.root.clone(),
@@ -99,25 +98,47 @@ fn close(ui: &mut Ui, number: u64) -> Option<Answer> {
     pressed.then_some(Answer::Do(Action::CloseWarning))
 }
 
-/// The disks that can have the rescue, by name.
-fn rescues(shown: &Shown) -> impl Iterator<Item = (&str, &Rescue)> {
-    let disks = shown.disks.iter();
-    disks.filter_map(|disk| Some((disk.name.as_str(), disk.rescue.as_ref()?)))
+/// The disk whose open has the number @open, if it can have the rescue.
+fn offer_of(shown: &Shown, open: u64) -> Option<(&Disk, &Rescue)> {
+    let mut offers = shown
+        .disks
+        .iter()
+        .filter_map(|disk| Some((disk, disk.rescue.as_ref()?)));
+    offers.find(|(_, rescue)| rescue.open == open)
 }
 
-/// A button to the rescue of each disk that can have it, as nobody knows here which one the file is on; by
-/// name if there are several. And one that changes nothing.
-fn offers(ui: &mut Ui, shown: &Shown, number: u64) -> Option<Answer> {
-    let several = rescues(shown).count() > 1;
+/// The disks whose files can be reached: the others are only still listed.
+fn reached(shown: &Shown) -> impl Iterator<Item = &Disk> {
+    shown.disks.iter().filter(|disk| disk.root.is_some())
+}
+
+/// The name of @disk, with its place if another one has the same name.
+fn called(shown: &Shown, disk: &Disk) -> String {
+    let same = reached(shown).filter(|other| other.name == disk.name);
+    if same.count() > 1 {
+        texts::with_place(&disk.name, &disk.place)
+    } else {
+        disk.name.clone()
+    }
+}
+
+/// A button to the rescue of the file's disk, if there is an @offer; it names the disk where there are
+/// several. And one that changes nothing.
+fn leave(
+    ui: &mut Ui,
+    shown: &Shown,
+    offer: Option<(&Disk, &Rescue)>,
+    number: u64,
+) -> Option<Answer> {
     let mut answer = None;
-    for (name, rescue) in rescues(shown) {
+    if let Some((disk, rescue)) = offer {
         let does = if rescue.on.is_some() {
             texts::SHOW_RESCUED
         } else {
             texts::RESCUE
         };
-        let label = if several {
-            texts::of_disk(does, name)
+        let label = if reached(shown).count() > 1 {
+            texts::of_disk(does, &called(shown, disk))
         } else {
             does.to_string()
         };

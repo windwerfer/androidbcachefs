@@ -18,16 +18,19 @@ pub(crate) enum Pressed {
     Warning(Warning),
 }
 
-/// @later: a warning that waits.
-pub(crate) fn draw(ui: &mut Ui, shown: &Shown, later: Option<Warning>) -> Option<Pressed> {
+/// @later: the warnings that wait.
+pub(crate) fn draw(ui: &mut Ui, shown: &Shown, later: &[Warning]) -> Option<Pressed> {
     if let Some(why) = &shown.stopped {
         card(ui, |ui| text(ui, why.as_str()));
         ui.add_space(GAP);
     }
     unsaved(ui, shown.unsaved);
-    let mut pressed = later
-        .filter(|which| refused(ui, *which))
-        .map(Pressed::Warning);
+    let mut pressed = None;
+    for which in to_tell(later) {
+        if refused(ui, which) {
+            pressed = Some(Pressed::Warning(which));
+        }
+    }
     for device in &shown.opening {
         card(ui, |ui| text(ui, texts::opening(device)));
         ui.add_space(GAP);
@@ -50,11 +53,21 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown, later: Option<Warning>) -> Option
     pressed
 }
 
+/// Those of @later with a line of their own: of the two about files that cannot be verified, which have the
+/// same line, the one with something to decide.
+fn to_tell(later: &[Warning]) -> impl Iterator<Item = Warning> {
+    let first = |is: fn(&Warning) -> bool| later.iter().copied().find(is);
+    let unverified = first(|which| *which == Warning::Unverified)
+        .or_else(|| first(|which| matches!(which, Warning::Unchecked(_))));
+    let damaged = first(|which| matches!(which, Warning::Damaged(_)));
+    unverified.into_iter().chain(damaged)
+}
+
 /// That a file was refused, with a button to the warning @which; whether it was pressed.
 fn refused(ui: &mut Ui, which: Warning) -> bool {
     let is = match which {
-        Warning::Unverified | Warning::Unchecked => texts::REFUSED,
-        Warning::Damaged | Warning::Rescue(_) => texts::REFUSED_NOT_WHOLE,
+        Warning::Unverified | Warning::Unchecked(_) => texts::REFUSED,
+        Warning::Damaged(_) | Warning::Rescue(_) => texts::REFUSED_NOT_WHOLE,
     };
     let told = Line {
         weight: Weight::Attention,
@@ -62,7 +75,7 @@ fn refused(ui: &mut Ui, which: Warning) -> bool {
     };
     let pressed = card(ui, |ui| {
         line(ui, &told);
-        button(ui, texts::ABOUT_REFUSED, texts::ABOUT_REFUSED)
+        button(ui, (texts::ABOUT_REFUSED, is), texts::ABOUT_REFUSED)
     });
     ui.add_space(GAP);
     pressed
