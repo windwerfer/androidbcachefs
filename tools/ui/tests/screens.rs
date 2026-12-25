@@ -350,7 +350,7 @@ fn the_warning_is_answered_once_and_gives_the_screen_back() {
         on_every_device(&state("damage-found"), false, |mut test, at| {
             test.press(texts::SETTINGS);
             test.screens.warn_unverified();
-            assert_eq!(test.press(button), [answer.clone()], "{at}");
+            assert_eq!(test.press(button), std::slice::from_ref(&answer), "{at}");
             let frame = test.settle();
             assert!(
                 frame.control(texts::UNVERIFIED_TOO).is_some(),
