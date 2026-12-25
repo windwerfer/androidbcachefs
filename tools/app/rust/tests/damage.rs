@@ -187,6 +187,8 @@ struct Overlay {
     reads: Arc<Mutex<Vec<u64>>>,
     gone_after: Option<usize>,
     gone: AtomicBool,
+    /// What each read fails with, as long as it is there.
+    failing: Arc<Mutex<Option<SourceError>>>,
 }
 
 impl BlockSource for Overlay {
@@ -209,6 +211,9 @@ impl BlockSource for Overlay {
         }
         if self.gone.load(Ordering::Relaxed) {
             return Err(SourceError::Gone);
+        }
+        if let Some(e) = &*self.failing.lock().unwrap() {
+            return Err(e.clone());
         }
         let range = offset..offset + buf.len() as u64;
         let bad = self.faults.bad.iter().any(|at| range.contains(at));
@@ -467,6 +472,17 @@ fn overlay(
     gone_after: Option<usize>,
     reads: &Arc<Mutex<Vec<u64>>>,
 ) -> NamedSource {
+    failing_overlay(image, faults, gone_after, reads, &Arc::default())
+}
+
+/// As [`overlay`], and each read fails with what is in @failing.
+fn failing_overlay(
+    image: &Path,
+    faults: Faults,
+    gone_after: Option<usize>,
+    reads: &Arc<Mutex<Vec<u64>>>,
+    failing: &Arc<Mutex<Option<SourceError>>>,
+) -> NamedSource {
     let source = Overlay {
         image: FileSource::open(image).unwrap(),
         faults,
@@ -474,6 +490,7 @@ fn overlay(
         reads: Arc::clone(reads),
         gone_after,
         gone: AtomicBool::new(false),
+        failing: Arc::clone(failing),
     };
     NamedSource {
         name: CString::new("damage.img").unwrap(),
@@ -2968,8 +2985,11 @@ fn check_rescue(small: &[(PathBuf, Vec<u64>)]) {
         let wrong = vec![(data, vec![bytes[data as usize] ^ 1])];
         let lost = Some(extents_lost(&bytes, &nodes, inum)).filter(|lost| !lost.is_empty());
         let gone = extent_gone(&bytes, &nodes, inum);
-        for patches in [wrong.clone()].into_iter().chain(gone).chain(lost) {
-            check_rescued(image, patches, (&file, &want), (&hello, &hello_want), ON);
+        let gone = gone.map(|patches| (patches, true));
+        let lost = lost.map(|patches| (patches, false));
+        for (patches, no_trace) in [(wrong.clone(), false)].into_iter().chain(gone).chain(lost) {
+            let hello = (&*hello, &*hello_want);
+            check_rescued(image, patches, no_trace, (&file, &want), hello, ON);
         }
 
         // Only not verified: as it was written, under a name that says so.
@@ -2982,6 +3002,8 @@ fn check_rescue(small: &[(PathBuf, Vec<u64>)]) {
         assert!(shown.read(there).unwrap() == want);
         let hello_there = &files["hello.unverified.txt"];
         assert!(shown.read(hello_there).unwrap() == hello_want);
+        let link = &files["link-to-hello.unverified"];
+        assert!(link != hello_there && shown.read(link).unwrap() == hello_want);
         assert_eq!(shown.read(&file).unwrap_err().kind, Kind::Unverified);
         marks.assert_met(&shown);
         shown.close();
@@ -2992,17 +3014,31 @@ fn check_rescue(small: &[(PathBuf, Vec<u64>)]) {
     println!("damage: rescue: ok: {} images", small.len());
 }
 
-/// The file @file of @image, damaged by @patches, in the rescue place, and the sound one @hello.
+/// What random-1m.bin, the inode @inum, is called in the rescue place of @image: with its number if the image has
+/// a file with the name that it would get.
+fn incomplete_name(image: &Path, inum: u64) -> String {
+    const NAME: &str = "random-1m.bin.incomplete";
+    if image.parent().unwrap().join("tree").join(NAME).exists() {
+        format!("random-1m.bin.{inum}.incomplete")
+    } else {
+        NAME.into()
+    }
+}
+
+/// The file @file of @image, damaged by @patches, in the rescue place, and the sound one @hello. With @no_trace
+/// nothing says where the missing bytes are, else the read that comes to them.
 fn check_rescued(
     image: &Path,
     patches: Vec<Patch>,
+    no_trace: bool,
     (file, want): (&str, &[u8]),
     (hello, hello_want): (&str, &[u8]),
     on: Option<Rescue>,
 ) {
     const PATH: &str = "/random-1m.bin";
-    const NAME: &str = "random-1m.bin.incomplete";
     let shown = open_own(image, patches, Vec::new());
+    let name_there = incomplete_name(image, shown.inum("random-1m.bin"));
+    let name_there = name_there.as_str();
     shown.list(&shown.top()).unwrap();
     assert_eq!(shown.read(file).unwrap_err().kind, Kind::Damaged);
     assert_eq!(shown.missing(PATH), None);
@@ -3024,7 +3060,8 @@ fn check_rescued(
     assert!(warning.contains(texts::RESCUE_ONLY), "{warning}");
     let files = shown.rescue_files();
     assert!(!files.contains_key("hello.txt"), "{files:?}");
-    let there = &files[NAME];
+    assert!(files.keys().all(|name| name == name_there), "{files:?}");
+    let there = &files[name_there];
     let is_child = |parent: &str, id: &str| api::is_child(parent.into(), id.into()).unwrap();
     assert!(is_child(&top, there) && is_child(&shown.top(), file));
     assert!(!is_child(&top, file) && !is_child(&shown.top(), there));
@@ -3034,9 +3071,7 @@ fn check_rescued(
     assert_eq!(half.size, want.len() as u64);
     api::read(half.handle, 0, READ_SIZE).unwrap();
     api::release(half.handle).unwrap();
-    if let Some(missing) = shown.missing(PATH) {
-        assert!(missing.more, "{missing:?}");
-    }
+    let after_half = shown.missing(PATH);
     let got = shown.read(there).unwrap();
     assert_eq!(got.len(), want.len());
     let differ = || (0..want.len()).filter(|at| got[*at] != want[*at]);
@@ -3046,23 +3081,46 @@ fn check_rescued(
     );
     let missing = shown.missing(PATH).expect("a number");
     let (first, last) = (differ().next().unwrap(), differ().last().unwrap());
-    let nr = differ().count() as u64;
-    assert!(!missing.more && missing.bytes >= nr, "{missing:?}, {nr}");
-    println!("damage: rescue: {missing:?}, {nr} bytes differ from {first} to {last}");
+    // What is lost is lost by the sector, and no sector of the file is zeroes.
+    let lost_until = |end: usize| {
+        let sectors: BTreeSet<usize> = differ().map(|at| at / SECTOR).collect();
+        (sectors.range(..end / SECTOR).count() * SECTOR) as u64
+    };
+    let bytes = lost_until(want.len());
+    assert_eq!(missing, Missing { bytes, more: false });
+    let half = lost_until(if no_trace { want.len() } else { READ_SIZE });
+    let at_least = (half > 0).then_some(Missing {
+        bytes: half,
+        more: true,
+    });
+    assert_eq!(after_half, at_least, "read to {READ_SIZE}");
+    println!("damage: rescue: {missing:?}, from {first} to {last}, after a part {after_half:?}");
     let name = |id: &str| api::document(id.into(), Some(vec!["_display_name".into()]));
-    assert!(matches!(&name(there).unwrap().rows[0][0], Value::Str(s) if s == NAME));
+    assert!(matches!(&name(there).unwrap().rows[0][0], Value::Str(s) if s == name_there));
 
     // The normal place refuses it as before, and an id says how a file is given out.
     assert_eq!(shown.read(file).unwrap_err().kind, Kind::Damaged);
-    let as_whole = there.replace(":incomplete:", ":whole:");
-    assert_eq!(shown.read(&as_whole).unwrap_err().kind, Kind::Damaged);
+    for (named, kind) in [
+        ("whole", Kind::Damaged),
+        ("unverified", Kind::Damaged),
+        ("folder", Kind::NotFound),
+    ] {
+        let id = there.replace(":incomplete:", &format!(":{named}:"));
+        assert_eq!(shown.read(&id).unwrap_err().kind, kind, "{named}");
+    }
 
     shown.set_rescue(on.map(|rescue| Rescue {
         all: true,
         ..rescue
     }));
     let files = shown.rescue_files();
-    assert!(files.contains_key(NAME) && !files.contains_key("random-1m.bin"));
+    assert!(files.contains_key(name_there) && !files.contains_key("random-1m.bin"));
+    if let Some(other) = files
+        .get("random-1m.bin.incomplete")
+        .filter(|id| *id != there)
+    {
+        assert_eq!(shown.read(other).unwrap(), b"a file of its own\n");
+    }
     assert!(shown.read(&files["hello.txt"]).unwrap() == hello_want);
     assert!(shown.read(hello).unwrap() == hello_want);
 
@@ -3083,8 +3141,8 @@ fn check_rescued(
     again.close();
 }
 
-/// The device pulled while the file @file, whose data @wrong makes wrong, is read in the rescue place: an
-/// error, not zeroes, and nothing more is missing.
+/// The device does not answer, refuses, and is pulled, while the file @file, whose data @wrong makes wrong, is
+/// read in the rescue place: an error, not zeroes, and nothing more is missing.
 fn check_rescue_unplugged(image: &Path, wrong: Vec<Patch>, file: &str, on: Option<Rescue>) {
     // More reads than there are; the test adds the rest when it pulls the device.
     const LAST_READ: usize = 1 << 16;
@@ -3092,18 +3150,33 @@ fn check_rescue_unplugged(image: &Path, wrong: Vec<Patch>, file: &str, on: Optio
         patches: wrong,
         ..Faults::default()
     };
-    let reads = Arc::default();
-    let dev = overlay(image, with_own_list(image, faults), Some(LAST_READ), &reads);
+    let (reads, failing) = (Arc::default(), Arc::default());
+    let faults = with_own_list(image, faults);
+    let dev = failing_overlay(image, faults, Some(LAST_READ), &reads, &failing);
     let root = api::open_source(dev, "shown".into()).unwrap();
     let shown = Shown { root, reads };
-    shown.list(&shown.top()).unwrap();
+    let name = incomplete_name(image, shown.inum("random-1m.bin"));
     assert_eq!(shown.read(file).unwrap_err().kind, Kind::Damaged);
     shown.set_rescue(on);
-    let there = &shown.rescue_files()["random-1m.bin.incomplete"];
+    let there = &shown.rescue_files()[&name];
     let opened = api::open(there.clone(), "r").unwrap();
     api::read(opened.handle, 0, READ_SIZE).unwrap();
     let before = shown.missing("/random-1m.bin");
     assert!(before.is_some_and(|missing| missing.more), "{before:?}");
+    // Nothing is known to be lost of what the device does not give now, and it can be read afterwards.
+    for (e, kind) in [
+        (SourceError::Timeout, Kind::Timeout),
+        (SourceError::Refused, Kind::Refused),
+    ] {
+        *failing.lock().unwrap() = Some(e);
+        let e = api::read(opened.handle, 4 * READ_SIZE as u64, READ_SIZE).unwrap_err();
+        assert_eq!(e.kind, kind, "{e}");
+        *failing.lock().unwrap() = None;
+        assert_eq!(shown.missing("/random-1m.bin"), before, "{kind:?}");
+    }
+    let again = api::read(opened.handle, 4 * READ_SIZE as u64, READ_SIZE).unwrap();
+    assert_eq!(again.len(), READ_SIZE);
+    let before = shown.missing("/random-1m.bin");
     let mut done = shown.reads.lock().unwrap();
     assert!(done.len() < LAST_READ);
     done.resize(LAST_READ, 0);
@@ -3266,6 +3339,61 @@ fn check_unwritten(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
         shown.close();
     }
     println!("damage: an extent flipped to not written: ok: refused, with the option too");
+
+    // In the rescue place it is no file that only cannot be verified, and no number is told as the whole.
+    let shown = marks.open(image, Vec::new(), Vec::new());
+    assert_unchecked(&shown, &file, "an extent not written");
+    shown.set_rescue(Some(Rescue::default()));
+    let files = shown.rescue_files();
+    assert!(!files.contains_key("random-1m.unverified.bin"), "{files:?}");
+    assert!(shown.read(&files["hello.unverified.txt"]).unwrap() == hello_want);
+    let there = &files["random-1m.bin.incomplete"];
+    let want = std::fs::read(tree.join(FILE)).unwrap();
+    let got = shown.read(there).unwrap();
+    let wrong = (0..want.len()).filter(|at| got[*at] != want[*at]).count();
+    assert!(got.len() == want.len() && wrong > 0, "{wrong}");
+    let missing = shown.missing("/random-1m.bin");
+    assert!(missing.is_none_or(|missing| missing.more), "{missing:?}");
+    let as_unverified = there.replace(":incomplete:", ":unverified:");
+    assert_eq!(
+        shown.read(&as_unverified).unwrap_err().kind,
+        Kind::Unverified
+    );
+    shown.close();
+    println!(
+        "damage: the same in the rescue place: ok: incomplete, {wrong} bytes wrong, {missing:?}"
+    );
+}
+
+/// In the many image @image a file with two names in two folders, which cannot be verified, in the rescue place;
+/// and how long the listing of the folder with all the others takes there.
+fn check_rescue_many(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FILE: &str = "file-00000";
+    const FOLDERS: [&str; 2] = ["nested", "many"];
+    let marks = Marks::all(bytes, nodes, Btree::inodes);
+    let shown = marks.open(image, Vec::new(), Vec::new());
+    let [one, other] = FOLDERS.map(|folder| shown.id(&format!("{folder}/{FILE}")));
+    assert_eq!(one, other, "one file");
+    assert_eq!(shown.read(&one).unwrap_err().kind, Kind::Unverified);
+    shown.set_rescue(Some(Rescue::default()));
+    let top = shown.list(&shown.rescue_top()).unwrap();
+    for folder in FOLDERS {
+        let (_, id, _) = top.iter().find(|row| row.0 == folder).expect("a folder");
+        let begin = Instant::now();
+        let rows = shown.list(id).unwrap();
+        let took = begin.elapsed();
+        let careful = rows.iter().filter(|row| row.0.ends_with(".incomplete"));
+        let (all, careful) = (rows.len(), careful.count());
+        println!("damage: rescue: {folder}: {all} rows in {took:?}, {careful} not judged in time");
+        // The first names are judged, however slow the computer is.
+        let judged = |row: &&Row| row.0.starts_with(FILE) && row.0.ends_with(".unverified");
+        if folder == "nested" {
+            let (_, id, _) = rows.iter().find(judged).expect("the file");
+            assert_eq!(shown.read(id).unwrap(), b"file 0\n");
+        }
+    }
+    marks.assert_met(&shown);
+    shown.close();
 }
 
 /// A file of the smoke image whose inode says that its sector sum is not kept up, with the option "Open
@@ -3901,6 +4029,7 @@ fn main() -> ExitCode {
     check_kept_id(&many, &many_bytes, &many_nodes);
     check_gap(&many, &many_bytes, &many_nodes);
     check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
+    check_rescue_many(&many, &many_bytes, &many_nodes);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
     drop(smoke_bytes);
     for btree in BTREES {

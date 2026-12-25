@@ -5,7 +5,7 @@
 # (scripts/tree-manifest.py) and its sha256, as OUTDIR/KIND.img, KIND.manifest, KIND.img.sha256.
 # Rebuilds from scratch on every run. Rules: docs/contracts/test-images.md. The kinds:
 #   smoke       the smoke tree, default options
-#   compressed  the smoke tree and compressible files, zstd compression
+#   compressed  the smoke tree, compressible files and one called as a rescued file is, zstd compression
 #   nochecksum  the tree of compressed, zstd compression and no checksums of file data
 #   encrypted   the smoke tree, encrypted (chacha20/poly1305) under the passphrase in
 #               OUTDIR/passphrase, a fixed test passphrase that protects nothing; and
@@ -92,6 +92,9 @@ if kind in ("compressed", "nochecksum"):
     put("compressible/text-4m.txt", lines)
     put("compressible/zeroes-3m.bin", bytes(3 << 20))
     put("compressible/mixed.bin", noise("mixed", 300000) + lines[:700000])
+if kind == "compressed":
+    # Called as the rescue place would call random-1m.bin.
+    put("random-1m.bin.incomplete", b"a file of its own\n")
 if kind in ("many", "unclean"):
     # One directory over many btree nodes of dirents; each file holds its own name.
     for i in range(10000):
