@@ -373,7 +373,8 @@ impl Judge<'_> {
         if no_sum || extents.unwritten {
             self.found = without_sum(self.found.take(), self.vol.whole.as_ref());
         }
-        // What is marked as lost has no sectors.
+        // An extent marked as lost still counts among the inode's sectors, but lost extents have a doubt of
+        // their own already.
         if !no_sum && !extents.lost && extents.sectors != bi.bi_sectors {
             self.add(
                 DoubtKind::Damaged,
