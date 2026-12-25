@@ -12,13 +12,13 @@ GitHub's `main`: code of f709bd8, all 9 gates passed (at 68fd84e, the same but f
 - **On `main`, reviewed and tested:** D1 to D4, D6 (the rescue read, used by nobody yet), D12 ("Open unverified files too", a Rust call), S1 to S3.
   What the app cannot notice is in G38. The run with the real stick (2026-12-24) had D1 to D4 and S1.
 - **S4** (the first two screens, egui, drawn on the host; the option has its switch there) is on `main`. No Android code shows them yet; the owner has pictures.
-- **S5** (the screens in the Android app, `UiView.java`): branch `s5`, GitHub `test/s5-b`, 1e626e3, on S4, worktree `/var/tmp/abfs/wt-s5`. Android build,
-  lint and unit tests passed, its 9 gates run on the second cloud computer. **Not reviewed yet, never seen on a device.**
-- **Two cloud computers** (cloud-jobs.md) compile and test; the queue of heavy jobs here is mostly taken by other projects.
+- **S5** (the screens in the Android app, `UiView.java`): branch `s5`, worktree `/var/tmp/abfs/wt-s5`, rebased on `main`. All 9 gates passed at 1e626e3
+  (GitHub `test/s5-b`; only documents changed since), coverage 90.8% without `jni.rs` and `view/gl.rs`. **Not reviewed yet, never seen on a device.**
+- **Two cloud computers** (cloud-jobs.md) compile and test; the second repeats the damage and rescue tests on 8 sets of new images now. The queue of heavy jobs here is mostly taken by other projects.
 - **The debug app is installed** on the tablet (the APK of 990f602).
 
 ## Exact next step
-1. Read the second cloud computer's report on S5. A review of S5 by a fresh worker, fixes, gates, push.
+1. A review of S5 by a fresh worker (Java threads and lost contexts, touches, waiting on the main thread, the fallback, the contract text; `Screen::warn_unverified` has no test), fixes, gates, push.
    Remove the worktree (`wt-s5`) and the `test/` branches that are done.
 2. S6 (open the file browser, share, the settings file; jni-boundary.md is at its line limit), then S7, the first look on the tablet.
    Then D5 of [plan-damage](docs/agents/plan-damage.md), and D8, which gives the rescue to the user.
