@@ -23,7 +23,7 @@ mod log;
 mod system;
 
 pub use kept::{Kept, LINE_MAX, Line, ROOM_MAX, Source, breaks_a_line, kept, now, one_line, utc};
-pub use log::{Priority, log, log_apart, log_error, log_stderr, start};
+pub use log::{Priority, log, log_apart, log_error, log_stderr, start, to_logcat};
 pub use system::property;
 
 /// How long a caller waits for the engine thread's answer: far longer than a read of the smoke

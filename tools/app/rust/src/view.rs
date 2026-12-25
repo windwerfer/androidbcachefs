@@ -10,6 +10,8 @@ pub mod gl;
 mod input;
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "debug-image"))]
+mod watch;
 
 use std::panic::AssertUnwindSafe;
 use std::sync::{Mutex, PoisonError};
@@ -87,6 +89,8 @@ struct View {
     canvas: Option<Canvas>,
     /// What Java has to do for the user, not fetched yet.
     waiting: Option<[String; 3]>,
+    #[cfg(any(test, feature = "debug-image"))]
+    watch: watch::Watch,
 }
 
 /// What belongs to one OpenGL context.
@@ -116,6 +120,8 @@ impl Default for View {
             started: Instant::now(),
             canvas: None,
             waiting: None,
+            #[cfg(any(test, feature = "debug-image"))]
+            watch: watch::Watch::default(),
         }
     }
 }
@@ -129,6 +135,9 @@ fn context(font: &[u8], before: Option<&Context>) -> Context {
         ctx.memory_mut(|m| *m = memory);
     }
     look::set_font(&ctx, font.to_vec());
+    // By it egui tells where the controls are.
+    #[cfg(any(test, feature = "debug-image"))]
+    ctx.enable_accesskit();
     ctx
 }
 
@@ -174,6 +183,8 @@ impl View {
         let (Some(canvas), Some(size)) = (canvas, input::pixels(size)) else {
             return Ok(Next::Ask(LOOK_EVERY));
         };
+        #[cfg(any(test, feature = "debug-image"))]
+        let begun = Instant::now();
         // egui finds what is touched by the frame before: a new context gets the touches with its second.
         let events = if std::mem::take(&mut canvas.fresh) {
             vec![input::touch_screen()]
@@ -212,11 +223,20 @@ impl View {
             // A warning takes the place of what the finger was meant for.
             self.events = self.finger.cancel();
         }
+        #[cfg(any(test, feature = "debug-image"))]
+        let told = watch::screen(&canvas.ctx, &self.window, size, &snapshot, &output);
         canvas.shown = Some(snapshot);
         canvas.paint(now, size, output)?;
         if canvas.fresh {
             // It could not be painted.
             self.screen.not_seen();
+        }
+        #[cfg(any(test, feature = "debug-image"))]
+        if !canvas.fresh {
+            let rests = self.events.is_empty() && canvas.next(now) != Next::Draw;
+            for line in self.watch.drawn(told, now, begun.elapsed(), rests) {
+                abfs_android_glue::to_logcat(Priority::Info, &line);
+            }
         }
         if !self.events.is_empty() {
             return Ok(Next::Draw);

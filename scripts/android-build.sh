@@ -7,7 +7,8 @@
 # and the app's two APKs (tools/app; the release one unsigned); then Android lint on the app, with
 # Gradle offline (gaps.md G16). Checks that each library exports the JNI functions its Java calls
 # and needs no shared library outside NEEDED_OK (the app's one more, libEGL.so), that the release
-# library and APK have no trace of the debug-only call, that each APK carries its library, and the
+# library and APK have no trace of the debug-only call and the library none of the debug build's lines
+# about the screens, that each APK carries its library, and the
 # manifests' protection (plan-goal5 4.1); and checks the usbfs transport's ABI against the NDK's header (a host test of
 # tools/block-source). Output below $ABFS/build/android-smoke and $ABFS/build/app;
 # scripts/android-smoke.sh runs this first. Gradle resolves only the locked versions and checks
@@ -47,6 +48,9 @@ DEBUG_EXPORT=Java_org_androidbcachefs_DebugImageActivity_openImage
 DEBUG_CLASS=org.androidbcachefs.DebugImageActivity
 # The debug APK's provider self-check (owner decision 2026-12-20, option A): never in the release.
 CHECK_CLASS=org.androidbcachefs.ProviderCheck
+# What the debug library logs of its screens for scripts/ui-smoke.sh (tools/app/rust/src/view/watch.rs):
+# never in the release library.
+SCREEN_LINE="ui-smoke: screen size="
 # What a library may link against: the system libraries every app has.
 NEEDED_OK=(libc.so libdl.so libm.so libz.so liblog.so)
 USBFS_ABI_TEST=usb::usbfs::tests::usb_usbfs_abi_ndk_header
@@ -97,6 +101,11 @@ check_library "$APP_SO_RELEASE" "${APP_EXPORTS[@]}"
 check_library "$APP_SO_DEBUG" "${APP_EXPORTS[@]}" "$DEBUG_EXPORT"
 if "$NDK_BIN/llvm-nm" -D --defined-only "$APP_SO_RELEASE" | grep -qw "$DEBUG_EXPORT"; then
   echo "android-build: FAIL: the release library $APP_SO_RELEASE exports $DEBUG_EXPORT" >&2; exit 1
+fi
+grep -qaF "$SCREEN_LINE" "$APP_SO_DEBUG" ||
+  { echo "android-build: FAIL: the debug library $APP_SO_DEBUG lacks \"$SCREEN_LINE\"" >&2; exit 1; }
+if grep -qaF "$SCREEN_LINE" "$APP_SO_RELEASE"; then
+  echo "android-build: FAIL: the release library $APP_SO_RELEASE has \"$SCREEN_LINE\"" >&2; exit 1
 fi
 
 # The usbfs transport's ioctl numbers and structures against the NDK's linux/usbdevice_fs.h: a

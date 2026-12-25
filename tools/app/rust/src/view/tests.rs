@@ -662,3 +662,78 @@ fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
     ui.created(|| Err::<Fake, _>("no OpenGL".into()));
     assert_eq!(ui.due(), Next::Text);
 }
+
+#[test]
+fn the_smoke_script_is_told_where_to_tap() {
+    let mut test = Test::new();
+    test.view.window = Window::new(DENSITY, 1.25, true, [0, 40, 0, 80]);
+    test.snapshot = open_disk();
+    test.settle();
+    let first = test.view.watch.screen.clone();
+    let state = "ui-smoke: screen size=720x1480 area=0,40,720,1400 density=2.00 text=1.25 night=1 dark=1 \
+        unverified=off opening=0 failed=0 stopped=0 disks=id:open:NoDamageRecorded | ";
+    assert!(first.starts_with(state), "{first}");
+    assert!(!first.contains("Backup"), "{first}");
+    let names = |line: &str| -> Vec<String> {
+        let controls = line.split(" | ").skip(1);
+        let names = controls.map(|c| c.split(" @").next().expect("a name").to_string());
+        names.collect()
+    };
+    assert_eq!(names(&first), [texts::SETTINGS, texts::OPEN_FILES]);
+    // The middle of a control, as the script finds it.
+    let middle = |line: &str, name: &str| {
+        let mut controls = line.split(" | ").skip(1);
+        let place = controls.find_map(|c| c.strip_prefix(name)?.strip_prefix(" @"));
+        let place = place.unwrap_or_else(|| panic!("no {name} in {line}"));
+        let sides = place.split(' ').next().expect("a place").split(',');
+        let sides: Vec<f32> = sides.map(|side| side.parse().expect("a number")).collect();
+        let [left, top, right, bottom] = sides[..] else {
+            panic!("{place}");
+        };
+        assert!(left >= 0.0 && right <= 720.0 && top >= 40.0, "{place}");
+        // In points, as `Test::tap` takes it.
+        pos2(left + right, top + bottom) / (2.0 * DENSITY)
+    };
+    test.tap(middle(&first, texts::OPEN_FILES));
+    assert_eq!(test.view.waiting.take().expect("for Java")[0], "files");
+    test.tap(middle(&first, texts::SETTINGS));
+    let settings = test.view.watch.screen.clone();
+    assert_eq!(names(&settings)[..2], [texts::BACK, texts::UNVERIFIED_TOO]);
+    let option = settings.split(" | ").nth(2).expect("the option");
+    assert!(option.ends_with(" off"), "{option}");
+    assert!(names(&settings).contains(&texts::SHARE.to_string()));
+    // The warning's button is not to be pressed at first.
+    test.snapshot.refused.unverified = 1;
+    test.draw().expect("drawn");
+    test.draw().expect("drawn");
+    let warning = test.view.watch.screen.clone();
+    assert_eq!(names(&warning), [texts::OPEN_ANYWAY, texts::CANCEL]);
+    let anyway = |line: &str| line.split(" | ").nth(1).map(|c| c.ends_with(" disabled"));
+    assert_eq!(anyway(&warning), Some(true), "{warning}");
+    test.now += 2.0;
+    test.settle();
+    let later = test.view.watch.screen.clone();
+    assert_eq!(anyway(&later), Some(false), "{later}");
+}
+
+#[test]
+fn the_smoke_script_is_told_of_every_frame_and_of_a_screen_once() {
+    let mut watch = watch::Watch::default();
+    let ms = Duration::from_millis;
+    assert_eq!(
+        watch.drawn("a".into(), 0.5, ms(20), false),
+        [
+            "ui-smoke: frames=1 new=1 ms=20.0 longest=20.0 at=0.520",
+            "a"
+        ]
+    );
+    assert!(watch.drawn("a".into(), 0.6, ms(4), false).is_empty());
+    assert_eq!(watch.drawn("b".into(), 0.7, ms(6), false), ["b"]);
+    assert_eq!(
+        watch.drawn("b".into(), 0.8, ms(2), true),
+        ["ui-smoke: frames=4 new=3 ms=12.0 longest=6.0 at=0.802"]
+    );
+    // One that never rests is told of too.
+    let lines = (0..120).flat_map(|_| watch.drawn("b".into(), 1.0, ms(1), false));
+    assert_eq!(lines.count(), 2);
+}

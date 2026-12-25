@@ -54,8 +54,8 @@ pub fn log_apart(prio: Priority, line: &str, kept: &str) {
     to_logcat(prio, line);
 }
 
-/// @line to logcat under the library's tag (a NUL in it becomes `?`); to stderr off Android.
-pub(crate) fn to_logcat(prio: Priority, line: &str) {
+/// @line to logcat alone, under the library's tag (a NUL in it becomes `?`); to stderr off Android.
+pub fn to_logcat(prio: Priority, line: &str) {
     #[cfg(target_os = "android")]
     {
         let text = CString::new(line.replace('\0', "?")).expect("NULs were replaced");
