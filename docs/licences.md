@@ -5,7 +5,13 @@ library (`libabfs_android_smoke.so`) and APK contain, with the licence of each p
 owner decides the open questions before any publication ([gaps](gaps.md) G15, G17). The Rust
 and Java lists come from `scripts/licences.sh` (cargo metadata and the Gradle lockfile); run it
 after a dependency change and update this file. Taken 2026-12-19, at upstream 66f0d49 with
-`patches/`; the counts and the APKs updated 2026-12-20 (session g5-s8-provider).
+`patches/`; the APKs updated 2026-12-20 (session g5-s8-provider), the Rust crates 2026-12-25 (session s4).
+
+**The rule:** a crate that offers only Apache-2.0 does not fit the GPL-2.0-only engine
+([plan-goal6](agents/plan-goal6.md) section 2). `tools/deny.toml` has the allowed licences, without plain
+`Apache-2.0`; a crate that offers another one beside it passes by that. `scripts/licences.sh` holds the crates
+of both libraries, those for build time too, to that list and fails otherwise, as `cargo deny` does in hosted CI for the workspace. `cargo deny` has one exception, clang-sys (Apache-2.0 only): bindgen
+uses it in a build script of the engine, it is not linked.
 
 ## Our code and the engine
 
@@ -18,25 +24,36 @@ after a dependency change and update this file. Taken 2026-12-19, at upstream 66
 
 ## Rust crates linked into the .so
 
-69 crates reach `libabfs_app.so` as normal dependencies for `aarch64-linux-android` (the linker
-may drop unused code; this counts what can be linked); the smoke library has the same plus
-`abfs-smoke-walk`, 70. Our own among them (`GPL-2.0-only`): `abfs-app`, `abfs-android-glue`,
-`abfs-block-source`, `abfs-fs-read` (and the smoke library's two). Apart from the parts above, every one is
-under a permissive licence, each expression offering MIT:
+111 crates reach `libabfs_app.so` as normal dependencies for `aarch64-linux-android` (the linker
+may drop unused code; this counts what can be linked). The smoke library has 70: none of the 42 that came with egui
+(`abfs-ui` among them), and `abfs-smoke-walk`. Our own in the app's library (`GPL-2.0-only`): `abfs-app`, `abfs-ui`,
+`abfs-android-glue`, `abfs-block-source`, `abfs-fs-read` and `unicode-general-category` (below). Apart from the parts
+above, the crates are:
 
 | Licence (as the crate states it) | Crates |
 |---|---|
-| `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 47, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, g2p, sum-refinements |
+| `MIT OR Apache-2.0`, `Apache-2.0 OR MIT`, `MIT/Apache-2.0` | 80 with the two of the table above, among them jni-sys, libc, the RustCrypto crates (chacha20, poly1305, scrypt, sha2, ...), uuid, zeroize, g2p, sum-refinements; for the screens egui, epaint, emath, ecolor, accesskit, skrifa, vello_cpu, kurbo |
 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linux-raw-sys, rustix (the engine's, and since G22 a direct dependency of the library, since plan-goal5 S7 through `tools/android-glue`: stderr to logcat; since plan-goal5 S4 of `tools/block-source` on Android and Linux: the usbfs ioctls, E3) |
-| `MIT` | owo-colors, twox-hash, and since 66f0d49 bitvec (upstream's git fork), funty (upstream's git fork), radium, tap, wyz |
+| `MIT` | owo-colors, twox-hash, and since 66f0d49 bitvec (upstream's git fork), funty (upstream's git fork), radium, tap, wyz; for the screens harfrust |
 | `0BSD OR MIT OR Apache-2.0` | adler2 |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | zerocopy |
-| `MIT OR Zlib OR Apache-2.0` | miniz_oxide |
+| `MIT OR Zlib OR Apache-2.0`, `Zlib OR Apache-2.0 OR MIT` | miniz_oxide; for the screens bytemuck |
 | `Unlicense OR MIT` | memchr |
+| `Apache-2.0 OR GPL-2.0-only` | self_cell (screens): taken under GPL-2.0-only |
+| `Unicode-3.0`, `(MIT OR Apache-2.0) AND Unicode-3.0` | yoke, zerofrom; unicode-properties (screens) |
+| `Zlib` | foldhash (screens) |
 
-Build time only, not in the library: 14 proc-macro crates and their dependencies (syn, quote,
+**`unicode-general-category`** is Apache-2.0 only on crates.io, and epaint needs it. `tools/unicode-general-category`, our own code
+under GPL-2.0-only, takes its place (`[patch.crates-io]` in `tools/Cargo.toml`; owner decision 2026-12-22): one function that passes
+the question on to `unicode-properties`. `scripts/egui-helper-check.sh` compares it with the original for every character.
+
+**Fonts:** none is in the library. egui's feature `default_fonts` is off, the app will take the device's fonts. The tests and the
+pictures of `tools/ui` use Hack (`MIT` and Bitstream Vera) and Ubuntu Light (`Ubuntu-font-1.0`) from the crate
+`epaint_default_fonts`, a development dependency: not linked, not copied into the repository.
+
+Build time only, not in the library: 21 proc-macro crates and their dependencies (syn, quote,
 proc-macro2, unicode-ident `(MIT OR Apache-2.0) AND Unicode-3.0`, bitfield-struct and nestify
-`MIT`, upstream's `bcachefs-cstruct-macros` and `pin-init-internal`, and others `MIT OR
+`MIT`, yoke-derive and zerofrom-derive `Unicode-3.0`, upstream's `bcachefs-cstruct-macros` and `pin-init-internal`, and others `MIT OR
 Apache-2.0`). The full lists, crate by crate: `scripts/licences.sh`.
 
 ## Linked from the toolchain

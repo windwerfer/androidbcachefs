@@ -16,11 +16,12 @@ unmaintained = "none"
 unsound = "all"
 
 [licenses]
+# No plain Apache-2.0: it does not fit the GPL-2.0-only engine. A crate that offers another licence beside it passes
+# by that one. scripts/licences.sh holds the linked crates to the same list.
 allow = [
     "GPL-2.0-only",
     "GPL-2.0-or-later",
     "MIT",
-    "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
@@ -30,6 +31,9 @@ allow = [
     "0BSD",
 ]
 confidence-threshold = 0.8
+# Runs in a build script only (bindgen, for the engine's bcachefs-shim) and is not linked into the
+# library; scripts/licences.sh knows no exception, so it would fail if that changed.
+exceptions = [{ crate = "clang-sys", allow = ["Apache-2.0"] }]
 
 [bans]
 multiple-versions = "warn"
