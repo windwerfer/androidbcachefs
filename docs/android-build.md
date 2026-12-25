@@ -103,10 +103,10 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 | `tools/host-smoke` | the host smoke test's binary |
 | `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): the smoke test's JNI call and its USB mode's two |
 | `tools/android-smoke/app` | the smoke app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
-| `tools/app/rust` | the app's native library (`libabfs_app.so`): open volumes, the provider's rows and reads, the JNI calls (jni-boundary.md *The calls*) |
+| `tools/app/rust` | the app's native library (`libabfs_app.so`): open volumes, the provider's rows and reads, the screens on Android's surface, the JNI calls (jni-boundary.md *The calls*) |
 | `tools/ui` | the app's screens in Rust with egui, from plain data: does not depend on the engine, so it builds and tests alone (`cargo test -p abfs-ui`) |
 | `tools/unicode-general-category` | our stand-in for an Apache-2.0-only crate that egui needs ([licences](licences.md)) |
-| `tools/app` | the app (one Gradle project), package `org.androidbcachefs`: `MainActivity`, `UsbVolumes`, `Provider`, `ProxyRead` in `src/main`, and `DebugImageActivity` in `src/debug` (debug APK only) |
+| `tools/app` | the app (one Gradle project), package `org.androidbcachefs`: `MainActivity`, `UiView`, `UsbVolumes`, `Provider`, `ProxyRead` in `src/main`, and `DebugImageActivity` in `src/debug` (debug APK only) |
 | `tools/Cargo.toml` | one cargo workspace for the crates of `tools/`, with the engine's `[patch.crates-io]` |
 
 Build output goes to `/var/tmp/abfs/build/android-smoke` and `/var/tmp/abfs/build/app` (Gradle's
@@ -131,7 +131,8 @@ USB mode on the owner's stick, only with the owner present (see below).
 `scripts/android-build.sh` builds `libabfs_app.so` twice: with the cargo feature `debug-image` for
 the debug APK (`/var/tmp/abfs/build/app/gradle/outputs/apk/debug/abfs-app-debug.apk`) and without
 it for the release APK (`.../release/abfs-app-release-unsigned.apk`: unsigned and not shrunk, built
-and checked, not distributed). It checks each library's JNI exports, that the release library does
+and checked, not distributed). It checks each library's JNI exports and needed libraries (the app's one more than
+the smoke app's: `libEGL.so`, through which it finds OpenGL ES), that the release library does
 not export the debug-only call, that each APK carries its own library, that both manifests guard
 the provider with `MANAGE_DOCUMENTS`, and that `DebugImageActivity` (manifest and code),
 `ProviderCheck` (code) and `debuggable` are in the debug APK only. It then runs Android lint (`lintDebug`, `lintRelease`) with
@@ -139,7 +140,8 @@ Gradle `--offline`: every warning fails (`warningsAsErrors`), the report is
 `/var/tmp/abfs/build/app/lint.txt`; one check is off, `ChromeOsAbiSupport` (arm64 only, as above).
 
 The app writes only below its own data directory and never to a device. The Java glue: the
-launcher activity shows the status text Rust writes (decision E9); `UsbVolumes` asks permission for
+launcher activity shows `UiView`, the surface of the screens Rust draws, or the status text Rust writes
+if they cannot be drawn; `UsbVolumes` asks permission for
 attached mass-storage devices (class 8; Rust refuses other subclasses and protocols), opens them,
 hands Rust the connection's fd, and on `USB_DEVICE_DETACHED` closes the root, then the connection,
 every native call of its own on one worker thread; `Provider` is the DocumentsProvider, each method

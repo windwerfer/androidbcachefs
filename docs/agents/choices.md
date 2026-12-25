@@ -5,6 +5,24 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s5 (plan-goal6 S5, the screens on Android)
+
+- **The screen at rest looks for news twice a second,** without drawing, and only while the app is started. Rust does not call Java, and a
+  read by another app changes a disk's state without Java knowing.
+- **Window, touch and frame are separate calls,** all on the render thread in the order Android gave them, instead of one call with
+  everything as the plan proposed: the window changes seldom, a touch must not be lost between two frames.
+- **egui gets the area the system's bars leave free,** and black stays behind them with light icons, in light mode too: one theme in the
+  manifest instead of Java that changes the bars.
+- **Only the first finger counts.** A second one does nothing. A touch without a sensible place or cancelled by Android presses nothing.
+- **Three frames in a row with an OpenGL error end the drawing,** as do a panic, no OpenGL and no usable font; it is not tried
+  again before the process ends. After one bad frame everything is sent to the graphics chip again.
+- **A panic while drawing is logged by its place only:** its text can hold names of files.
+- **The activity is not made anew** for rotation, dark mode, density and text size (`configChanges`); if Android does it all the same, the
+  screens' state is in the process.
+- **Back on the first screen puts the app in the background** and does not end the activity, so the disks stay as they are. On Android 16
+  and later it comes through the callback Android has for it, below through `onBackPressed`.
+- **An action without its code says so** in a short message, by the way S6 uses for the real ones (`UiView.action`).
+
 ## 2026-12-25: taken by session s4 (plan-goal6 S4, the screens)
 
 - **The screens are a crate of their own,** `tools/ui`, without the engine: it needs neither the engine's build nor its C libraries, and

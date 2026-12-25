@@ -6,9 +6,9 @@
 # debug-image for the debug APK (the image root, decision E11) and without it for the release one,
 # and the app's two APKs (tools/app; the release one unsigned); then Android lint on the app, with
 # Gradle offline (gaps.md G16). Checks that each library exports the JNI functions its Java calls
-# and needs no shared library outside NEEDED_OK, that the release library and APK have no trace of
-# the debug-only call, that each APK carries its library, and the manifests' protection (plan-goal5
-# 4.1); and checks the usbfs transport's ABI against the NDK's header (a host test of
+# and needs no shared library outside NEEDED_OK (the app's one more, libEGL.so), that the release
+# library and APK have no trace of the debug-only call, that each APK carries its library, and the
+# manifests' protection (plan-goal5 4.1); and checks the usbfs transport's ABI against the NDK's header (a host test of
 # tools/block-source). Output below $ABFS/build/android-smoke and $ABFS/build/app;
 # scripts/android-smoke.sh runs this first. Gradle resolves only the locked versions and checks
 # every file it downloads against each project's gradle/verification-metadata.xml; --write-locks
@@ -32,6 +32,10 @@ JNI_EXPORTS=(Java_org_androidbcachefs_smoke_SmokeActivity_runSmoke
   Java_org_androidbcachefs_smoke_SmokeActivity_usbNotOpened)
 # The native methods the app's Java declares (tools/app/rust/src/jni.rs).
 APP_EXPORTS=(Java_org_androidbcachefs_UsbVolumes_open Java_org_androidbcachefs_UsbVolumes_close
+  Java_org_androidbcachefs_UsbVolumes_notOpened Java_org_androidbcachefs_UiView_created
+  Java_org_androidbcachefs_UiView_window Java_org_androidbcachefs_UiView_touch
+  Java_org_androidbcachefs_UiView_goBack Java_org_androidbcachefs_UiView_draw
+  Java_org_androidbcachefs_UiView_due Java_org_androidbcachefs_UiView_action
   Java_org_androidbcachefs_MainActivity_status Java_org_androidbcachefs_Provider_roots
   Java_org_androidbcachefs_Provider_document Java_org_androidbcachefs_Provider_children
   Java_org_androidbcachefs_Provider_open Java_org_androidbcachefs_Provider_read
@@ -85,6 +89,8 @@ check_library() {
   echo "android-build: $so exports $*, needs ${needed[*]}"
 }
 check_library "$SO" "${JNI_EXPORTS[@]}"
+# The app's screens find every OpenGL ES function through it (tools/app/rust/src/view/gl.rs).
+NEEDED_OK+=(libEGL.so)
 check_library "$APP_SO_RELEASE" "${APP_EXPORTS[@]}"
 check_library "$APP_SO_DEBUG" "${APP_EXPORTS[@]}" "$DEBUG_EXPORT"
 if "$NDK_BIN/llvm-nm" -D --defined-only "$APP_SO_RELEASE" | grep -qw "$DEBUG_EXPORT"; then

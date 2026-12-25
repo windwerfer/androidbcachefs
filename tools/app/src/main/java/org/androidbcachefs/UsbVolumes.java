@@ -36,6 +36,9 @@ final class UsbVolumes {
     /** The volume rootId closed and its root removed. */
     private static native void close(String rootId) throws IOException;
 
+    /** device is there but not opened: not allowed, or allowed and without a connection. */
+    private static native void notOpened(String device, boolean allowed);
+
     private static final String ACTION_PERMISSION = "org.androidbcachefs.USB_PERMISSION";
 
     /** The one thread for every native call but the provider's. */
@@ -94,6 +97,8 @@ final class UsbVolumes {
                     ASKED.remove(device.getDeviceName());
                     if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
                         openDevice(app, device);
+                    } else {
+                        work(() -> notOpened(device.getDeviceName(), false));
                     }
                 } else {
                     detached(app, device.getDeviceName());
@@ -153,6 +158,7 @@ final class UsbVolumes {
             }
             UsbDeviceConnection connection = manager.openDevice(device);
             if (connection == null) {
+                notOpened(name, true);
                 return;
             }
             boolean stored = false;

@@ -488,13 +488,17 @@ Withdrawn: it concerned tooling outside this repository.
   and damaged, and compares the answers. Notes are kept outside the repository.
 
 ## G40: what the egui screens do not do yet
-- **Status:** open (session s4). Code: `tools/ui`, `tools/app/rust/src/screen.rs`.
-- **Not connected:** no Activity draws them (plan-goal6 S5), and nothing asks for the warning about unverified files yet.
+- **Status:** open (sessions s4, s5). Code: `tools/ui`, `tools/app/rust/src/screen.rs`, `view.rs`, `UiView.java`.
+- **Never run on a device:** the OpenGL drawing, touch, Back, bars and cut-outs, a lost context (first run: plan-goal6 S7).
+- **Actions:** "Open in the file browser" and the report's "Share" only say that this version cannot do that yet (S6). Nothing asks for
+  the warning about unverified files yet.
 - **Settings are forgotten** when the app ends (S6).
-- **Letters:** one font file is used. A name in a script it lacks shows boxes; which file of the device is
-  loaded is S5's to decide.
+- **Letters:** one font file is used. A name in a script it lacks shows boxes. It is the first of Roboto and a few others that the
+  device has; with none of them the app shows the plain text.
 - **Languages and screen readers:** English only, all texts in `tools/ui/src/texts.rs`, except the reasons of errors, which come with
-  the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4).
+  the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4); it reads the
+  status text for the whole view, as it was when the app last came to the front or opened a disk.
 - **The licences' own texts** are not in the app, only the names of the parts and their licences.
 - **The report** cannot be read on the screen before it is shared, though its warning asks for that.
+- **News** of a disk is seen within half a second, not at once: the screen at rest looks for it, as Rust does not call Java.
 - **The tests' font** is Ubuntu Light: widths on a device differ, and nothing was measured there.
