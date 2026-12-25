@@ -39,7 +39,7 @@ pub struct Ranges {
 }
 
 impl Ranges {
-    fn add(&mut self, range: Range<u64>) {
+    pub fn add(&mut self, range: Range<u64>) {
         if range.is_empty() {
             return;
         }

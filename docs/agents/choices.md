@@ -19,6 +19,21 @@ moved unchanged.
 - **The text goes with the press** (`Action::ShareText`), so that what is shared can only be what is shown.
 - **No "Refresh":** Back and "Read the report" make a new one.
 - **"Share the report" stays in the settings** beside the new button: the decision says that the report can be read first, not that it must.
+## 2026-12-25: taken by session damage-d8 (the rescue place)
+
+- **The id says how a file is rescued and as what it was named** (`UUID:zeroes:incomplete:subvol:inum`), five parts where a normal id has three: so
+  neither is ever taken for the other, a file is never read in another way than its name told, and D7 adds a word, not a form.
+- **A file under its own name or called unverified is read strictly also there.** Zeroes come only under `.incomplete`. A read that fails
+  makes it `.incomplete` from the next listing on.
+- **A file that could not be read is `.incomplete` too,** as the decision names only damaged and unverified ones: the careful name of the two.
+- **All folders are shown, only the known files:** which folder has a damaged file is not known without reading everything.
+- **The switch hangs on the open's number, not on the disk's id,** and lies outside the engine thread: gone with the close, a replug and a restart,
+  and a press does not wait for a slow disk.
+- **Offered by the state of the disk, not by its list:** a list also has files of a stick that was pulled out, which is no damage.
+- **Bytes that could not be judged count as missing,** as they are given as zeroes. The number is "at least" also if the engine cannot tell what is
+  gone without a trace. A later, shorter read does not take a whole number back.
+- **A file already open there reads on after the switch goes off,** as with the option for unverified files; after the close it fails for good.
+- **No Java:** the wait of `UsbVolumes.worse` ends for the switch as well, and Java notifies the roots and folders as before.
 
 ## 2026-12-25: taken by session damage-d5 (what other apps are told of damage)
 

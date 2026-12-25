@@ -4,7 +4,7 @@
 
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
-use abfs_app::losses::{Count, Counts, Entry, Listed, Part, What};
+use abfs_app::losses::{Count, Counts, Entry, Listed, Missing, Part, What};
 use abfs_app::screen::Screen;
 use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_fs_read::{Cause, Doubt, DoubtKind, SubvolInum};
@@ -249,7 +249,10 @@ fn a_usb_device_that_was_not_opened_is_the_last_failure() {
 fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     let mut test = Test::new(open_with(counts(1, 1)));
     let mut torn = entry(2, What::File, Kind::Damaged, Some("/a/b/torn\n.jpg"));
-    torn.missing = Some(512);
+    torn.missing = Some(Missing {
+        bytes: 512,
+        more: true,
+    });
     let mut unchecked = entry(7, What::File, Kind::Unverified, Some("/holes"));
     unchecked.unchecked = true;
     let mut met = counts(1, 1);
@@ -266,7 +269,7 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     test.losses = whole(met, entries);
     assert_eq!(test.press(texts::SHOW_LIST), []);
     let frame = test.settle();
-    let missing = texts::missing(texts::IS_DAMAGED, 512);
+    let missing = texts::missing(texts::IS_DAMAGED, 512, true);
     let below = texts::below_unknown("somewhere");
     let unnamed = texts::unnamed(texts::FILE, 6);
     for text in [

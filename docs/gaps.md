@@ -464,9 +464,9 @@ Withdrawn: it concerned tooling outside this repository.
 - **The list** (`api::losses`): a byte copy of a disk goes on with the list of the original, as nothing on it differs. A file or folder
   whose inode is lost, asked for by an id from an earlier open before its folder is listed, is `NotFound` and not in the list:
   nothing tells it from a made-up id. The list has only what some app asked for, so always "so far". A file that a later read gave whole stays in it, also
-  if one bad transfer was the reason. How many bytes are missing is not in it: the rescue read counts them (D6), nobody asks it yet. It is lost with the process (G29).
+  if one bad transfer was the reason. How many bytes are missing it says only of a file read in the rescue place, "at least" if not to its end. It is lost with the process (G29).
   Its memory at the bounds is not measured.
-- **What the rescue read does not give** (plan-damage D6, `Volume::rescue_at`; used by nobody yet):
+- **What the rescue read does not give** (plan-damage D6, `Volume::rescue_at`; the app's rescue place, D8, reads with it):
   - a file whose inode, or the way to it, cannot be read;
   - the place of an extent that is gone without a trace: only a number for the whole file (`Volume::missing`), which can include
     space that was only set aside; and no number where something on the way failed its checks and a part of the file is reserved
@@ -476,8 +476,14 @@ Withdrawn: it concerned tooling outside this repository.
   - a bad sector of an image file: the system says only EIO, so it is an error. Of a stick it is told by the sense key;
   - shared data that a writer once marked as not found, also if it is there again;
   - an answer in a known time: a call of 128 KiB can take up to 256 single reads on the one engine thread, each of a bad
-    sector two tries of the device; the seconds are not measured. For D8;
+    sector two tries of the device; the seconds are not measured, and other calls wait;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
+- **What the rescue place does not show** (plan-damage D8, `api::set_rescue`): it is on only by a Rust call until the screens have its button
+  (G40). It has every folder, as nobody knows which have damaged files. Damage in a file's data is known only once some app has read the
+  file, so without "all files" a damaged file that nobody tried is missing from it. A folder open in another app is not listed again when a
+  further file is found damaged, only when the disk as a whole is known to be worse or the switch changes. A bad sector told only as EIO, as of an image file,
+  is an error there too. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
+  from the next listing on.
 - **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`) can give
   out a wrong file, as it says itself. Two kinds have no sign of their own: a part that was overwritten in the same size, if the newer extent
   is lost with a damaged node, reads as the old data; and a file whose range was being inserted or collapsed when its writer
@@ -515,6 +521,8 @@ Withdrawn: it concerned tooling outside this repository.
   plan-damage D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
+- **The rescue place has no button** (plan-damage D8; `api::set_rescue`, the snapshot's `rescues`): the button at a damaged disk, the
+  warning before it with the guard of the other one, and the way there from the warning about unchecked files and from the refusal of a damaged one.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
   ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified
   files stays on only if it ends before the old file is removed, the first thing done after the press.

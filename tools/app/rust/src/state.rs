@@ -8,6 +8,7 @@ use abfs_ui::texts;
 
 use crate::error::{AppError, Kind};
 use crate::losses::Listed;
+use crate::rescue::Offer;
 use crate::settings::Settings;
 
 /// What is known of a disk's damage. The later one wins if several are true.
@@ -222,6 +223,8 @@ pub struct Snapshot {
     /// Whether the last change of the settings could not be saved.
     pub unsaved: bool,
     pub refused: Refusals,
+    /// Of the open disks those that can have the rescue place, and whether it is on.
+    pub rescues: Vec<Offer>,
 }
 
 impl Snapshot {

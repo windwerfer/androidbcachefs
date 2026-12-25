@@ -17,12 +17,19 @@ use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
 
 use crate::error::{AppError, Kind, Result, source_kind};
 use crate::foreign;
-use crate::id::{DocId, ROOT, uuid_text};
+use crate::id::{DocId, ROOT, RescueId, inode_of, uuid_text};
 use crate::losses::{Entry as Loss, Key, Lists, What, locked as lists_of};
 use crate::mime;
+use crate::rescue::{Named, Offer, Rescue, Rescued, Switches, locked as switches_of};
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
 use crate::state::{Access, Disk, DiskState};
+
+/// Whether @disk, @folders being known of its index, can have the rescue place: its files can be reached, and it
+/// is known to be damaged or not everything could be read.
+fn offers_rescue(disk: &Disk, folders: State) -> bool {
+    disk.access == Access::Open && Said::of(disk, folders).root != State::NothingMet
+}
 
 /// Why a disk is gone, for beside the word that it is: without the source's own word for it.
 fn gone_reason(why: &AppError) -> String {
@@ -160,9 +167,12 @@ fn admits(doubt: &Doubt) -> bool {
 }
 
 /// Whether the handle @h still reads its file, now that @doubt speaks against it: only if the option was on at
-/// its open, whatever it is now.
+/// its open, whatever it is now. One of the rescue place reads on for what its name says.
 fn still_reads_on(h: &Handle, doubt: &Doubt) -> bool {
-    h.unverified_too && admits(doubt)
+    match h.named {
+        None => h.unverified_too && admits(doubt),
+        Some(named) => named.admits(doubt.kind),
+    }
 }
 
 /// What a read of a file puts it in the list for: its failure, or what speaks against it if the bytes are given
@@ -279,6 +289,8 @@ struct Open {
     leading: HashMap<SubvolInum, Vec<SubvolInum>>,
     /// The directories whose last listing left entries out. It says nothing against the entries listed.
     incomplete: HashMap<SubvolInum, LeftOut>,
+    /// The files of which a read failed. Not all are listed as such: a worse doubt of a file hides it there.
+    unreadable: HashSet<SubvolInum>,
     /// As of the last call; None before the end of the open.
     told: Option<Said>,
 }
@@ -782,6 +794,120 @@ impl Open {
         Ok(worst)
     }
 
+    /// [`Self::doubt`]; a failure to judge @inum is one too. Err: a failure that is not its own.
+    fn doubt_or_failure(&mut self, inum: SubvolInum) -> Result<Option<Doubt>> {
+        match self.doubt(inum) {
+            Err(e) => {
+                let e = own(e)?;
+                Ok(Some(doubt_of(self.vol()?, &e)))
+            }
+            Ok(doubt) => Ok(doubt),
+        }
+    }
+
+    /// As what the rescue place names the file @inum: by the worst that is known, now or by the list, of which
+    /// @met says what it has of a file.
+    fn named(
+        &mut self,
+        inum: SubvolInum,
+        met: &dyn Fn(SubvolInum) -> Option<DoubtKind>,
+    ) -> Result<Named> {
+        let now = self.doubt_or_failure(inum)?.map(|doubt| doubt.kind);
+        let target = self.links.get(&inum).and_then(|link| link.target);
+        let file = target.map_or(inum, |(file, _)| file);
+        if self.unreadable.contains(&file) {
+            return Ok(Named::Incomplete);
+        }
+        Ok(Named::of(now.max(met(inum)).max(met(file))))
+    }
+
+    /// @row, which the normal place has of a document, as that of @id.
+    fn rescued_row(&self, id: RescueId, row: DocRow) -> DocRow {
+        let name = id.named.name(&row.name);
+        DocRow {
+            document_id: id.to_string(),
+            mime: match id.named {
+                Named::Folder => mime::DIR,
+                // By its type an app would add an ending that hides the word.
+                Named::Incomplete => mime::UNKNOWN,
+                Named::Whole | Named::Unverified => mime::of_name(&name),
+            },
+            name,
+            ..row
+        }
+    }
+
+    /// The row of the document @id of the rescue place, under the name that its id has.
+    fn rescued_document(&mut self, id: RescueId) -> Result<DocRow> {
+        let mut row = self.document(id.inum)?;
+        if (row.mime == mime::DIR) != (id.named == Named::Folder) {
+            return Err(AppError::new(Kind::NotFound, format!("{id}: no such file")));
+        }
+        if id.inum == ROOT {
+            row.name = texts::rescue_of(&row.name);
+        }
+        Ok(self.rescued_row(id, row))
+    }
+
+    /// The rows of the folder @id of the rescue place, as @rescue has it on: every folder in it, as nobody knows
+    /// which have damaged files, and the files of which something is known, or all. @met as in [`Self::named`].
+    fn rescued_children(
+        &mut self,
+        id: RescueId,
+        rescue: Rescue,
+        met: &dyn Fn(SubvolInum) -> Option<DoubtKind>,
+    ) -> Result<Vec<DocRow>> {
+        if id.named != Named::Folder {
+            return Err(AppError::new(
+                Kind::NotADirectory,
+                format!("{id}: not a directory"),
+            ));
+        }
+        let mut rows = Vec::new();
+        for row in self.children(id.inum)? {
+            let inum = DocId::parse(&row.document_id).map(|doc| doc.inum);
+            let inum = inum.ok_or_else(|| {
+                AppError::new(Kind::Internal, format!("{}: no id", row.document_id))
+            })?;
+            let named = if row.mime == mime::DIR {
+                Named::Folder
+            } else {
+                self.named(inum, met)?
+            };
+            if named != Named::Whole || rescue.all {
+                rows.push(self.rescued_row(RescueId { named, inum, ..id }, row));
+            }
+        }
+        Ok(rows)
+    }
+
+    /// As [`Self::trusted_file`], in the rescue place, where the file is called @named: refused only for what
+    /// that name does not say.
+    fn rescued_file(
+        &mut self,
+        inum: SubvolInum,
+        shown: Result<Option<(SubvolInum, Stat)>>,
+        named: Named,
+    ) -> Result<Given> {
+        let file = shown.and_then(|shown| self.regular(inum, shown));
+        let doubt = match &file {
+            // Perhaps there is no such file at all, which is no doubt.
+            Err(e) if e.kind == Kind::NotFound => self.doubt(inum)?,
+            _ => self.doubt_or_failure(inum)?,
+        };
+        let admitted = doubt.as_ref().is_some_and(|d| named.admits(d.kind));
+        let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
+        given(file, doubted, admitted, true).map_err(|e| e.with_liftable(false))
+    }
+
+    /// The bytes that are gone from @file without a trace of where; None if that cannot be told.
+    fn gone_from(&mut self, file: SubvolInum) -> Result<Option<u64>> {
+        match self.vol()?.missing(file) {
+            Ok(gone) => Ok(gone),
+            Err(e) => own(AppError::fs(&e, Kind::Io)).map(|_| None),
+        }
+    }
+
     /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted, or with
     /// @unverified_too if not even that option [`admits`] it; that comes first, as damage may be why it is
     /// not a file.
@@ -882,6 +1008,8 @@ struct Handle {
     judged: u64,
     /// The option "Open unverified files too" as it was at the open: it stays that of the handle.
     unverified_too: bool,
+    /// What the file is called in the rescue place; None: it was opened in the normal one.
+    named: Option<Named>,
 }
 
 /// A document opened: its handle for `read` and `release`, and its size.
@@ -911,16 +1039,23 @@ pub struct Registry {
     /// The last serial given to a volume open; 0 before the first.
     opens: u64,
     handles: HashMap<u64, Handle>,
+    /// What was read so far through the handles of files called [`Named::Incomplete`].
+    rescued: HashMap<u64, Rescued>,
     /// The last handle given; 0 before the first, so 0 is never a handle.
     last_handle: u64,
     /// Shared with who reads them without waiting for a call here.
     lists: Arc<Mutex<Lists>>,
+    /// Shared with who switches them.
+    switches: Arc<Switches>,
+    /// The open disks that can have the rescue place, as of the last [`Self::look`].
+    offers: Vec<Offer>,
 }
 
 impl Registry {
-    pub(crate) fn new(lists: Arc<Mutex<Lists>>) -> Registry {
+    pub(crate) fn new(lists: Arc<Mutex<Lists>>, switches: Arc<Switches>) -> Registry {
         Registry {
             lists,
+            switches,
             ..Registry::default()
         }
     }
@@ -981,6 +1116,7 @@ impl Registry {
             links: HashMap::new(),
             leading: HashMap::new(),
             incomplete: HashMap::new(),
+            unreadable: HashSet::new(),
             told: None,
         };
         open.log_damage();
@@ -1011,6 +1147,7 @@ impl Registry {
     /// is no sign of damage.
     pub fn close(&mut self, root_id: &str) -> Result<()> {
         let mut open = self.volumes.remove(self.root_index(root_id)?);
+        switches_of(&self.switches).remove(&open.serial);
         let mut damage = open.damage();
         if let Some(vol) = open.vol.take() {
             let closed = vol.close();
@@ -1025,13 +1162,42 @@ impl Registry {
         Ok(())
     }
 
-    /// One row per volume that is not gone. What is known of its damage comes first in its summary, as the
-    /// line may be cut off at its end.
+    /// The rescue place of @open, if it is on.
+    fn rescue(&self, open: &Open) -> Option<Rescue> {
+        let on = switches_of(&self.switches).get(&open.serial).copied()?;
+        let (disk, folders) = self.disk(open);
+        offers_rescue(&disk, folders).then_some(on)
+    }
+
+    /// The disks that can have the rescue place; whether it is on is not in it ([`Offer::on`]).
+    pub(crate) fn offers(&self) -> Vec<Offer> {
+        self.offers.clone()
+    }
+
+    /// The root of the rescue place of @open, if it is on.
+    fn rescue_root(&self, open: &Open) -> Option<RootRow> {
+        let choice = self.rescue(open)?.choice;
+        let id = RescueId {
+            uuid: open.uuid,
+            choice,
+            named: Named::Folder,
+            inum: ROOT,
+        };
+        Some(RootRow {
+            root_id: choice.root_id(&uuid_text(&open.uuid)),
+            title: texts::rescue_of(&open.title),
+            summary: format!("{}; {}", texts::ROOT_RESCUE, open.device),
+            document_id: id.to_string(),
+        })
+    }
+
+    /// One row per volume that is not gone, and behind it that of its rescue place, if that is on. What is known
+    /// of its damage comes first in its summary, as the line may be cut off at its end.
     pub fn roots(&self) -> Vec<RootRow> {
         self.volumes
             .iter()
             .filter(|v| v.gone.is_none())
-            .map(|v| {
+            .flat_map(|v| {
                 let (disk, folders) = self.disk(v);
                 let damage = match Said::of(&disk, folders).root {
                     State::NothingMet => None,
@@ -1040,12 +1206,13 @@ impl Registry {
                 };
                 let locked = v.vol.is_none().then_some(LOCKED);
                 let parts = damage.into_iter().chain([v.device.as_str()]).chain(locked);
-                RootRow {
+                let normal = RootRow {
                     root_id: uuid_text(&v.uuid),
                     title: v.title.clone(),
                     summary: parts.collect::<Vec<_>>().join("; "),
                     document_id: DocId::of_root(v.uuid).to_string(),
-                }
+                };
+                std::iter::once(normal).chain(self.rescue_root(v))
             })
             .collect()
     }
@@ -1062,25 +1229,57 @@ impl Registry {
             let before = open.told.replace(said);
             worse |= open.gone.is_none() && before.is_some_and(|before| said.is_worse_than(before));
         }
+        let open = self.volumes.iter().zip(&now);
+        let offers = open.filter(|(_, (disk, folders))| offers_rescue(disk, *folders));
+        self.offers = offers
+            .map(|(open, (disk, _))| Offer {
+                root_id: disk.root_id.clone(),
+                open: open.serial,
+                on: None,
+            })
+            .collect();
         (now.into_iter().map(|(disk, _)| disk).collect(), worse)
     }
 
     /// What is told above the entries of the folder @id, after [`Self::children`] gave them.
     pub(crate) fn warning(&self, id: &str) -> Option<String> {
-        let doc = DocId::parse(id)?;
-        let open = self.volumes.iter().find(|v| v.uuid == doc.uuid)?;
-        open.warning(doc.inum)
+        let (uuid, dir) = inode_of(id)?;
+        let open = self.volumes.iter().find(|v| v.uuid == uuid)?;
+        let mut parts: Vec<String> = open.warning(dir).into_iter().collect();
+        if RescueId::parse(id).is_some() {
+            if !self.rescue(open)?.all {
+                parts.push(texts::RESCUE_ONLY.to_string());
+            }
+            parts.push(texts::RESCUE_CHECK.to_string());
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
-    /// @f on the volume of the document @id. An error that says `Gone` marks the volume gone. After
-    /// an IO error that does not, the source is read once more ([`PROBE_BYTES`] at 0): one that is
+    /// `NotFound` if @id is of the rescue place of @open and that is not on, or not with this choice.
+    fn has_place(&self, id: &str, open: &Open) -> Result<()> {
+        let Some(rescued) = RescueId::parse(id) else {
+            return Ok(());
+        };
+        let on = self.rescue(open).map(|rescue| rescue.choice);
+        if open.gone.is_some() || on == Some(rescued.choice) {
+            return Ok(());
+        }
+        Err(AppError::new(
+            Kind::NotFound,
+            format!("{id}: the rescue of this disk is not on"),
+        ))
+    }
+
+    /// @f on the volume of the document @id, of either place. An error that says `Gone` marks the volume gone.
+    /// After an IO error that does not, the source is read once more ([`PROBE_BYTES`] at 0): one that is
     /// gone now (sticky, block-source.md) makes the error `Gone`. Data known to be damaged stays
     /// that. A timeout is not probed ([`Open::still_reads`]).
     fn on<T>(&mut self, id: &str, f: impl FnOnce(&mut Open, SubvolInum) -> Result<T>) -> Result<T> {
-        let doc = DocId::parse(id)
+        let (uuid, inum) = inode_of(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
-        let i = self.index(&doc.uuid)?;
-        self.on_volume(i, doc.inum, |open, inum| {
+        let i = self.index(&uuid)?;
+        self.has_place(id, &self.volumes[i])?;
+        self.on_volume(i, inum, |open, inum| {
             open.may_have_subvolume(inum)?;
             f(open, inum)
         })
@@ -1118,15 +1317,30 @@ impl Registry {
 
     /// The document @id's row.
     pub fn document(&mut self, id: &str) -> Result<DocRow> {
-        self.on(id, Open::document)
+        match RescueId::parse(id) {
+            None => self.on(id, Open::document),
+            Some(id_there) => self.on(id, |open, _| open.rescued_document(id_there)),
+        }
+    }
+
+    /// As [`Self::children`], of the folder @id_there of the rescue place, @id being its text.
+    fn rescued_children(&mut self, id: &str, id_there: RescueId) -> Result<Vec<DocRow>> {
+        let open = &self.volumes[self.index(&id_there.uuid)?];
+        let (list, rescue) = (open.list, self.rescue(open).unwrap_or_default());
+        let lists = Arc::clone(&self.lists);
+        let met = |file| lists_of(&lists).met(list, file);
+        self.on(id, |open, _| open.rescued_children(id_there, rescue, &met))
     }
 
     /// The rows of the directory @id's entries that are shown.
     pub fn children(&mut self, id: &str) -> Result<Vec<DocRow>> {
-        let rows = self.on(id, Open::children);
-        if let Some(doc) = DocId::parse(id)
-            && let Ok(i) = self.index(&doc.uuid)
-            && let Some(loss) = self.volumes[i].lost_folder(doc.inum, rows.as_ref().err())
+        let rows = match RescueId::parse(id) {
+            None => self.on(id, Open::children),
+            Some(id_there) => self.rescued_children(id, id_there),
+        };
+        if let Some((uuid, dir)) = inode_of(id)
+            && let Ok(i) = self.index(&uuid)
+            && let Some(loss) = self.volumes[i].lost_folder(dir, rows.as_ref().err())
         {
             lists_of(&self.lists).add(self.volumes[i].list, loss);
         }
@@ -1135,15 +1349,27 @@ impl Registry {
 
     /// Whether the document @id is the document @parent or below it (documents-provider.md,
     /// *Trees*), by the directories it was listed in since its volume opened; false for an id
-    /// that is not ours, of two volumes, of a volume not open or gone, or not listed.
+    /// that is not ours, of two volumes, of a volume not open or gone, or not listed; and of the two
+    /// places of a disk, or of a rescue place that is not on.
     pub fn is_child(&self, parent: &str, id: &str) -> bool {
-        let (Some(parent), Some(doc)) = (DocId::parse(parent), DocId::parse(id)) else {
+        let (Some((above_uuid, above)), Some((uuid, inum))) = (inode_of(parent), inode_of(id))
+        else {
             return false;
+        };
+        let one_place = match (RescueId::parse(parent), RescueId::parse(id)) {
+            (None, None) => true,
+            (Some(above), Some(doc)) => {
+                above.choice == doc.choice && (above.named == Named::Folder || above == doc)
+            }
+            _ => false,
         };
         self.volumes
             .iter()
-            .find(|v| v.uuid == doc.uuid && v.gone.is_none())
-            .is_some_and(|v| parent.uuid == doc.uuid && below(&v.known, parent.inum, doc.inum))
+            .find(|v| v.uuid == uuid && v.gone.is_none())
+            .is_some_and(|v| {
+                let is_there = one_place && above_uuid == uuid && self.has_place(id, v).is_ok();
+                is_there && below(&v.known, above, inum)
+            })
     }
 
     /// What speaks against the document @id, without opening it.
@@ -1153,14 +1379,19 @@ impl Registry {
 
     /// The regular file @id opened, if it can be trusted, or with @unverified_too also if it only cannot
     /// be verified ([`admits`]): a new handle, bound to this open of its volume, and its size. In the list
-    /// it is either way.
+    /// it is either way. In the rescue place @unverified_too does not count, but what @id says of the file
+    /// ([`Named::admits`]).
     pub fn open_document(&mut self, id: &str, unverified_too: bool) -> Result<Opened> {
+        let named = RescueId::parse(id).map(|id| id.named);
         let mut asked = None;
         let opened = self.on(id, |open, inum| {
             let judged = open.vol()?.errors();
             let shown = open.shown(inum);
             let may_be_file = open.may_be_file(inum, &shown);
-            let opened = open.trusted_file(inum, shown, unverified_too);
+            let opened = match named {
+                None => open.trusted_file(inum, shown, unverified_too),
+                Some(named) => open.rescued_file(inum, shown, named),
+            };
             let doubted = match &opened {
                 Ok(given) => given.doubted.clone(),
                 Err(e) => Some(e.clone()),
@@ -1171,7 +1402,16 @@ impl Registry {
                 let file = open.refused_file(inum, e.kind);
                 asked = Some((open.list, file, path(&open.known, file), e));
             }
-            let Given { file, size, .. } = opened?;
+            let Given {
+                file,
+                size,
+                doubted,
+            } = opened?;
+            let rescued = if named == Some(Named::Incomplete) {
+                Some(Rescued::new(size, doubted, open.gone_from(file)?))
+            } else {
+                None
+            };
             Ok((
                 Handle {
                     serial: open.serial,
@@ -1181,17 +1421,21 @@ impl Registry {
                     path: path(&open.known, file),
                     judged,
                     unverified_too,
+                    named,
                 },
+                rescued,
                 size,
             ))
         });
         if let Some((list, file, path, doubted)) = asked {
             self.doubted(list, file, path, opened.as_ref().err().unwrap_or(&doubted));
         }
-        let (opened, size) = opened?;
+        let (opened, rescued, size) = opened?;
         self.last_handle += 1;
         let handle = self.last_handle;
         self.handles.insert(handle, opened);
+        self.rescued
+            .extend(rescued.map(|rescued| (handle, rescued)));
         Ok(Opened { handle, size })
     }
 
@@ -1205,6 +1449,7 @@ impl Registry {
 
     /// The handle @handle, freed (`ProxyRead.onRelease`); `NotFound` if it is not open.
     pub fn release(&mut self, handle: u64) -> Result<()> {
+        self.rescued.remove(&handle);
         self.handles
             .remove(&handle)
             .map(|_| ())
@@ -1217,16 +1462,71 @@ impl Registry {
     /// read too, it is judged again before the bytes are given out: what was sound in memory may have
     /// been read again, and badly. While it cannot be trusted every read is refused, but for one that the
     /// option its handle was opened with [`admits`]. A file of which a read failed, whatever the reason, is
-    /// in the list: it was not completely read. So is one found doubtful and given out.
+    /// in the list: it was not completely read. So is one found doubtful and given out. One called
+    /// [`Named::Incomplete`] has zeroes for what cannot be had, and the list says how many bytes that are.
     pub fn read(&mut self, handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
         let h = self.handles.get(&handle).cloned();
         let h = h.ok_or_else(|| not_open(handle))?;
-        let read = self.read_open(handle, &h, offset, len);
+        let read = match self.rescued.remove(&handle) {
+            None => self.read_open(handle, &h, offset, len),
+            Some(mut rescued) => {
+                let read = self.read_rescued(handle, &h, &mut rescued, offset, len);
+                if let Some((e, missing)) = rescued.news() {
+                    let loss = Loss {
+                        missing: Some(missing),
+                        ..Loss::new(What::File, h.file, h.path.clone(), &e)
+                    };
+                    lists_of(&self.lists).add(h.list, loss);
+                }
+                self.rescued.insert(handle, rescued);
+                read.map(|buf| (buf, None))
+            }
+        };
+        if let Err(e) = &read
+            && matches!(e.kind, Kind::Io | Kind::Unread)
+            && let Some(open) = self.volumes.iter_mut().find(|v| v.serial == h.serial)
+        {
+            open.unreadable.insert(h.file);
+        }
         if let Some(e) = to_list(&read) {
             let loss = Loss::new(What::File, h.file, h.path, e);
             lists_of(&self.lists).add(h.list, loss);
         }
         read.map(|(buf, _)| buf)
+    }
+
+    /// The volume that @handle, which is @h, was opened on, if it is still open.
+    fn volume_of(&self, handle: u64, h: &Handle) -> Result<usize> {
+        let at = self.volumes.iter().position(|v| v.serial == h.serial);
+        at.ok_or_else(|| {
+            AppError::new(
+                Kind::Gone,
+                format!("handle {handle}: its volume was closed; open the document again"),
+            )
+        })
+    }
+
+    /// As [`Self::read`], @handle being @h, of a file called [`Named::Incomplete`]; what it did not get is
+    /// noted in @rescued. Only what is lost is zeroes: a device that is gone or does not answer is an error.
+    fn read_rescued(
+        &mut self,
+        handle: u64,
+        h: &Handle,
+        rescued: &mut Rescued,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>> {
+        let i = self.volume_of(handle, h)?;
+        self.on_volume(i, h.inum, |open, _| {
+            let mut buf = vec![0; len];
+            let n = open
+                .vol()?
+                .rescue_at(h.file, offset, &mut buf, &mut rescued.gaps)
+                .map_err(|e| AppError::fs(&e, Kind::Io))?;
+            buf.truncate(n);
+            rescued.was_read(offset, n);
+            Ok(buf)
+        })
     }
 
     /// As [`Self::read`], @handle being @h; and what was found to speak against the file, if the bytes are
@@ -1238,16 +1538,7 @@ impl Registry {
         offset: u64,
         len: usize,
     ) -> Result<(Vec<u8>, Option<AppError>)> {
-        let i = self
-            .volumes
-            .iter()
-            .position(|v| v.serial == h.serial)
-            .ok_or_else(|| {
-                AppError::new(
-                    Kind::Gone,
-                    format!("handle {handle}: its volume was closed; open the document again"),
-                )
-            })?;
+        let i = self.volume_of(handle, h)?;
         let (buf, judged, doubted) = self.on_volume(i, h.inum, |open, inum| {
             let (file, _) = open.file(inum)?;
             let mut buf = vec![0; len];
@@ -1263,7 +1554,7 @@ impl Registry {
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
                 if !still_reads_on(h, &doubt) {
-                    return Err(e.with_liftable(admits(&doubt)));
+                    return Err(e.with_liftable(h.named.is_none() && admits(&doubt)));
                 }
                 doubted = Some(e);
             }
@@ -1550,13 +1841,14 @@ mod tests {
             links: HashMap::new(),
             leading: HashMap::new(),
             incomplete: HashMap::new(),
+            unreadable: HashSet::new(),
             told: None,
         };
         let id = open.doc_id(ROOT);
         let registry = Registry {
             volumes: vec![open],
             opens: 1,
-            ..Registry::new(Arc::new(Mutex::new(lists)))
+            ..Registry::new(Arc::new(Mutex::new(lists)), Arc::default())
         };
         (registry, source, id)
     }
@@ -1649,6 +1941,67 @@ mod tests {
     }
 
     #[test]
+    fn only_an_open_disk_with_damage_or_failed_reads_can_have_the_rescue_place() {
+        let sound = |access| {
+            disk(
+                &one_volume(false).0.volumes[0].said,
+                "d",
+                access,
+                &Damage::default(),
+            )
+        };
+        assert!(!offers_rescue(&sound(Access::Open), State::NothingMet));
+        for folders in [State::Unread, State::Damaged] {
+            assert!(offers_rescue(&sound(Access::Open), folders), "{folders:?}");
+            assert!(
+                !offers_rescue(&sound(Access::Locked), folders),
+                "{folders:?}"
+            );
+            assert!(
+                !offers_rescue(&sound(Access::Closed), folders),
+                "{folders:?}"
+            );
+        }
+        let mut found = sound(Access::Open);
+        found.state = DiskState::DamageFound;
+        assert!(
+            offers_rescue(&found, State::NothingMet),
+            "only its files' data"
+        );
+    }
+
+    #[test]
+    fn a_rescue_place_switched_on_for_a_disk_that_cannot_have_it_is_not_there() {
+        let (mut r, _, normal) = one_volume(false);
+        let rescue = Rescue::default();
+        switches_of(&r.switches).insert(1, rescue);
+        assert_eq!(r.roots().len(), 1);
+        r.look();
+        assert_eq!(r.offers(), []);
+        let id = RescueId {
+            uuid: [7; 16],
+            choice: rescue.choice,
+            named: Named::Folder,
+            inum: ROOT,
+        };
+        let id = id.to_string();
+        for kind in [
+            r.document(&id).unwrap_err().kind,
+            r.children(&id).unwrap_err().kind,
+            r.doubt(&id).unwrap_err().kind,
+            r.open_document(&id, true).unwrap_err().kind,
+        ] {
+            assert_eq!(kind, Kind::NotFound);
+        }
+        assert!(r.is_child(&normal, &normal));
+        for (parent, child) in [(&id, &id), (&normal, &id), (&id, &normal)] {
+            assert!(!r.is_child(parent, child), "{parent}, {child}");
+        }
+        r.close(&uuid_text(&[7; 16])).expect("closed");
+        assert!(switches_of(&r.switches).is_empty(), "off with the close");
+    }
+
+    #[test]
     fn a_handle_not_open_is_refused() {
         let (mut r, _, _) = one_volume(false);
         for handle in [0, 1, u64::MAX] {
@@ -1675,6 +2028,7 @@ mod tests {
                 path: Some("/f".into()),
                 judged: 0,
                 unverified_too: false,
+                named: None,
             },
         );
         assert_eq!(r.read(1, 0, 1).unwrap_err().kind, Kind::KeyNeeded, "open");
@@ -1780,6 +2134,7 @@ mod tests {
             path: None,
             judged: 0,
             unverified_too,
+            named: None,
         };
         let unverified = Doubt::new(DoubtKind::Unverified, "doubted");
         let unchecked = Doubt {

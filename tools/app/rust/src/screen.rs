@@ -309,7 +309,7 @@ fn shown_entry(entry: &Entry) -> abfs_ui::Entry {
         wrong: Line {
             weight,
             text: match entry.missing {
-                Some(bytes) => texts::missing(what, bytes),
+                Some(missing) => texts::missing(what, missing.bytes, missing.more),
                 None => what.to_string(),
             },
         },

@@ -22,6 +22,7 @@ use crate::news::News;
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
+use crate::rescue::{Rescue, Switches, locked as switches_of};
 use crate::rows::{Table, doc_table, root_table};
 use crate::settings::{self, Settings};
 use crate::state::{Failure, Refusals, Snapshot};
@@ -29,12 +30,16 @@ use crate::state::{Failure, Refusals, Snapshot};
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
 static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
 
-/// That a disk is known to be worse than was told.
+/// The rescue places that are on. Kept nowhere: none is on after a restart.
+static RESCUES: LazyLock<Arc<Switches>> = LazyLock::new(Arc::default);
+
+/// That a disk is known to be worse than was told, or that a rescue place came, went or shows other files.
 static WORSE: News = News::new();
 
 thread_local! {
     /// The open volumes: used on the engine thread only.
-    static REGISTRY: RefCell<Registry> = RefCell::new(Registry::new(Arc::clone(&LISTS)));
+    static REGISTRY: RefCell<Registry> =
+        RefCell::new(Registry::new(Arc::clone(&LISTS), Arc::clone(&RESCUES)));
 }
 
 /// What the screen shows: held only to copy it or to put a new part in, never over an engine call.
@@ -50,6 +55,7 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
         unverified: 0,
         unchecked: 0,
     },
+    rescues: Vec::new(),
 });
 
 fn shown() -> MutexGuard<'static, Snapshot> {
@@ -69,6 +75,7 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
             {
                 let mut shown = shown();
                 (shown.disks, shown.closed) = (disks, closed);
+                shown.rescues = r.offers();
             }
             if worse {
                 WORSE.tell();
@@ -259,8 +266,9 @@ pub fn doubt(id: String) -> Result<Option<Doubt>> {
 }
 
 /// Waits until a disk is known to be damaged or unread where that was not told before, or more so: the
-/// words in the [`roots`] and above the [`children`] of its folders are then others. What comes before the
-/// next wait counts once, and a disk at most a few times, as its state only gets worse. False: nothing
+/// words in the [`roots`] and above the [`children`] of its folders are then others. Also until
+/// [`set_rescue`] changed something. What comes before the next wait counts once, and a disk at most a few
+/// times, as its state only gets worse. False: nothing
 /// within @limit; without one it waits on. Waits for no engine call; for one thread.
 pub fn wait_for_worse(limit: Option<Duration>) -> bool {
     WORSE.wait(limit)
@@ -336,10 +344,41 @@ pub fn set_unverified_too(on: bool) {
     }
 }
 
+/// The rescue place of the disk open as @open, an [`Offer`](crate::rescue::Offer) of the [`snapshot`]: as
+/// @rescue has it, or None: off. While it is on, other apps have a second root for the disk ([`roots`]), with
+/// ids that the disk's own root does not take, and the other way round. There a damaged file is given out with
+/// zeroes for what cannot be had, and [`losses`] say how much that is; the normal place refuses it as before.
+/// It goes off when the disk is closed and is never kept. A file already open there reads on until its
+/// release or the close. False: no such disk is open, or it is not one that can have it. Waits for no engine
+/// call; any thread may call it. For Rust only, as [`damage`].
+pub fn set_rescue(open: u64, rescue: Option<Rescue>) -> bool {
+    if !shown().rescues.iter().any(|offer| offer.open == open) {
+        return false;
+    }
+    let before = match rescue {
+        Some(rescue) => switches_of(&RESCUES).insert(open, rescue),
+        None => switches_of(&RESCUES).remove(&open),
+    };
+    if before != rescue {
+        let is = match rescue {
+            Some(Rescue { all: true, .. }) => "on, with all files",
+            Some(_) => "on",
+            None => "off",
+        };
+        log(
+            Priority::Info,
+            &format!("the rescue of damaged files: {is}"),
+        );
+        WORSE.tell();
+    }
+    true
+}
+
 /// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
 /// and [`release`], and its size. One that cannot be trusted ([`doubt`]) is refused as `Damaged`,
 /// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`. If there
 /// is a warning about it on the app's screen, the error's message, which the other app may show, names the app.
+/// One of the rescue place ([`set_rescue`]) is given out as its name there says.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
     let opened = on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too));
@@ -382,11 +421,17 @@ pub fn release(handle: u64) -> Result<()> {
 pub fn snapshot() -> Snapshot {
     let stopped = poisoned().map(|first| Stopped::Poisoned(first.clone()).unnamed());
     let (settings, unsaved) = settings::now();
+    let mut now = shown().clone();
+    let on = switches_of(&RESCUES);
+    for offer in &mut now.rescues {
+        offer.on = on.get(&offer.open).copied();
+    }
+    drop(on);
     Snapshot {
         stopped,
         settings,
         unsaved,
-        ..shown().clone()
+        ..now
     }
 }
 

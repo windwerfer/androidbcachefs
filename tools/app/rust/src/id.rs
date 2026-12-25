@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Root and document ids (plan-goal5 4.1): a root is its filesystem's UUID; a document is
 //! `UUID:subvol:inum`, stable while the volume is open (documents-provider.md). Ids come back
-//! from other apps, so they are parsed strictly: only the form made here is accepted.
+//! from other apps, so they are parsed strictly: only the form made here is accepted. A document in the
+//! rescue place is `UUID:CHOICE:NAMED:subvol:inum` ([`RescueId`]): neither form is ever taken for the other.
 
 use std::fmt;
 
 use abfs_fs_read::SubvolInum;
 use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
 use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
+
+use crate::rescue::{Choice, Named};
 
 /// @uuid as `bcachefs show-super` prints it: lower-case hex, 8-4-4-4-12.
 pub fn uuid_text(uuid: &[u8; 16]) -> String {
@@ -86,6 +89,45 @@ impl DocId {
     }
 }
 
+/// A document in the rescue place of an open filesystem: how it is rescued, and as what it was named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RescueId {
+    pub uuid: [u8; 16],
+    pub choice: Choice,
+    pub named: Named,
+    pub inum: SubvolInum,
+}
+
+impl fmt::Display for RescueId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (choice, named) = (self.choice.word(), self.named.word());
+        let SubvolInum { subvol, inum } = self.inum;
+        let uuid = uuid_text(&self.uuid);
+        write!(f, "{uuid}:{choice}:{named}:{subvol}:{inum}")
+    }
+}
+
+impl RescueId {
+    /// The document @text names, if it is exactly as [`RescueId`]'s `Display` writes one.
+    pub fn parse(text: &str) -> Option<RescueId> {
+        let mut parts = text.splitn(4, ':');
+        let (uuid, choice, named) = (parts.next()?, parts.next()?, parts.next()?);
+        let doc = DocId::parse(&format!("{uuid}:{}", parts.next()?))?;
+        Some(RescueId {
+            uuid: doc.uuid,
+            choice: Choice::of_word(choice)?,
+            named: Named::of_word(named)?,
+            inum: doc.inum,
+        })
+    }
+}
+
+/// The filesystem and the inode that the document @text of either place is.
+pub fn inode_of(text: &str) -> Option<([u8; 16], SubvolInum)> {
+    let normal = DocId::parse(text).map(|id| (id.uuid, id.inum));
+    normal.or_else(|| RescueId::parse(text).map(|id| (id.uuid, id.inum)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +182,49 @@ mod tests {
             uuid.clone(),
         ] {
             assert_eq!(DocId::parse(&bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_id_of_one_place_is_never_one_of_the_other() {
+        let inum = SubvolInum {
+            subvol: 1,
+            inum: 4097,
+        };
+        let normal = DocId { uuid: UUID, inum }.to_string();
+        assert_eq!(RescueId::parse(&normal), None);
+        assert_eq!(inode_of(&normal), Some((UUID, inum)));
+        for (named, word) in [
+            (Named::Folder, "folder"),
+            (Named::Whole, "whole"),
+            (Named::Unverified, "unverified"),
+            (Named::Incomplete, "incomplete"),
+        ] {
+            let id = RescueId {
+                uuid: UUID,
+                choice: Choice::Zeroes,
+                named,
+                inum,
+            };
+            let text = id.to_string();
+            assert_eq!(text, format!("{}:zeroes:{word}:1:4097", uuid_text(&UUID)));
+            assert_eq!(RescueId::parse(&text), Some(id));
+            assert_eq!(DocId::parse(&text), None);
+            assert_eq!(inode_of(&text), Some((UUID, inum)));
+        }
+        let uuid = uuid_text(&UUID);
+        for bad in [
+            Choice::Zeroes.root_id(&uuid),
+            format!("{uuid}:zeroes:1:4097"),
+            format!("{uuid}:Zeroes:whole:1:4097"),
+            format!("{uuid}:other:whole:1:4097"),
+            format!("{uuid}:zeroes:other:1:4097"),
+            format!("{uuid}:zeroes:whole:01:4097"),
+            format!("{uuid}:zeroes:whole:1:4097:0"),
+            format!("{uuid}:zeroes::1:4097"),
+        ] {
+            assert_eq!(inode_of(&bad), None, "{bad:?}");
+            assert_eq!(parse_uuid(&bad), None, "{bad:?}");
         }
     }
 }

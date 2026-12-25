@@ -15,6 +15,7 @@ pub mod mime;
 mod news;
 mod registry;
 pub mod report;
+pub mod rescue;
 pub mod resolve;
 pub mod rows;
 pub mod screen;

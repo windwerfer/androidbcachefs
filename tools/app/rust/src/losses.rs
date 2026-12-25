@@ -49,8 +49,27 @@ pub struct Entry {
     /// The option "Open unverified files too" does not open it ([`AppError::unchecked`]), as far as the last
     /// failure of @kind says.
     pub unchecked: bool,
-    /// The bytes that are missing; None: not known.
-    pub missing: Option<u64>,
+    /// What a rescue read did not get of it; None: not known.
+    pub missing: Option<Missing>,
+}
+
+/// How much of a file is missing: given as zeroes, or gone without a trace of where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Missing {
+    pub bytes: u64,
+    /// At least so many: the file was not read to its end, or not all could be told.
+    pub more: bool,
+}
+
+impl Missing {
+    /// What is known after @new, @old being known before: a read that was not of the whole file does not take
+    /// back what an earlier one found.
+    fn known(old: Option<Missing>, new: Option<Missing>) -> Option<Missing> {
+        match (old, new) {
+            (Some(old), Some(new)) if new.more && (!old.more || old.bytes > new.bytes) => Some(old),
+            (old, new) => new.or(old),
+        }
+    }
 }
 
 impl Entry {
@@ -190,8 +209,8 @@ pub struct Part {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Losses {
     pub counts: Counts,
-    /// What was lost, then what was skipped, the worst first, then as it was met. Fewer than the counts
-    /// say if one has [`Count::more`].
+    /// What was lost, folders and then rescued files with gaps; then what was skipped, the worst first, then as
+    /// it was met. Fewer than the counts say if one has [`Count::more`].
     pub entries: Vec<Entry>,
 }
 
@@ -271,6 +290,7 @@ impl List {
             self.counts.of(old).met -= 1;
             self.path_bytes -= old.path_len();
             old_path = old.path.clone();
+            found.missing = Missing::known(old.missing, found.missing);
             if old.doubt() >= found.doubt() {
                 if old.kind != found.kind {
                     found.unchecked = old.unchecked;
@@ -307,8 +327,9 @@ impl List {
     }
 
     /// What the entries are ordered by.
-    fn place((met, entry): &&(u64, Entry)) -> (What, Reverse<DoubtKind>, u64) {
-        (entry.what, Reverse(entry.doubt()), *met)
+    fn place((met, entry): &&(u64, Entry)) -> (What, Reverse<bool>, Reverse<DoubtKind>, u64) {
+        let has_gaps = entry.missing.is_some_and(|missing| missing.bytes > 0);
+        (entry.what, Reverse(has_gaps), Reverse(entry.doubt()), *met)
     }
 
     /// At most @most entries from @first on, or from the start if there is none at @first. Only these are
@@ -404,6 +425,13 @@ impl Lists {
         if let Some(list) = self.lists.iter_mut().find(|l| l.id == id) {
             list.add(found);
         }
+    }
+
+    /// What the list @id says of the file @inum; None if nothing, or only that its disk was gone.
+    pub(crate) fn met(&self, id: u64, inum: SubvolInum) -> Option<DoubtKind> {
+        let (_, entry) = self.get(id)?.entries.get(&inum)?;
+        let of_file = entry.what == What::File && entry.kind != Kind::Gone;
+        of_file.then(|| entry.doubt())
     }
 
     pub(crate) fn listed(&self, id: u64) -> Option<Listed> {
@@ -568,6 +596,60 @@ mod tests {
         let entries = lists.losses(id).unwrap().entries;
         let order: Vec<u64> = entries.iter().map(|e| e.inum.inum).collect();
         assert_eq!(order, [6, 4, 3, 5, 2, 1]);
+    }
+
+    #[test]
+    fn a_rescued_file_with_gaps_comes_before_what_was_skipped_and_keeps_its_number() {
+        let (mut lists, id) = one();
+        let missing = |bytes, more| Some(Missing { bytes, more });
+        lists.add(id, entry(1, Kind::Damaged));
+        lists.add(id, entry(2, Kind::Unverified));
+        for (found, is) in [
+            (missing(5, true), missing(5, true)),
+            (missing(3, true), missing(5, true)),
+            (None, missing(5, true)),
+            (missing(4, false), missing(4, false)),
+            (missing(9, true), missing(4, false)),
+            (missing(0, false), missing(0, false)),
+            (missing(7, false), missing(7, false)),
+        ] {
+            let rescued = Entry {
+                missing: found,
+                ..entry(2, Kind::Unverified)
+            };
+            lists.add(id, rescued);
+            let entries = lists.losses(id).unwrap().entries;
+            let of = entries.iter().find(|e| e.inum.inum == 2).unwrap();
+            assert_eq!(of.missing, is, "{found:?}");
+        }
+        lists.add(id, folder(3, Kind::Unread));
+        let order: Vec<u64> = lists
+            .losses(id)
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.inum.inum)
+            .collect();
+        assert_eq!(order, [3, 2, 1]);
+    }
+
+    #[test]
+    fn what_a_list_says_of_a_file_is_not_that_its_disk_was_gone() {
+        let (mut lists, id) = one();
+        for (inum, kind, is) in [
+            (1, Kind::Damaged, Some(DoubtKind::Damaged)),
+            (2, Kind::Unverified, Some(DoubtKind::Unverified)),
+            (3, Kind::Io, Some(DoubtKind::Unread)),
+            (4, Kind::Gone, None),
+        ] {
+            lists.add(id, entry(inum, kind));
+            let of = |list, inum| lists.met(list, SubvolInum { subvol: 1, inum });
+            assert_eq!(of(id, inum), is, "{kind:?}");
+            assert_eq!(of(id, 9), None, "not in it");
+            assert_eq!(of(id + 1, inum), None, "no such list");
+        }
+        lists.add(id, folder(5, Kind::Damaged));
+        assert_eq!(lists.met(id, SubvolInum { subvol: 1, inum: 5 }), None);
     }
 
     #[test]

@@ -31,13 +31,12 @@ From Rust to Java:
 | Roots, a document, a directory listing | a `MatrixCursor` Rust builds in the projection Java passed: name, MIME type, size, time, flags, a stable id; for a listing also a warning, a text in its extras |
 | An open document | a handle (a `long`) and its size; Java never sees a pointer |
 | File data | bytes copied into a buffer Java owns |
-| Whether a document is below another; that a disk is known to be worse than was told | a boolean |
+| Whether a document is below another; that a disk is known to be worse than was told, or its rescue place changed | a boolean |
 | When the screen is drawn next | a `long`: 0 at once, above 0 ask again in so many milliseconds, below 0 never: show the text instead |
 | What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id, for the file browser; `share`: the report) |
 | An error | see *Errors* |
 
-Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared mutable state. Adding a kind of call is a
-change to this contract.
+Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared mutable state. A new kind of call changes this contract.
 
 ## The calls
 
@@ -47,7 +46,7 @@ change to this contract.
 | `UsbVolumes.open(fd, device)` | open the USB disk, register its filesystem; its root id | `IOException` |
 | `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
 | `UsbVolumes.notOpened(device, allowed)` | why a plugged-in device is not open | nothing |
-| `UsbVolumes.worse()` | waits until a disk is known to be worse than was told; then Java notifies the roots and the open folders. False: it cannot wait | nothing: logged |
+| `UsbVolumes.worse()` | waits until a disk is known to be worse than was told, or its rescue place comes, goes or shows other files; then Java notifies the roots and the open folders. False: it cannot wait | nothing: logged |
 | `MainActivity.status()` | the plain text: shown if the screens cannot be drawn, and the view's description | nothing |
 | `UiView.created()`, `resumed()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; the app is on the screen again; what Android says of the window; one touch | nothing |
 | `UiView.goBack()` | Back; false: leave the app | nothing |
@@ -133,6 +132,7 @@ in `tools/app/rust/src/view/` check the screen's calls below JNI, without OpenGL
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | rescue on request (owner, 2026-12-23, R4 and R6; plan-damage D8) | *What crosses*, *The calls*: `UsbVolumes.worse` also tells of the rescue place; no new call |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *What crosses*: a listing's warning; *The calls*, *Threading*: `UsbVolumes.worse` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet; *The calls*: `UsbVolumes.filesDir` |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing code does not stop other apps from reading" (owner, 2026-12-22, Q2 = a) | the screen: *What crosses*, *The calls* (`UiView`, `UsbVolumes.notOpened`), *Threading*, *Errors*, *Checks* |

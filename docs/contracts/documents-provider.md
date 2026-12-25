@@ -21,50 +21,57 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Documents
 
-- A document id is stable: built from the root and the engine's own identity of the file
-  (subvolume and inode), not from a list position, and the same after the disk is unplugged and
-  plugged in again and after the app restarts, so an app may keep it as a saved location (owner,
-  2026-12-21).
-- Columns: display name, MIME type (from the name's extension by a table in Rust, without regard to
-  case, `application/octet-stream` if unknown; `Document.MIME_TYPE_DIR` for a directory), size, last
-  modified (the file's mtime), flags.
-- Document flags are never any of `FLAG_SUPPORTS_WRITE`, `FLAG_SUPPORTS_DELETE`,
-  `FLAG_SUPPORTS_RENAME`, `FLAG_SUPPORTS_MOVE`, `FLAG_SUPPORTS_COPY`, `FLAG_SUPPORTS_REMOVE`,
-  `FLAG_DIR_SUPPORTS_CREATE`.
-- Regular files and directories are shown. A symlink is shown as what it points to only when its
-  target is relative and resolves below the filesystem's root, through at most 40 symlinks; an
-  absolute target (the mount point is unknown), one that leaves the root, a dangling one, a longer
-  chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and
-  sockets are left out. That does not depend on which folder was listed first: a parent that is not known
-  yet is read from the disk, and a symlink whose way cannot be told is an entry left out with a warning.
-- A symlink to a directory is listed under the link's name with `MIME_TYPE_DIR` and the target
-  directory's document id, so it opens as that directory: one directory under two names, as a
-  regular file with hard links (owner, 2026-12-21, Q2 = a); the id's own row keeps the target's
-  name. A symlink to a regular file keeps its own id and reads the target's bytes.
+- A document id is stable: built from the root and the engine's own identity of the file (subvolume and inode), not from a list position,
+  and the same after the disk is unplugged and plugged in again and after the app restarts, so an app may keep it as a saved location
+  (owner, 2026-12-21).
+- Columns: display name, MIME type (from the name's extension by a table in Rust, without regard to case, `application/octet-stream` if
+  unknown; `Document.MIME_TYPE_DIR` for a directory), size, last modified (the file's mtime), flags.
+- Document flags are never any of `FLAG_SUPPORTS_WRITE`, `FLAG_SUPPORTS_DELETE`, `FLAG_SUPPORTS_RENAME`, `FLAG_SUPPORTS_MOVE`,
+  `FLAG_SUPPORTS_COPY`, `FLAG_SUPPORTS_REMOVE`, `FLAG_DIR_SUPPORTS_CREATE`.
+- Regular files and directories are shown. A symlink is shown as what it points to only when its target is relative and resolves below the
+  filesystem's root, through at most 40 symlinks; an absolute target (the mount point is unknown), one that leaves the root, a dangling
+  one, a longer chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and sockets are
+  left out. That does not depend on which folder was listed first: a parent that is not known yet is read from the disk, and a symlink
+  whose way cannot be told is an entry left out with a warning.
+- A symlink to a directory is listed under the link's name with `MIME_TYPE_DIR` and the target directory's document id, so it opens as
+  that directory: one directory under two names, as a regular file with hard links (owner, 2026-12-21, Q2 = a); the id's own row keeps the
+  target's name. A symlink to a regular file keeps its own id and reads the target's bytes.
 
 ## Trees
 
-- `isChildDocument(parent, document)` is true when `document` is `parent` itself (as Android's
-  own `FileSystemProvider` answers; `DocumentsProvider` allows that case before it asks) or lies
-  below it, directly or deeper. Android calls it for every request through a tree URI and refuses
-  the request with `SecurityException` when it is false.
-- It is answered from the directories each document was listed in since its volume opened (by a
-  listing, a lookup, or a symlink's resolution), without reading the disk; a regular file with hard
-  links is below each directory it was listed in. A symlink to a regular file is below the
-  directory that holds the link, not its target's; a symlink to a directory is its target, below
-  the target's directories only, so a tree rooted at the link's directory does not hold a target
-  that lies elsewhere. The walk visits each directory once, so it ends on any input.
-- The same id twice is true on any volume open and not gone, locked or not. Otherwise it is
-  false, and never throws, for an id that is not ours, two ids of different volumes, a volume
-  closed, gone or locked, a document not listed since the open, and a failure of the call (logged).
+- `isChildDocument(parent, document)` is true when `document` is `parent` itself (as Android's own `FileSystemProvider` answers;
+  `DocumentsProvider` allows that case before it asks) or lies below it, directly or deeper. Android calls it for every request through a
+  tree URI and refuses the request with `SecurityException` when it is false.
+- It is answered from the directories each document was listed in since its volume opened (by a listing, a lookup, or a symlink's
+  resolution), without reading the disk; a regular file with hard links is below each directory it was listed in. A symlink to a regular
+  file is below the directory that holds the link, not its target's; a symlink to a directory is its target, below the target's
+  directories only, so a tree rooted at the link's directory does not hold a target that lies elsewhere. The walk visits each directory
+  once, so it ends on any input.
+- The same id twice is true on any volume open and not gone, locked or not. Otherwise it is false, and never throws, for an id that is not
+  ours, two ids of different volumes, a volume closed, gone or locked, a document not listed since the open, and a failure of the call
+  (logged).
+
+## The rescue place
+
+- A second root, "Rescue: TITLE", behind the disk's own, only while the user has it on in our app. It can be on only for an open
+  disk of which damage is known or not everything could be read. It goes when the disk is closed or unplugged and is never kept.
+- Its root id is `UUID:zeroes`, its document ids `UUID:zeroes:NAMED:subvol:inum`: `zeroes` is how a file is rescued, NAMED (`folder`,
+  `whole`, `unverified`, `incomplete`) as what the document was listed, which decides how it is read. No id of one place is found in, or a child
+  in, the other. While the place is off its ids throw `FileNotFoundException`. The disk's own root refuses what it refused before.
+- It lists every folder, and of the files only those known to be damaged, unread or unverified; with "all files" also the others. A
+  warning above each folder says so. A listing leaves out what the normal one does.
+- `NAME.incomplete`, of the type `application/octet-stream`: a damaged or unread file. What cannot be had is zeroes at its place, at the full
+  size. `STEM.unverified.EXT`, of its own type: read as it is, an error where a checksum is wrong. A file with its own name: nothing is known to
+  be wrong; a wrong checksum is an error. A name is cut before these words to stay within 255 bytes.
+- Zeroes stand only for data that is damaged or behind a bad sector. A device that is gone or does not answer in time is an IO error.
+- How much is missing of a file is in our app's list, not told to the reading app: "at least" so much if it was not read to its end.
 
 ## Read-only behaviour
 
-- `openDocument` with mode `"r"` returns a read-only file descriptor that reads through the engine.
-  Any other mode (`"w"`, `"wt"`, `"wa"`, `"rw"`, `"rwt"`) throws `UnsupportedOperationException`;
-  it is never quietly downgraded to `"r"`.
-- `createDocument`, `deleteDocument`, `renameDocument`, `moveDocument`, `copyDocument` and
-  `removeDocument` throw `UnsupportedOperationException`.
+- `openDocument` with mode `"r"` returns a read-only file descriptor that reads through the engine. Any other mode (`"w"`, `"wt"`, `"wa"`,
+  `"rw"`, `"rwt"`) throws `UnsupportedOperationException`; it is never quietly downgraded to `"r"`.
+- `createDocument`, `deleteDocument`, `renameDocument`, `moveDocument`, `copyDocument` and `removeDocument` throw
+  `UnsupportedOperationException`.
 - Nothing the provider does writes to the disk, its metadata or its journal.
 
 ## Failure
@@ -126,6 +133,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new) |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *Roots*: the summary; *Failure*: a folder listed in part, the warning on a listing, when a change is told; *Checks*: the damage test |
 | 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: when the message for `Unverified` names our app, and where that tells of it; a file open from before the option |
 | 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |

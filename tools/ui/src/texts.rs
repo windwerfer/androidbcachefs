@@ -101,6 +101,18 @@ pub fn left_out(entries: Option<u64>, damage: bool) -> String {
     }
 }
 
+/// The rescue place of the disk @name in other apps, beside the disk itself.
+pub fn rescue_of(name: &str) -> String {
+    format!("Rescue: {name}")
+}
+
+/// Before the device in the line under that name.
+pub const ROOT_RESCUE: &str = "Damaged files, gaps filled with zeroes";
+/// Above the entries of its folders, the first one unless it shows all files.
+pub const RESCUE_ONLY: &str = "Only files known to be damaged or not verified are shown here.";
+pub const RESCUE_CHECK: &str = "Parts of a file named incomplete may be missing, replaced by zeroes or old: \
+    check each file.";
+
 pub const OPEN_FILES: &str = "Open in the file browser";
 pub const SHOW_LIST: &str = "Show these files and folders";
 
@@ -141,9 +153,14 @@ pub const IS_UNCHECKED: &str = "cannot be verified, parts may be missing: it doe
 pub const IS_NOT_READ: &str = "not completely read";
 pub const MAY_MISS_ENTRIES: &str = "may miss entries";
 
-pub fn missing(what: &str, bytes: u64) -> String {
-    let unit = if bytes == 1 { "byte" } else { "bytes" };
-    format!("{what}, {bytes} {unit} missing")
+/// Of a file that was rescued; @more: at least so many bytes.
+pub fn missing(what: &str, bytes: u64, more: bool) -> String {
+    let least = if more { "at least " } else { "" };
+    match bytes {
+        0 if !more => format!("{what}, no missing part was found"),
+        1 => format!("{what}, {least}1 byte missing"),
+        _ => format!("{what}, {least}{bytes} bytes missing"),
+    }
 }
 
 /// If no app opens the disk @name.
@@ -230,6 +247,19 @@ pub const CLOSE: &str = "Close";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_missing_is_said_with_at_least_if_there_may_be_more() {
+        for (bytes, more, is) in [
+            (0, false, "damaged, no missing part was found"),
+            (1, false, "damaged, 1 byte missing"),
+            (1, true, "damaged, at least 1 byte missing"),
+            (512, false, "damaged, 512 bytes missing"),
+            (512, true, "damaged, at least 512 bytes missing"),
+        ] {
+            assert_eq!(missing(IS_DAMAGED, bytes, more), is);
+        }
+    }
 
     #[test]
     fn what_a_folder_left_out_is_called_damage_only_if_it_is() {
