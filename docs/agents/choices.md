@@ -5,6 +5,11 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by the manager session (what the first run of the screens on the tablet showed)
+
+- **"Open in the file browser" names the system's file browser** (`MainActivity.files`), and leaves it open only where neither of its two
+  packages is there: on the owner's tablet three apps say that they take a root, a code editor among them, and Android asked which one.
+
 ## 2026-12-25: taken by session damage-d9 (the thread of `front`)
 
 - **Whether our app is in front is told by a thread of its own,** `abfs-front`, in order; not from the main thread, as the entry below has it: the rule that no
