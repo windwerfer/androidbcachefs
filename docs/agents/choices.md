@@ -5,6 +5,24 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s6-fix (the review of S6)
+
+- **A closed warning stays away until the user was away.** After Cancel, Close or Back, a line with a button on the first screen leads to the
+  warning; it comes over the screen again only once the app is back on the screen or a disk was opened anew. Another app that tries a
+  hundred files must not block the screen. The line goes when such files are allowed (if it is about those) or a disk is opened anew.
+- **"Open such files anyway" takes no press in the first second,** counted anew whenever the app comes back, and touches made before the
+  warning was drawn are dropped. What it switches is kept, so a tap meant for something else must not reach it. Cancel works at once.
+- **Java tells when the app is back** (`UiView.resumed`). Rust could only guess it from the time between two frames.
+- **The warning comes only where it helps:** for a file that the option would open, or one whose losses cannot be noticed, which has its own
+  text. A folder asked for as a file, or a file open from before the option, does not bring the button once the option is on.
+- **An option switched off goes from the storage first:** the file that has it on is removed before the new one is written, without waiting for
+  a write in hand, which then does not put its file in place. A file that is not accepted is removed at the start.
+- **Without a thread to write them the settings are not written,** as the one that draws must not wait for the storage; the screens say so. For an
+  option switched off the file is removed there all the same: that is short, and the safer side.
+- **One try to open the disk, the root's address,** in place of the two of session s6: no other app may list the folder by an address of ours, and
+  a grant for one document does not change that. If the Files app does not take it, the user is told where to look.
+- **The notification is no choice of session s6:** the owner decided it (2026-12-22 Q6, 2026-12-24); plan-damage D5 and D9 build it.
+
 ## 2026-12-25: taken by session s6 (plan-goal6 S6, the actions behind the screens)
 
 - **The settings file is good only to the letter:** the app compares it with the few texts it can write itself, so there is no parser, and no

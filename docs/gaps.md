@@ -494,14 +494,16 @@ Withdrawn: it concerned tooling outside this repository.
 - **No picture, and no text either,** if Android makes no surface for OpenGL: `GLSurfaceView` only logs that and waits, so nothing tells
   the app. And a view whose OpenGL context is not the newest one draws nothing, but `GLSurfaceView` still shows its buffer, whatever is in
   it. Neither was seen; both found by reading (review of S5).
-- **Actions, built and never seen on a device:** whether the tablet's Files app opens at the disk, and what other file apps do with the
-  second try, the address of its top folder; the share sheet, and whether each app takes a report of 96 KiB.
+- **Actions, built and never seen on a device:** whether the tablet's Files app opens at the disk; the share sheet, and whether each app
+  takes a report of 96 KiB.
 - **The warning about unverified files waits in our app:** nothing brings the user there but the message of the failed open, and the other
-  app may not show that. The owner was told of a notification (decision of 2026-12-24); it is not built, as from Android 13 on it
-  needs a permission of the user's. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
+  app may not show that. The notification that leads to it is decided (2026-12-22 Q6, 2026-12-24) and not part of S6: it comes with
+  plan-damage D5 and D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
+  failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
-  ends in the moment between a press and the end of the write, the earlier settings are back, the option for unverified files too.
+  ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified
+  files stays on only if it ends before the old file is removed, the first thing done after the press.
 - **Letters:** one font file is used. A name in a script it lacks shows boxes. It is the first of Roboto and a few others that the
   device has; with none of them the app shows the plain text.
 - **Languages and screen readers:** English only, all texts in `tools/ui/src/texts.rs`, except the reasons of errors, which come with
