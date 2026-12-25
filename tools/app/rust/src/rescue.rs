@@ -224,6 +224,12 @@ impl Rescued {
         }
     }
 
+    /// Whether the engine met no error since the file was last judged, @errors being what
+    /// [`Rescued::judged`] is of now.
+    pub(crate) fn is_judged(&self, errors: u64) -> bool {
+        errors == self.judged
+    }
+
     /// The file judged again, @errors being what [`Rescued::judged`] was before it: what was found counts
     /// also for what was read before.
     pub(crate) fn judged_again(
@@ -476,6 +482,40 @@ mod tests {
         rescued.was_read(0, 100);
         let (_, missing) = rescued.news().expect("a number");
         assert_eq!((missing.bytes, missing.more), (10, true));
+    }
+
+    #[test]
+    fn an_error_met_since_has_the_file_judged_again() {
+        let mut rescued = Rescued::new(100, 3, None, Some(0));
+        assert!(rescued.is_judged(3));
+        assert!(!rescued.is_judged(4), "one more since then");
+        rescued.judged_again(4, None, Some(0));
+        assert!(rescued.is_judged(4) && !rescued.is_judged(5));
+    }
+
+    #[test]
+    fn more_gaps_than_are_kept_make_the_number_at_least() {
+        const SIZE: u64 = 1 << 20;
+        for (is_lost, kind) in [(true, Kind::Damaged), (false, Kind::Unread)] {
+            let mut rescued = Rescued::new(SIZE, 0, None, Some(0));
+            let Gaps { lost, unknown } = &mut rescued.gaps;
+            let gaps = if is_lost { lost } else { unknown };
+            // Each a byte, with one between them.
+            for at in (0..SIZE).step_by(2) {
+                gaps.add(at..at + 1);
+            }
+            assert!(gaps.more(), "not enough gaps for this test");
+            let bytes = gaps.bytes();
+            rescued.was_read(0, SIZE as usize);
+            let (e, missing) = rescued.news().expect("a number");
+            assert_eq!(e.kind, kind);
+            let is = Missing {
+                bytes,
+                more: true,
+                whole: true,
+            };
+            assert_eq!(missing, is);
+        }
     }
 
     #[test]

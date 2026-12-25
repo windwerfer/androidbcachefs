@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
+use std::hash::Hash;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -70,6 +71,20 @@ struct Entry {
 struct Asked {
     inodes: HashMap<SubvolInum, Option<Doubt>>,
     entries: HashMap<Entry, Option<Doubt>>,
+}
+
+/// What was @asked before of @one, or else what @judge says of it now.
+fn once<T: Clone + Eq + Hash>(
+    asked: &mut HashMap<T, Option<Doubt>>,
+    one: &T,
+    judge: impl FnOnce() -> Result<Option<Doubt>>,
+) -> Result<Option<Doubt>> {
+    if let Some(doubt) = asked.get(one) {
+        return Ok(doubt.clone());
+    }
+    let doubt = judge()?;
+    asked.insert(one.clone(), doubt.clone());
+    Ok(doubt)
 }
 
 impl Known {
@@ -426,6 +441,55 @@ fn careful(judged: Result<Named>) -> Result<Option<Named>> {
         Err(e) if matches!(e.kind, Kind::Timeout | Kind::Refused) => Ok(None),
         judged => judged.map(Some),
     }
+}
+
+/// What was @judged of a file; a failure that is its [`own`] speaks against it with what @says makes of it.
+fn or_failure(
+    judged: Result<Option<Doubt>>,
+    says: impl FnOnce(&AppError) -> Result<Doubt>,
+) -> Result<Option<Doubt>> {
+    match judged {
+        Err(e) => says(&own(e)?).map(Some),
+        judged => judged,
+    }
+}
+
+/// The number @told of a file; None if a failure that is its [`own`] kept it from being told.
+fn or_not_told(told: Result<Option<u64>>) -> Result<Option<u64>> {
+    match told {
+        Err(e) => own(e).map(|_| None),
+        told => told,
+    }
+}
+
+/// The @rows of the folder @id of the rescue place with their ids there, and how many files could not be judged:
+/// those are [`Named::Incomplete`]. @judge names a file, each asked for once; None: there is no time left.
+fn named_rows(
+    id: RescueId,
+    rows: Vec<DocRow>,
+    mut judge: impl FnMut(SubvolInum) -> Option<Result<Named>>,
+) -> Result<(Vec<(RescueId, DocRow)>, usize)> {
+    let mut names = HashMap::new();
+    let mut unjudged = 0;
+    let mut docs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let inum = DocId::parse(&row.document_id).map(|doc| doc.inum);
+        let inum = inum
+            .ok_or_else(|| AppError::new(Kind::Internal, format!("{}: no id", row.document_id)))?;
+        let named = match names.get(&inum) {
+            _ if row.mime == mime::DIR => Named::Folder,
+            Some(named) => *named,
+            None => {
+                let judged = judge(inum).map_or(Ok(None), careful)?;
+                unjudged += usize::from(judged.is_none());
+                let named = judged.unwrap_or(Named::Incomplete);
+                names.insert(inum, named);
+                named
+            }
+        };
+        docs.push((RescueId { named, inum, ..id }, row));
+    }
+    Ok((docs, unjudged))
 }
 
 /// What the failure @e, an entry's [`own`], says of it.
@@ -802,28 +866,21 @@ impl Open {
         }
         let mut worst = self.incomplete.get(&inum).map(|left| left.doubt.clone());
         for at in read {
-            if let Some(doubt) = asked.inodes.get(&at) {
-                worst = Doubt::worst(worst, doubt.clone());
-                continue;
-            }
-            let doubt = match vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io)) {
-                Err(e) if e.kind == Kind::NotFound && refers_to(&self.known, at) => {
-                    Some(vol.doubt_of_failure(e.unnamed()))
+            let doubt = once(&mut asked.inodes, &at, || {
+                match vol.doubt(at).map_err(|e| AppError::fs(&e, Kind::Io)) {
+                    Err(e) if e.kind == Kind::NotFound && refers_to(&self.known, at) => {
+                        Ok(Some(vol.doubt_of_failure(e.unnamed())))
+                    }
+                    doubt => doubt,
                 }
-                doubt => doubt?,
-            };
-            asked.inodes.insert(at, doubt.clone());
+            })?;
             worst = Doubt::worst(worst, doubt);
         }
         for entry in way.entries {
-            if let Some(doubt) = asked.entries.get(entry) {
-                worst = Doubt::worst(worst, doubt.clone());
-                continue;
-            }
-            let doubt = vol
-                .doubt_of_entry(entry.dir, OsStr::from_bytes(&entry.name))
-                .map_err(|e| AppError::fs(&e, Kind::Io))?;
-            asked.entries.insert(entry.clone(), doubt.clone());
+            let doubt = once(&mut asked.entries, entry, || {
+                vol.doubt_of_entry(entry.dir, OsStr::from_bytes(&entry.name))
+                    .map_err(|e| AppError::fs(&e, Kind::Io))
+            })?;
             worst = Doubt::worst(worst, doubt);
         }
         if worst.is_none() {
@@ -834,13 +891,8 @@ impl Open {
 
     /// [`Self::doubt_once`]; a failure to judge @inum is one too. Err: a failure that is not its own.
     fn doubt_or_failure(&mut self, inum: SubvolInum, asked: &mut Asked) -> Result<Option<Doubt>> {
-        match self.doubt_once(inum, asked) {
-            Err(e) => {
-                let e = own(e)?;
-                Ok(Some(doubt_of(self.vol()?, &e)))
-            }
-            Ok(doubt) => Ok(doubt),
-        }
+        let judged = self.doubt_once(inum, asked);
+        or_failure(judged, |e| Ok(doubt_of(self.vol()?, e)))
     }
 
     /// As what the rescue place names the file @inum: by the worst that is known, now or by the list, of which
@@ -852,13 +904,23 @@ impl Open {
         asked: &mut Asked,
     ) -> Result<Named> {
         let now = self.doubt_or_failure(inum, asked)?;
+        Ok(self.named_by(inum, now, met))
+    }
+
+    /// As [`Self::named`], @now being what speaks against the file now.
+    fn named_by(
+        &self,
+        inum: SubvolInum,
+        now: Option<Doubt>,
+        met: &dyn Fn(SubvolInum) -> Option<Doubt>,
+    ) -> Named {
         let target = self.links.get(&inum).and_then(|link| link.target);
         let file = target.map_or(inum, |(file, _)| file);
         if self.unreadable.contains(&file) {
-            return Ok(Named::Incomplete);
+            return Named::Incomplete;
         }
         let listed = Doubt::worst(met(inum), met(file));
-        Ok(Named::of(Doubt::worst(now, listed).as_ref()))
+        Named::of(Doubt::worst(now, listed).as_ref())
     }
 
     /// @row, which the normal place has of a document, as that of @id.
@@ -910,31 +972,9 @@ impl Open {
         let begin = self.failed_reads().0;
         let until = Instant::now() + JUDGED_FOR;
         let mut asked = Asked::default();
-        let mut names = HashMap::new();
-        let mut unjudged = 0;
-        let mut docs = Vec::with_capacity(rows.len());
-        for row in rows {
-            let inum = DocId::parse(&row.document_id).map(|doc| doc.inum);
-            let inum = inum.ok_or_else(|| {
-                AppError::new(Kind::Internal, format!("{}: no id", row.document_id))
-            })?;
-            let named = match names.get(&inum) {
-                _ if row.mime == mime::DIR => Named::Folder,
-                Some(named) => *named,
-                None => {
-                    let judged = if Instant::now() < until {
-                        careful(self.named(inum, met, &mut asked))?
-                    } else {
-                        None
-                    };
-                    unjudged += usize::from(judged.is_none());
-                    let named = judged.unwrap_or(Named::Incomplete);
-                    names.insert(inum, named);
-                    named
-                }
-            };
-            docs.push((RescueId { named, inum, ..id }, row));
-        }
+        let (docs, unjudged) = named_rows(id, rows, |inum| {
+            (Instant::now() < until).then(|| self.named(inum, met, &mut asked))
+        })?;
         if self.failed_reads().0 != begin && self.still_reads(begin) == Err(SourceError::Gone) {
             let gone = format!("{}: gone", self.device);
             return Err(AppError::new(Kind::Gone, gone));
@@ -977,10 +1017,8 @@ impl Open {
 
     /// The bytes that are gone from @file without a trace of where; None if that cannot be told.
     fn gone_from(&mut self, file: SubvolInum) -> Result<Option<u64>> {
-        match self.vol()?.missing(file) {
-            Ok(gone) => Ok(gone),
-            Err(e) => own(AppError::fs(&e, Kind::Io)).map(|_| None),
-        }
+        let gone = self.vol()?.missing(file);
+        or_not_told(gone.map_err(|e| AppError::fs(&e, Kind::Io)))
     }
 
     /// As [`Self::file`], @shown being its [`Self::shown`], refused if it cannot be trusted, or with
@@ -1618,7 +1656,7 @@ impl Registry {
             buf.truncate(n);
             rescued.was_read(offset, n);
             let errors = open.vol()?.errors();
-            if errors == rescued.judged {
+            if rescued.is_judged(errors) {
                 return Ok((buf, None));
             }
             let doubt = open.doubt_or_failure(inum, &mut Asked::default())?;
@@ -2276,6 +2314,140 @@ mod tests {
             );
         }
         assert_eq!(careful(Ok(Named::Whole)), Ok(Some(Named::Whole)));
+    }
+
+    #[test]
+    fn what_was_asked_once_speaks_against_every_file_that_shares_it() {
+        let doubt = Doubt::new(DoubtKind::Unverified, "the way");
+        let mut asked = HashMap::new();
+        let first = once(&mut asked, &ino(2), || Ok(Some(doubt.clone())));
+        assert_eq!(first, Ok(Some(doubt.clone())));
+        let again = once(&mut asked, &ino(2), || panic!("asked again"));
+        assert_eq!(again, Ok(Some(doubt)));
+        assert_eq!(once(&mut asked, &ino(3), || Ok(None)), Ok(None));
+        // A failure is no answer to keep.
+        let failed = AppError::new(Kind::Timeout, "failed");
+        let e = once(&mut asked, &ino(4), || Err(failed.clone()));
+        assert_eq!(e, Err(failed));
+        assert_eq!(once(&mut asked, &ino(4), || Ok(None)), Ok(None));
+    }
+
+    #[test]
+    fn a_failure_to_judge_a_file_speaks_against_it_unless_it_is_the_devices() {
+        let doubt = Doubt::new(DoubtKind::Unread, "failed");
+        for (kind, own) in [
+            (Kind::Damaged, true),
+            (Kind::Io, true),
+            (Kind::Unread, true),
+            (Kind::NotFound, true),
+            (Kind::Gone, false),
+            (Kind::Timeout, false),
+            (Kind::Refused, false),
+        ] {
+            let failed = AppError::new(kind, "failed");
+            let judged = or_failure(Err(failed.clone()), |e| {
+                assert_eq!(*e, failed);
+                Ok(doubt.clone())
+            });
+            let told = or_not_told(Err(failed.clone()));
+            if own {
+                assert_eq!(judged, Ok(Some(doubt.clone())), "{kind:?}");
+                assert_eq!(told, Ok(None), "{kind:?}: no number, not none missing");
+            } else {
+                assert_eq!(judged, Err(failed.clone()), "{kind:?}");
+                assert_eq!(told, Err(failed), "{kind:?}");
+            }
+        }
+        for judged in [None, Some(doubt)] {
+            let is = or_failure(Ok(judged.clone()), |_| panic!("no failure"));
+            assert_eq!(is, Ok(judged));
+        }
+        for told in [None, Some(0), Some(8)] {
+            assert_eq!(or_not_told(Ok(told)), Ok(told));
+        }
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_judged_is_called_incomplete() {
+        let id = RescueId {
+            uuid: [7; 16],
+            choice: Rescue::default().choice,
+            named: Named::Folder,
+            inum: ROOT,
+        };
+        let open = one_volume(false).0.volumes.remove(0);
+        let row = |inum, mime| DocRow {
+            document_id: open.doc_id(ino(inum)),
+            name: format!("n{inum}"),
+            mime,
+            size: None,
+            mtime_ms: None,
+        };
+        let file = mime::UNKNOWN;
+        let rows = vec![
+            row(1, mime::DIR),
+            row(2, file),
+            // Another name of the same file.
+            row(2, file),
+            row(3, file),
+            row(4, file),
+        ];
+        let mut asked = Vec::new();
+        let named = named_rows(id, rows.clone(), |inum| {
+            asked.push(inum.inum);
+            match inum.inum {
+                2 => Some(Ok(Named::Whole)),
+                3 => Some(Err(AppError::new(Kind::Timeout, "no answer"))),
+                _ => None,
+            }
+        });
+        let (docs, unjudged) = named.expect("the folder");
+        let is: Vec<(u64, Named)> = docs
+            .iter()
+            .map(|(id, _)| (id.inum.inum, id.named))
+            .collect();
+        let want = [
+            (1, Named::Folder),
+            (2, Named::Whole),
+            (2, Named::Whole),
+            (3, Named::Incomplete),
+            (4, Named::Incomplete),
+        ];
+        assert_eq!(is, want);
+        assert_eq!((unjudged, asked), (2, vec![2, 3, 4]));
+        let gone = |_| Some(Err(AppError::new(Kind::Gone, "gone")));
+        let e = named_rows(id, rows, gone).unwrap_err();
+        assert_eq!(e.kind, Kind::Gone);
+    }
+
+    #[test]
+    fn a_link_is_named_by_what_is_known_of_its_file() {
+        let (link, file) = (ino(3), ino(4));
+        let mut open = one_volume(false).0.volumes.remove(0);
+        let to_file = Link {
+            target: Some((file, Ino::File)),
+            ..Link::default()
+        };
+        open.links.insert(link, to_file);
+        let doubt = || Some(Doubt::new(DoubtKind::Unverified, "listed"));
+        let none = |_: SubvolInum| None::<Doubt>;
+        for inum in [link, file] {
+            assert_eq!(open.named_by(inum, None, &none), Named::Whole);
+            assert_eq!(open.named_by(inum, doubt(), &none), Named::Unverified);
+            let of_file = |at: SubvolInum| if at == file { doubt() } else { None };
+            assert_eq!(open.named_by(inum, None, &of_file), Named::Unverified);
+        }
+        let of_link = |at: SubvolInum| if at == link { doubt() } else { None };
+        assert_eq!(open.named_by(link, None, &of_link), Named::Unverified);
+        assert_eq!(open.named_by(file, None, &of_link), Named::Whole);
+        // A read of it failed: nothing milder that is known of it hides that.
+        open.unreadable.insert(file);
+        for inum in [link, file] {
+            for now in [None, doubt()] {
+                assert_eq!(open.named_by(inum, now, &none), Named::Incomplete);
+            }
+        }
+        assert_eq!(open.named_by(ino(5), None, &none), Named::Whole);
     }
 
     #[test]

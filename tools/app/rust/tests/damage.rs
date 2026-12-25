@@ -3413,6 +3413,36 @@ fn check_rescue_many(image: &Path, bytes: &[u8], nodes: &[Node]) {
     }
     marks.assert_met(&shown);
     shown.close();
+    check_rescue_list_unplugged(image, &marks, nodes);
+}
+
+/// The device is pulled between the normal listing of the folder with all the files, which @marks makes doubtful,
+/// and the one in the rescue place: that finds the names in memory, but not what is to be known of the files. No
+/// list of files that are all called incomplete.
+fn check_rescue_list_unplugged(image: &Path, marks: &Marks, nodes: &[Node]) {
+    let faults = Faults {
+        patches: marks.patches.clone(),
+        ..Faults::default()
+    };
+    let (reads, failing) = (Arc::default(), Arc::default());
+    let faults = with_own_list(image, faults);
+    let dev = failing_overlay(image, faults, None, &reads, &failing);
+    let root = api::open_source(dev, "shown".into()).unwrap();
+    let shown = Shown { root, reads };
+    let many = shown.inum("many");
+    shown.list(&shown.id("many")).unwrap();
+    shown.set_rescue(Some(Rescue::default()));
+    let there = format!("{}:zeroes:folder:1:{many}", shown.root);
+    let done = shown.reads.lock().unwrap().clone();
+    let mut extents = leaves(nodes, Btree::extents);
+    let is_left = extents.any(|node| !done.contains(&(node.at as u64)));
+    assert!(is_left, "nothing left to read, so nothing is tested");
+    *failing.lock().unwrap() = Some(SourceError::Gone);
+    let e = shown.list(&there).unwrap_err();
+    assert_eq!(e.kind, Kind::Gone, "{e}");
+    assert_eq!(roots(), [""; 0]);
+    shown.close();
+    println!("damage: rescue: ok: a device pulled before a listing: {e}");
 }
 
 /// A file of the smoke image whose inode says that its sector sum is not kept up, with the option "Open

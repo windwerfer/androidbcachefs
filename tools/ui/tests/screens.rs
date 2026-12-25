@@ -1276,6 +1276,59 @@ fn what_allows_such_files_cannot_be_pressed_before_the_warning_was_there_for_a_s
 }
 
 #[test]
+fn a_later_warning_has_to_be_looked_at_as_the_first_one() {
+    const OPEN: Option<u64> = Some(1);
+    type Step = fn(&mut Test);
+    fn warn(test: &mut Test, which: Warning) {
+        // Not back in the app, which would begin anew by itself.
+        test.screens.disk_opened();
+        test.screens.warn(which);
+    }
+    let press = |test: &mut Test, name: &str| assert!(test.press(name).len() <= 1);
+    // Each warning, and the button that leaves it.
+    let firsts: [(Step, &str); 4] = [
+        (|test| warn(test, Warning::Unverified), texts::CANCEL),
+        (|test| warn(test, Warning::Unchecked(OPEN)), texts::CLOSE),
+        (|test| warn(test, Warning::Damaged(OPEN)), texts::CLOSE),
+        (|test| drop(test.press(texts::RESCUE)), texts::CANCEL),
+    ];
+    let allow = Action::SetUnverifiedToo(true);
+    let seconds: [(Step, &str, Action); 2] = [
+        (firsts[0].0, texts::OPEN_ANYWAY, allow.clone()),
+        (firsts[3].0, texts::SHOW_RESCUED, start("Backup", 1)),
+    ];
+    let guarded = |test: &mut Test, button: &str, does: &Action, at: &str| {
+        assert_eq!(test.press(button), [], "{at}: at once");
+        test.wait(1.0);
+        assert_eq!(test.press(button), [does.clone()], "{at}: after a second");
+    };
+    for (i, (first, leave)) in firsts.iter().enumerate() {
+        for (second, button, does) in &seconds {
+            let mut test = on_a_high_screen(&state("rescue-offered"));
+            first(&mut test);
+            test.wait(2.0);
+            press(&mut test, leave);
+            second(&mut test);
+            guarded(&mut test, button, does, &format!("{i}, {button}"));
+        }
+    }
+    // Without the first screen between them.
+    for which in [Warning::Unchecked(OPEN), Warning::Damaged(OPEN)] {
+        let at = format!("{which:?}");
+        let mut test = on_a_high_screen(&state("rescue-offered"));
+        warn(&mut test, which);
+        test.wait(2.0);
+        press(&mut test, texts::RESCUE);
+        guarded(&mut test, texts::SHOW_RESCUED, &start("Backup", 1), &at);
+        let mut test = on_a_high_screen(&state("rescue-offered"));
+        warn(&mut test, which);
+        test.wait(2.0);
+        test.screens.warn(Warning::Unverified);
+        guarded(&mut test, texts::OPEN_ANYWAY, &allow, &at);
+    }
+}
+
+#[test]
 fn a_frame_comes_when_the_warning_can_be_answered() {
     let ctx = Context::default();
     look::set_font(&ctx, FONT.to_vec());
