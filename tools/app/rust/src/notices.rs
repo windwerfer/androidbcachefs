@@ -81,6 +81,8 @@ pub struct Notices {
     /// The one of the disks is due though it is the same.
     again: bool,
     refused: Option<Given>,
+    /// When that one is due again for a refusal that came too soon after it.
+    renew: Option<Instant>,
     /// When the last one was given.
     at: Option<Instant>,
 }
@@ -92,13 +94,17 @@ impl Notices {
         disks: None,
         again: false,
         refused: None,
+        renew: None,
         at: None,
     };
 
-    /// The app's screen came to the front or left it, @refused having been refused by then.
+    /// Whether the app's screen is @in_front, @refused having been refused by now.
     pub fn front(&mut self, in_front: bool, refused: Refusals) {
+        // Told once more that it is not, nobody has seen anything.
+        if self.in_front || in_front {
+            self.seen = refused;
+        }
         self.in_front = in_front;
-        self.seen = refused;
         self.again |= in_front;
     }
 
@@ -108,8 +114,14 @@ impl Notices {
         since.map_or(Duration::ZERO, |since| PACE.saturating_sub(since))
     }
 
+    /// How long after the time @now [`Self::next`], which had nothing to give, has something without any news;
+    /// None: never.
+    pub fn held(&self, now: Instant) -> Option<Duration> {
+        self.renew.map(|at| at.saturating_duration_since(now))
+    }
+
     /// What Android is to be given at the time @now, with @snapshot being what the app knows; taken as given
-    /// then. None: nothing.
+    /// then. None: nothing, or not yet ([`Self::held`]).
     pub fn next(&mut self, snapshot: &Snapshot, now: Instant) -> Option<Notice> {
         let notice = self.due(snapshot, now);
         if notice.is_some() {
@@ -132,19 +144,20 @@ impl Notices {
             let id = Id::Disks;
             return Some(Notice { id, note });
         }
+        self.renew = None;
         let id = Id::Refused;
         let Some(note) = refusal(snapshot, &self.seen) else {
             let was = self.refused.take();
             return was.map(|_| Notice { id, note: None });
         };
         let refused = total(&snapshot.refused);
-        let stays = self.refused.as_ref().is_some_and(|given| {
+        if let Some(given) = self.refused.as_ref().filter(|given| given.note == note) {
+            let due = given.at + RENEW_AFTER;
             let is_new = given.refused != refused;
-            let is_due = now.saturating_duration_since(given.at) >= RENEW_AFTER;
-            given.note == note && !(is_new && is_due)
-        });
-        if stays {
-            return None;
+            if !is_new || now < due {
+                self.renew = is_new.then_some(due);
+                return None;
+            }
         }
         self.refused = Some(Given {
             note: note.clone(),
@@ -476,10 +489,24 @@ mod tests {
             test.now += Duration::from_millis(100);
         }
         assert_eq!(given, 1, "in less than ten seconds");
-        test.now += RENEW_AFTER;
+        // The last of them is told without another one.
+        let held = test.notices.held(test.now).expect("held back");
+        assert!(held > Duration::ZERO && held < RENEW_AFTER, "{held:?}");
+        test.now += held;
+        assert_eq!(test.notices.held(test.now), Some(Duration::ZERO));
         assert!(!test.refused(&snapshot).is_empty(), "swiped away meanwhile");
         test.now += RENEW_AFTER;
         assert_eq!(test.refused(&snapshot), "", "nothing new was refused");
+        assert_eq!(test.notices.held(test.now), None);
+        // Nor is one waited for that the user has seen meanwhile.
+        snapshot.refused.damaged += 1;
+        assert!(!test.refused(&snapshot).is_empty());
+        snapshot.refused.damaged += 1;
+        assert_eq!(test.refused(&snapshot), "");
+        assert!(test.notices.held(test.now).is_some());
+        test.notices.front(true, snapshot.refused);
+        test.given(&snapshot);
+        assert_eq!(test.notices.held(test.now), None);
     }
 
     #[test]
@@ -495,6 +522,8 @@ mod tests {
         test.notices.front(false, snapshot.refused);
         assert_eq!(test.refused(&snapshot), "");
         snapshot.refused.damaged = 3;
+        // Told again that the app is not in front.
+        test.notices.front(false, snapshot.refused);
         assert_eq!(test.refused(&snapshot), texts::NOTICE_NOT_WHOLE);
         test.notices.front(true, snapshot.refused);
         let given = test.given(&snapshot);

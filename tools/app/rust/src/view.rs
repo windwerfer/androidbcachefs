@@ -29,6 +29,7 @@ use crate::api;
 use crate::losses::Part;
 use crate::rescue::Choice;
 use crate::screen::Screen;
+use crate::settings::Asked;
 use crate::state::{Disk, Snapshot};
 use input::Finger;
 pub use input::Window;
@@ -90,7 +91,7 @@ struct View {
     canvas: Option<Canvas>,
     /// What Java has to do for the user, not fetched yet.
     waiting: Option<[String; 3]>,
-    /// The user is or was asked for notifications in this process.
+    /// The user was asked for notifications since the app came to the screen: the question may still be open.
     asked: bool,
     #[cfg(any(test, feature = "debug-image"))]
     watch: watch::Watch,
@@ -146,6 +147,13 @@ fn context(font: &[u8], before: Option<&Context>) -> Context {
 }
 
 impl View {
+    /// The app was started, or came back to the screen.
+    fn resumed(&mut self) {
+        self.screen.resumed();
+        // A question that Java has not taken yet is still to come.
+        self.asked = self.waiting.is_some();
+    }
+
     /// In seconds, only ever forwards.
     fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
@@ -312,10 +320,11 @@ impl Canvas {
 const PERMISSION: &str = "permission";
 const NOTIFICATIONS: &str = "android.permission.POST_NOTIFICATIONS";
 
-/// Whether to ask for notifications: once, when there is a disk that one would be about.
+/// Whether to ask for notifications, when there is a disk that one would be about: not again after an answer,
+/// and twice at most without one.
 fn asks(snapshot: &Snapshot) -> bool {
     let has_disk = snapshot.disks.iter().any(Disk::is_reached);
-    has_disk && snapshot.stopped.is_none() && !snapshot.settings.notices_asked
+    has_disk && snapshot.stopped.is_none() && snapshot.settings.notices_asked != Asked::Done
 }
 
 /// What Java does for @action, asked for on a screen of @snapshot: its kind, what to tell the user if no
@@ -406,7 +415,7 @@ impl Ui {
     /// The app was started, or came back to the screen; before the first frame after it.
     pub fn resumed(&self) {
         self.with(|view| {
-            view.screen.resumed();
+            view.resumed();
             Ok(())
         });
     }
