@@ -33,7 +33,7 @@ use bcachefs_kernel::snapshots::snapshot::{SnapshotIdState, is_ancestor};
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
 
-use crate::damage::{Origin, Sign, btree_name, worse};
+use crate::damage::{Origin, Sign, btree_name, says_node_unreadable, worse};
 use crate::{Cause, Error, Result, SECTOR_BYTES, SubvolInum, Volume};
 
 /// What is wrong with an answer. The later one wins if several are true.
@@ -688,7 +688,8 @@ impl Volume {
     }
 
     /// Whether a key of @btree from @start to @end is a stray ([`is_stray`]); known as damage from then on. Not
-    /// looked for where the journal could not be read whole: the snapshot may be a newer one.
+    /// looked for where the journal could not be read whole: the snapshot may be a newer one. Nor behind a node
+    /// that cannot be read: it is no answer about these keys, may have none of them, and is damage by itself.
     pub(crate) fn has_stray(
         &self,
         btree: Btree,
@@ -702,13 +703,20 @@ impl Volume {
         let fs = self.engine();
         let trans = btree_trans!(fs);
         let mut iter = BtreeIter::new(&trans, btree, start, BtreeIterFlags::ALL_SNAPSHOTS);
-        let stray = iter.for_each_max(&trans, end, |_, _, k| {
+        let walked = iter.for_each_max(&trans, end, |_, _, k| {
             Ok(if is_stray(fs, k.k.p.snapshot) {
                 ControlFlow::Break(true)
+            } else if k.k.p >= end {
+                // The walk would look for the next key first, in the next node if this one has no more.
+                ControlFlow::Break(false)
             } else {
                 ControlFlow::Continue(())
             })
-        })?;
+        });
+        let stray = match walked {
+            Err(e) if says_node_unreadable(e) => false,
+            walked => walked?,
+        };
         if stray {
             self.watch.borrow_mut().stray();
         }

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Once};
 
 use bcachefs_kernel::btree::bkey::spos;
+use bcachefs_kernel::btree_trans;
 use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::{
     Btree, ErrorAction, Key, Sb, SbFieldCrypt, SbFieldExt, SbFieldJournal, SbFieldJournalV2,
@@ -907,14 +908,37 @@ impl Volume {
 
     /// The inode the entry @name of the directory @dir names, in the subvolume the entry leads
     /// to, as [`Volume::read_dir`] gives it; None if @dir has no such entry. One lookup by the
-    /// name's hash, without reading the directory.
+    /// name's hash, without reading the directory. If it is there of a snapshot that there is not, that is
+    /// known as damage then.
     pub fn lookup(&self, dir: SubvolInum, name: &OsStr) -> Result<Option<SubvolInum>> {
         let begin = self.begin();
-        self.noted(
-            begin,
-            self.dir_hash(dir)
-                .and_then(|hash| found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)),
-        )
+        let looked = self.dir_hash(dir).and_then(|hash| {
+            let found = found(dirent::lookup(self.engine(), dir, &hash, name), dir, name)?;
+            if found.is_none() {
+                self.look_for_stray(dir, &hash, name)
+                    .map_err(|e| Error::entry("lookup of", name, dir, e))?;
+            }
+            Ok(found)
+        });
+        self.noted(begin, looked)
+    }
+
+    /// Looks whether the entry @name, which the directory @dir does not have, is there of a snapshot that there
+    /// is not: known as damage then. Only at the place its hash says, not where it is if another name has that.
+    fn look_for_stray(
+        &self,
+        dir: SubvolInum,
+        hash: &str_hash::HashInfo<'_>,
+        name: &OsStr,
+    ) -> std::result::Result<(), BchError> {
+        let place = {
+            let trans = btree_trans!(self.engine());
+            trans.lockrestart_do(|t| {
+                Ok(dirent::hash(hash, dirent::maybe_casefold(t, hash, name)?))
+            })?
+        };
+        let (start, end) = (spos(dir.inum, place, 0), spos(dir.inum, place, u32::MAX));
+        self.has_stray(Btree::dirents, start, end).map(|_| ())
     }
 
     /// The directory that holds the directory @dir, and @dir's name in it, from what @dir's inode remembers
