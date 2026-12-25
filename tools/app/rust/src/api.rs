@@ -39,10 +39,7 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     closed: Vec::new(),
     failure: None,
     stopped: None,
-    settings: Settings {
-        unverified_too: false,
-        appearance: ThemePreference::System,
-    },
+    settings: Settings::DEFAULT,
     unsaved: false,
     refused: Refusals {
         unverified: 0,

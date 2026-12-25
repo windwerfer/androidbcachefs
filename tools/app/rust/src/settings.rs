@@ -26,7 +26,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    const DEFAULT: Settings = Settings {
+    /// What holds unless the file says otherwise.
+    pub const DEFAULT: Settings = Settings {
         unverified_too: false,
         appearance: ThemePreference::System,
     };
@@ -74,25 +75,20 @@ fn read(dir: &Path) -> io::Result<Settings> {
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "not as this version writes it"))
 }
 
-/// @settings in the file in @dir, on the storage once this returns.
-fn write(dir: &Path, settings: Settings) -> io::Result<()> {
-    let new = dir.join(format!("{FILE}.new"));
-    let mut file = File::create(&new)?;
+/// @settings beside the file in @dir, on the storage once this returns.
+fn write_new(dir: &Path, settings: Settings) -> io::Result<()> {
+    let mut file = File::create(new_file(dir))?;
     file.write_all(settings.text().as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&new, dir.join(FILE))?;
-    File::open(dir)?.sync_all()
+    file.sync_all()
 }
 
-/// As [`write`]. If that fails the earlier file is removed: it may have the option on that the user has
-/// just switched off.
-fn write_or_remove(dir: &Path, settings: Settings) -> Result<(), String> {
-    write(dir, settings).map_err(|e| match fs::remove_file(dir.join(FILE)) {
-        Err(left) if left.kind() != ErrorKind::NotFound => {
-            format!("{FILE}: {e}; the earlier one could not be removed: {left}")
-        }
-        _ => format!("{FILE}: {e}"),
-    })
+fn new_file(dir: &Path) -> PathBuf {
+    dir.join(format!("{FILE}.new"))
+}
+
+/// What was renamed or removed in @dir is so on the storage too.
+fn sync(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
 }
 
 struct State {
@@ -103,12 +99,14 @@ struct State {
     unsaved: bool,
 }
 
-/// The settings and their file.
+/// The settings and their file. Who holds several of these locks took them in this order.
 struct Keeper {
-    /// Held only to look at it or to change it, never while a file is read or written.
-    state: Mutex<State>,
-    /// Held by the one who writes the file.
+    /// Held by the one who writes, until that is on the storage.
     writing: Mutex<()>,
+    /// Held only to put the new file in its place or to remove the one there.
+    placing: Mutex<()>,
+    /// Held only to look at it or to change it.
+    state: Mutex<State>,
 }
 
 /// Those of the app.
@@ -121,16 +119,18 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Keeper {
     const fn new() -> Keeper {
         Keeper {
+            writing: Mutex::new(()),
+            placing: Mutex::new(()),
             state: Mutex::new(State {
                 dir: None,
                 now: Settings::DEFAULT,
                 unsaved: false,
             }),
-            writing: Mutex::new(()),
         }
     }
 
-    /// The settings are those kept in @dir from now on; only the first call does anything.
+    /// The settings are those kept in @dir from now on; only the first call does anything. A file that is
+    /// not used is removed: a later start must not find the option on in it after all.
     fn start(&self, dir: &Path) {
         let read = read(dir);
         {
@@ -149,36 +149,106 @@ impl Keeper {
             Err(e) => {
                 let line = format!("{FILE} is not used, the settings are the defaults: {e}");
                 log(Priority::Warn, &line);
+                if let Err(e) = self.remove(dir) {
+                    self.failed(&format!("{FILE} could not be removed: {e}"));
+                }
             }
         }
     }
 
-    /// Whether @change made them others.
-    fn set(&self, change: impl FnOnce(&mut Settings)) -> bool {
+    /// Whether @change made them others, and whether they are to be saved: also if an earlier change was not.
+    fn set(&self, change: impl FnOnce(&mut Settings)) -> (bool, bool) {
         let mut state = locked(&self.state);
         let before = state.now;
         change(&mut state.now);
-        state.now != before
+        let changed = state.now != before;
+        (changed, changed || state.unsaved)
     }
 
-    /// Writes them as they are now, so that whoever is the last to write has the newest.
-    fn save(&self) {
-        let _writing = locked(&self.writing);
-        let (dir, now) = {
-            let state = locked(&self.state);
-            (state.dir.clone(), state.now)
-        };
-        let saved = dir.map_or_else(
-            || Err(format!("{FILE}: the app's files directory is not known")),
-            |dir| write_or_remove(&dir, now),
-        );
-        let before = std::mem::replace(&mut locked(&self.state).unsaved, saved.is_err());
-        if let Err(why) = saved
-            && !before
-        {
+    fn dir_and_now(&self) -> (Option<PathBuf>, Settings) {
+        let state = locked(&self.state);
+        (state.dir.clone(), state.now)
+    }
+
+    /// The last change is not in the file, and @why; logged once.
+    fn failed(&self, why: &str) {
+        if !std::mem::replace(&mut locked(&self.state).unsaved, true) {
             let line = format!("the settings could not be saved: {why}");
             log(Priority::Error, &line);
         }
+    }
+
+    fn remove(&self, dir: &Path) -> io::Result<()> {
+        {
+            let _placing = locked(&self.placing);
+            match fs::remove_file(dir.join(FILE)) {
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+                removed => removed?,
+            }
+        }
+        sync(dir)
+    }
+
+    /// Removes the file unless the option is off in it: whether it did.
+    fn take_back(&self, dir: &Path) -> io::Result<bool> {
+        let _placing = locked(&self.placing);
+        if read(dir).is_ok_and(|kept| !kept.unverified_too) {
+            return Ok(false);
+        }
+        fs::remove_file(dir.join(FILE)).map(|()| true)
+    }
+
+    /// Puts the new file, which has @settings, in its place, unless they are others by now: whoever changed
+    /// them writes them too.
+    fn place(&self, dir: &Path, settings: Settings) -> io::Result<bool> {
+        {
+            let _placing = locked(&self.placing);
+            if locked(&self.state).now != settings {
+                return Ok(false);
+            }
+            fs::rename(new_file(dir), dir.join(FILE))?;
+        }
+        sync(dir).map(|()| true)
+    }
+
+    /// Writes them as they are now. If the option is off, a file that has it on goes first, without waiting
+    /// for another writer: the process may end at any moment. If the write fails, the earlier file goes too.
+    fn save(&self) {
+        let (Some(dir), now) = self.dir_and_now() else {
+            return self.failed("the app's files directory is not known");
+        };
+        if !now.unverified_too
+            && let Err(e) = self
+                .take_back(&dir)
+                .and_then(|gone| if gone { sync(&dir) } else { Ok(()) })
+        {
+            // The write below may still replace it, and says so if not.
+            let line = format!("{FILE}, with the option on, could not be removed: {e}");
+            log(Priority::Warn, &line);
+        }
+        let _writing = locked(&self.writing);
+        // Maybe newer: the last to write has the newest.
+        let (_, now) = self.dir_and_now();
+        match write_new(&dir, now).and_then(|()| self.place(&dir, now)) {
+            Ok(true) => locked(&self.state).unsaved = false,
+            Ok(false) => {}
+            Err(e) => {
+                let left = self.remove(&dir).err();
+                let left =
+                    left.map(|left| format!("; the earlier one could not be removed: {left}"));
+                self.failed(&format!("{FILE}: {e}{}", left.unwrap_or_default()));
+            }
+        }
+    }
+
+    /// In place of [`Self::save`] on a thread that must not wait for the storage: nothing is written, but no
+    /// file stays that has the option on once it is off.
+    fn do_not_save(&self, why: &str) {
+        let (dir, now) = self.dir_and_now();
+        let left = dir.filter(|_| !now.unverified_too);
+        let left = left.and_then(|dir| self.take_back(&dir).err());
+        let left = left.map(|left| format!("; {FILE} could not be removed: {left}"));
+        self.failed(&format!("{why}{}", left.unwrap_or_default()));
     }
 }
 
@@ -196,12 +266,13 @@ pub fn now() -> (Settings, bool) {
 /// Whether @change made the settings others. They hold at once; a thread of their own writes them, as the
 /// one that draws must not wait for the storage.
 pub fn change(change: impl FnOnce(&mut Settings)) -> bool {
-    let changed = KEEPER.set(change);
-    if changed {
-        let has_dir = locked(&KEEPER.state).dir.is_some();
+    let (changed, to_save) = KEEPER.set(change);
+    if to_save {
         let thread = thread::Builder::new().name("abfs-settings".into());
-        if !has_dir || thread.spawn(|| KEEPER.save()).is_err() {
-            KEEPER.save();
+        if locked(&KEEPER.state).dir.is_none() {
+            KEEPER.do_not_save("the app's files directory is not known");
+        } else if let Err(e) = thread.spawn(|| KEEPER.save()) {
+            KEEPER.do_not_save(&format!("no thread to write them: {e}"));
         }
     }
     changed
@@ -267,8 +338,8 @@ mod tests {
                     appearance,
                 };
                 let app = dir.started();
-                assert!(app.set(|s| *s = settings), "{settings:?}");
-                assert!(!app.set(|s| *s = settings), "the same again");
+                assert_eq!(app.set(|s| *s = settings), (true, true), "{settings:?}");
+                assert_eq!(app.set(|s| *s = settings), (false, false), "the same");
                 app.save();
                 assert_eq!(is(&app), (settings, false));
                 assert_eq!(is(&dir.started()), (settings, false));
@@ -321,11 +392,69 @@ mod tests {
         }
         for text in ["", "open unverified files too: on\n", &"x".repeat(1 << 20)] {
             fs::write(dir.file(), text).expect("written");
-            assert_eq!(is(&dir.started()), (Settings::default(), false));
+            let app = dir.started();
+            assert_eq!(is(&app), (Settings::default(), false));
+            assert!(!dir.file().exists(), "a later start must not find it");
+            // Off is what it is already: nothing is left that could say otherwise.
+            assert_eq!(app.set(|s| s.unverified_too = false), (false, false));
         }
-        fs::remove_file(dir.file()).expect("removed");
         fs::create_dir(dir.file()).expect("a directory in its place");
-        assert_eq!(is(&dir.started()).0, Settings::default());
+        let app = dir.started();
+        assert_eq!(is(&app), (Settings::default(), true), "not removed: told");
+        fs::remove_dir(dir.file()).expect("out of the way");
+        assert_eq!(app.set(|s| s.unverified_too = false), (false, true));
+        app.save();
+        assert_eq!(is(&app), (Settings::default(), false));
+        assert_eq!(read(&dir.0).expect("written"), Settings::default());
+    }
+
+    #[test]
+    fn switched_off_the_option_is_gone_before_anything_is_written() {
+        let dir = Dir::new("off");
+        let app = dir.started();
+        app.set(|s| *s = ON);
+        app.save();
+        app.set(|s| s.unverified_too = false);
+        assert!(app.take_back(&dir.0).expect("removed"));
+        assert!(!dir.file().exists());
+        // One that has it off stays until the next takes its place.
+        app.save();
+        assert!(!app.take_back(&dir.0).expect("nothing to do"));
+        assert!(dir.file().exists());
+    }
+
+    #[test]
+    fn who_wrote_on_does_not_put_it_in_place_once_it_is_off() {
+        let dir = Dir::new("in-flight");
+        let app = dir.started();
+        app.set(|s| *s = ON);
+        write_new(&dir.0, ON).expect("written");
+        app.set(|s| s.unverified_too = false);
+        assert!(!app.place(&dir.0, ON).expect("no failure"));
+        assert!(!dir.file().exists());
+        // The process ends here: what is left beside the file counts for nothing.
+        assert!(new_file(&dir.0).exists());
+        assert_eq!(is(&dir.started()), (Settings::default(), false));
+        app.save();
+        assert!(!is(&dir.started()).0.unverified_too);
+        assert!(!new_file(&dir.0).exists());
+    }
+
+    #[test]
+    fn without_a_thread_nothing_is_written_and_no_option_stays_on() {
+        let dir = Dir::new("no-thread");
+        let app = dir.started();
+        app.set(|s| *s = ON);
+        app.do_not_save("no thread");
+        assert_eq!(is(&app), (ON, true));
+        assert!(!dir.file().exists());
+        app.save();
+        app.set(|s| s.unverified_too = false);
+        app.do_not_save("no thread");
+        assert!(is(&app).1);
+        assert!(!dir.file().exists());
+        // The same again is saved this time.
+        assert_eq!(app.set(|s| s.unverified_too = false), (false, true));
     }
 
     #[test]
@@ -366,7 +495,7 @@ mod tests {
         fs::create_dir(&dir.0).expect("for the drop");
         // Neither the new file nor the removal of the earlier one.
         fs::create_dir(dir.file()).expect("in its place");
-        let why = write_or_remove(&dir.0, ON).expect_err("a directory is there");
-        assert!(why.contains("could not be removed"), "{why}");
+        app.save();
+        assert_eq!(is(&app), (ON, true));
     }
 }
