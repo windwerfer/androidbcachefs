@@ -42,7 +42,7 @@ pub struct Panic {
 
 impl Panic {
     /// That there was one and where, without its text.
-    fn unnamed(&self) -> String {
+    pub fn unnamed(&self) -> String {
         match &self.place {
             Some(place) => format!("panic at {place}"),
             None => "panic".to_string(),
@@ -141,14 +141,19 @@ fn place(file: &str, line: u32) -> String {
 /// @f on the calling thread, with a panic in it caught: it poisons the engine and becomes
 /// [`Failure::Panicked`].
 pub fn caught<T>(f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Failure> {
-    note_places();
-    panic::catch_unwind(f).map_err(|p| {
-        let panic = Panic {
-            message: panic_message(&*p).to_string(),
-            place: PLACE.take(),
-        };
+    caught_apart(f).map_err(|panic| {
         POISONED.get_or_init(|| panic.clone());
         Failure::Panicked(panic)
+    })
+}
+
+/// As [`caught`], but the engine goes on: for code that has no part in the engine's state, which is
+/// the drawing of the screens (jni-boundary.md, *Errors*).
+pub fn caught_apart<T>(f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Panic> {
+    note_places();
+    panic::catch_unwind(f).map_err(|p| Panic {
+        message: panic_message(&*p).to_string(),
+        place: PLACE.take(),
     })
 }
 
@@ -237,6 +242,17 @@ mod tests {
             run(|| thread::current().name().map(str::to_string)),
             Ok(Some("abfs-engine".to_string()))
         );
+    }
+
+    #[test]
+    fn a_panic_caught_apart_does_not_stop_the_engine() {
+        let panic = caught_apart(|| panic!("in the drawing")).expect_err("a panic");
+        assert_eq!(panic.message, "in the drawing");
+        let place = panic.place.as_deref().expect("where it was");
+        assert!(place.starts_with("android-glue/src/lib.rs:"), "{place}");
+        assert_eq!(poisoned(), None);
+        assert_eq!(run(|| 1), Ok(1));
+        assert_eq!(caught_apart(|| 2), Ok(2));
     }
 
     #[test]
