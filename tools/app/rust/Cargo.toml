@@ -20,6 +20,7 @@ abfs-block-source = { path = "../../block-source" }
 abfs-fs-read = { path = "../../fs-read" }
 abfs-ui = { path = "../../ui" }
 bcachefs-kernel = { path = "../../../bcachefs-tools/fs" }
+egui_glow = { version = "0.38.1", default-features = false }
 jni-sys = "0.4.1"
 
 [dev-dependencies]

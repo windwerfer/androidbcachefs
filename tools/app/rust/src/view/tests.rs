@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The screens without a surface: what fingers and the window become, when a frame is due, and when
+//! the plain text takes over. Presses are made as Android tells them.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+use abfs_ui::egui::{Pos2, Rect, TextureId, Vec2, pos2, vec2};
+use abfs_ui::{Screens, Shown, texts};
+use abfs_ui_sim::{Device, Frame, samples};
+
+use super::*;
+use crate::state::{Access, Disk, DiskState};
+
+const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
+const SIZE: Vec2 = vec2(360.0, 740.0);
+const DENSITY: f32 = 2.0;
+const PIXELS: [i32; 2] = [720, 1480];
+
+const DOWN: i32 = 0;
+const UP: i32 = 1;
+const MOVE: i32 = 2;
+const CANCEL: i32 = 3;
+const SECOND_DOWN: i32 = 5;
+const SECOND_UP: i32 = 6;
+
+/// What a [`Fake`] was told.
+#[derive(Default)]
+struct Told {
+    frames: AtomicUsize,
+    /// How often it got a whole picture of letters.
+    letters: AtomicUsize,
+    /// So many frames from now on fail.
+    fail: AtomicU32,
+}
+
+/// Paints nothing.
+struct Fake(Arc<Told>);
+
+impl Paint for Fake {
+    fn max_texture_side(&self) -> usize {
+        4096
+    }
+
+    fn paint(
+        &mut self,
+        size: [u32; 2],
+        scale: f32,
+        primitives: &[ClippedPrimitive],
+        textures: &mut TexturesDelta,
+    ) -> Result<(), String> {
+        assert_eq!((size, scale), ([720, 1480], DENSITY));
+        assert!(!primitives.is_empty(), "an empty screen");
+        self.0.frames.fetch_add(1, Ordering::SeqCst);
+        let letters = textures.set.get(&TextureId::default());
+        if letters.is_some_and(|sent| sent.iter().any(|one| one.pos.is_none())) {
+            self.0.letters.fetch_add(1, Ordering::SeqCst);
+        }
+        let fails = self.0.fail.load(Ordering::SeqCst);
+        if fails > 0 {
+            self.0.fail.store(fails - 1, Ordering::SeqCst);
+            return Err("no more memory".into());
+        }
+        Ok(())
+    }
+}
+
+struct Test {
+    view: View,
+    told: Arc<Told>,
+    snapshot: Snapshot,
+    now: f64,
+}
+
+impl Test {
+    fn new() -> Test {
+        let told = Arc::new(Told::default());
+        let mut view = View {
+            window: Window::new(DENSITY, 1.0, false, [0; 4]),
+            ..View::default()
+        };
+        view.created(Box::new(Fake(Arc::clone(&told))), FONT.to_vec());
+        Test {
+            view,
+            told,
+            snapshot: Snapshot::default(),
+            now: 1.0,
+        }
+    }
+
+    fn draw(&mut self) -> Result<Next, String> {
+        self.now += 0.02;
+        self.view
+            .draw(self.now, PIXELS, self.snapshot.clone(), |_, _, _| None)
+    }
+
+    /// Frames until none is due.
+    fn settle(&mut self) -> Next {
+        for _ in 0..200 {
+            let next = self.draw().expect("drawn");
+            if next != Next::Draw {
+                return next;
+            }
+        }
+        panic!("the screen does not come to rest");
+    }
+
+    fn due(&self) -> Next {
+        self.view.due(self.now, &self.snapshot)
+    }
+
+    fn touch(&mut self, action: i32, at: Pos2) {
+        self.view.touch(action, 0, at.x * DENSITY, at.y * DENSITY);
+    }
+
+    fn tap(&mut self, at: Pos2) {
+        self.touch(DOWN, at);
+        self.draw().expect("drawn");
+        self.touch(UP, at);
+        self.settle();
+    }
+
+    fn frames(&self) -> usize {
+        self.told.frames.load(Ordering::SeqCst)
+    }
+
+    fn letters(&self) -> usize {
+        self.told.letters.load(Ordering::SeqCst)
+    }
+}
+
+fn open_disk() -> Snapshot {
+    Snapshot {
+        disks: vec![Disk {
+            root_id: "id".into(),
+            title: "Backup".into(),
+            device: "usb:1".into(),
+            access: Access::Open,
+            state: DiskState::NoDamageRecorded,
+            not_removed_safely: false,
+            listed: None,
+        }],
+        ..Snapshot::default()
+    }
+}
+
+/// Screens of tools/ui on a device of the same size: they tell where something is, and what a
+/// finger does.
+struct Seen {
+    device: Device,
+    screens: Screens,
+    shown: Shown,
+    finger: Finger,
+}
+
+impl Seen {
+    fn new(state: &str) -> Seen {
+        let mut states = samples::states().into_iter();
+        let (_, shown) = states.find(|(is, _)| *is == state).expect("a sample");
+        Seen::of(shown)
+    }
+
+    fn of(shown: Shown) -> Seen {
+        Seen {
+            device: Device::new(FONT, SIZE, DENSITY, Theme::Light),
+            screens: Screens::default(),
+            shown,
+            finger: Finger::default(),
+        }
+    }
+
+    /// The frame after these masked actions of the pointer 0.
+    fn frame(&mut self, actions: &[(i32, Pos2)]) -> Frame {
+        let finger = &mut self.finger;
+        let events = actions.iter().flat_map(|(a, at)| finger.event(*a, 0, *at));
+        let events = events.collect();
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.frame(events, &mut draw)
+    }
+
+    fn settle(&mut self) -> Frame {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.settle(&mut draw)
+    }
+
+    fn place(&mut self, name: &str) -> Rect {
+        let frame = self.settle();
+        let control = frame.control(name);
+        control.unwrap_or_else(|| panic!("no {name}")).rect
+    }
+}
+
+#[test]
+fn the_window_is_what_the_bars_leave_of_it() {
+    let area = |insets, size| Window::new(2.0, 1.0, false, insets).area(size);
+    let rect = |l, t, r, b| Rect::from_min_max(pos2(l, t), pos2(r, b));
+    assert_eq!(area([0; 4], [720, 1480]), rect(0.0, 0.0, 360.0, 740.0));
+    assert_eq!(
+        area([10, 48, 20, 96], [720, 1480]),
+        rect(5.0, 24.0, 350.0, 692.0)
+    );
+    // A bar cannot stick out, nor cover the whole of a side.
+    assert_eq!(area([-10, 0, 0, 0], [720, 1480]).left(), 0.0);
+    assert_eq!(
+        area([400, 48, 320, i32::MAX], [720, 1480]),
+        rect(0.0, 0.0, 360.0, 740.0)
+    );
+}
+
+#[test]
+fn a_density_no_screen_has_is_not_used() {
+    for (given, is) in [
+        (2.75, 2.75),
+        (0.0, 1.0),
+        (-2.0, 1.0),
+        (1e9, 1.0),
+        (f32::NAN, 1.0),
+        (f32::INFINITY, 1.0),
+    ] {
+        let window = Window::new(given, 1.0, false, [0; 4]);
+        assert_eq!(window.density, is, "{given}");
+    }
+}
+
+#[test]
+fn a_surface_without_a_size_is_not_drawn_on() {
+    assert_eq!(input::pixels([1, 2]), Some([1, 2]));
+    let mut test = Test::new();
+    for size in [[0, 5], [5, 0], [-1, 5], [5, i32::MIN]] {
+        assert_eq!(input::pixels(size), None, "{size:?}");
+        let next = test
+            .view
+            .draw(1.0, size, Snapshot::default(), |_, _, _| None);
+        assert_eq!(next, Ok(Next::Ask(LOOK_EVERY)));
+    }
+    assert_eq!(test.frames(), 0);
+}
+
+#[test]
+fn a_tap_presses_and_only_the_first_finger_counts() {
+    let mut seen = Seen::new("open");
+    let at = seen.place(texts::OPEN_FILES).center();
+    assert_eq!(seen.frame(&[(DOWN, at)]).action, None);
+    let action = seen.frame(&[(UP, at)]).action;
+    assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+    // Down and up before the next frame.
+    let action = seen.frame(&[(DOWN, at), (UP, at)]).action;
+    assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+
+    let mut finger = Finger::default();
+    let other = pos2(1.0, 1.0);
+    assert!(!finger.event(DOWN, 0, at).is_empty());
+    for action in [SECOND_DOWN, MOVE, SECOND_UP] {
+        assert_eq!(finger.event(action, 1, other), [], "{action}");
+    }
+    assert!(!finger.event(SECOND_UP, 0, at).is_empty(), "ours is lifted");
+    assert_eq!(finger.event(MOVE, 0, other), []);
+    assert_eq!(finger.event(UP, 1, other), []);
+}
+
+#[test]
+fn a_cancelled_touch_presses_nothing_and_the_next_one_does() {
+    let mut seen = Seen::new("open");
+    let button = seen.place(texts::OPEN_FILES);
+    let at = button.center();
+    for actions in [
+        vec![(DOWN, at), (CANCEL, at)],
+        // Also where Android tells no place, and if the finger was lifted at none.
+        vec![(DOWN, at), (CANCEL, pos2(f32::NAN, 0.0))],
+        vec![(DOWN, at), (UP, pos2(f32::NAN, f32::INFINITY))],
+    ] {
+        for (action, at) in actions {
+            assert_eq!(seen.frame(&[(action, at)]).action, None);
+        }
+        for _ in 0..5 {
+            assert_eq!(seen.frame(&[]).action, None);
+        }
+    }
+    assert_eq!(seen.frame(&[(DOWN, at), (CANCEL, at)]).action, None);
+    assert_eq!(seen.place(texts::OPEN_FILES), button, "nothing moved");
+    // A finger that Android forgot to lift.
+    seen.frame(&[(DOWN, at)]);
+    assert_eq!(seen.frame(&[(DOWN, at)]).action, None);
+    assert!(seen.frame(&[(UP, at)]).action.is_some());
+}
+
+#[test]
+fn what_makes_no_sense_is_no_touch() {
+    let mut finger = Finger::default();
+    let at = pos2(5.0, 5.0);
+    for (action, pointer, at) in [
+        (UP, 0, at),
+        (MOVE, 0, at),
+        (CANCEL, 0, at),
+        (DOWN, -1, at),
+        (DOWN, 0, pos2(f32::NAN, 5.0)),
+        (DOWN, 0, pos2(5.0, f32::NEG_INFINITY)),
+        (7, 0, at),
+        (i32::MIN, i32::MAX, at),
+    ] {
+        assert_eq!(finger.event(action, pointer, at), [], "{action} {pointer}");
+        assert_eq!(finger, Finger::default(), "{action} {pointer}");
+    }
+}
+
+#[test]
+fn a_finger_that_moves_scrolls_and_presses_nothing() {
+    let mut seen = Seen::of(samples::many());
+    let before = seen.place(texts::OPEN_FILES);
+    let mut at = before.center();
+    seen.frame(&[(DOWN, at)]);
+    for _ in 0..10 {
+        at.y -= 20.0;
+        assert_eq!(seen.frame(&[(MOVE, at)]).action, None);
+    }
+    assert_eq!(seen.frame(&[(UP, at)]).action, None);
+    let after = seen.place(texts::OPEN_FILES);
+    assert!(
+        after.top() < before.top() - 100.0,
+        "{before:?} to {after:?}"
+    );
+}
+
+#[test]
+fn a_screen_at_rest_is_drawn_again_only_for_news() {
+    let mut test = Test::new();
+    assert_eq!(test.due(), Next::Draw, "the first frame");
+    assert_eq!(test.settle(), Next::Ask(LOOK_EVERY));
+    let frames = test.frames();
+    for _ in 0..100 {
+        test.now += 0.5;
+        assert_eq!(test.due(), Next::Ask(LOOK_EVERY));
+    }
+    assert_eq!(test.frames(), frames);
+    test.snapshot = open_disk();
+    assert_eq!(test.due(), Next::Draw);
+    test.settle();
+    assert_eq!(test.due(), Next::Ask(LOOK_EVERY));
+}
+
+#[test]
+fn a_frame_that_egui_wants_later_comes() {
+    let mut test = Test::new();
+    test.settle();
+    let canvas = test.view.canvas.as_mut().expect("created");
+    canvas.again = test.now + 0.75;
+    let Next::Ask(first) = test.due() else {
+        panic!("too early");
+    };
+    assert_eq!(first, LOOK_EVERY);
+    test.now += 0.5;
+    let Next::Ask(left) = test.due() else {
+        panic!("too early");
+    };
+    assert!(left > Duration::from_millis(240) && left <= Duration::from_millis(251));
+    test.now += 0.26;
+    assert_eq!(test.due(), Next::Draw);
+    // A finger that rests on a button: egui looks after a while whether it is held.
+    test.settle();
+    let at = pos2(100.0, 400.0);
+    test.touch(DOWN, at);
+    test.settle();
+    let canvas = test.view.canvas.as_ref().expect("created");
+    assert!(canvas.again < test.now + 2.0, "{}", canvas.again);
+}
+
+#[test]
+fn java_gets_milliseconds() {
+    for (next, is) in [
+        (Next::Draw, 0),
+        (Next::Text, -1),
+        (Next::Ask(LOOK_EVERY), 500),
+        (Next::Ask(Duration::ZERO), 1),
+        (Next::Ask(Duration::from_micros(1001)), 2),
+        (Next::Ask(Duration::MAX), i64::MAX),
+    ] {
+        assert_eq!(next.to_java(), is, "{next:?}");
+    }
+}
+
+#[test]
+fn a_new_context_gets_all_letters_and_the_screen_goes_on() {
+    let mut test = Test::new();
+    test.settle();
+    assert!(test.letters() > 0);
+    let gear = Seen::new("no-disk").place(texts::SETTINGS).center();
+    test.tap(gear);
+    test.touch(DOWN, gear);
+    let told = Arc::new(Told::default());
+    test.view
+        .created(Box::new(Fake(Arc::clone(&told))), FONT.to_vec());
+    test.told = told;
+    let events = &test.view.events;
+    assert_eq!(*events, [input::touch_screen()], "none of the lost surface");
+    assert_eq!(test.due(), Next::Draw);
+    test.draw().expect("drawn");
+    assert_eq!(test.letters(), 1, "in the first frame");
+    let canvas = test.view.canvas.as_ref().expect("created");
+    assert!(canvas.ctx.input(|i| i.has_touch_screen()), "a drag scrolls");
+    test.settle();
+    assert!(test.view.screen.back(), "the settings are still open");
+    assert!(!test.view.screen.back());
+}
+
+#[test]
+fn another_thread_draws_nothing() {
+    let mut test = Test::new();
+    test.settle();
+    let frames = test.frames();
+    test.snapshot = open_disk();
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| {
+            assert_eq!(test.due(), Next::Ask(LOOK_EVERY));
+            assert_eq!(test.draw(), Ok(Next::Ask(LOOK_EVERY)));
+        });
+        old.join().expect("an earlier view's thread");
+    });
+    assert_eq!(test.frames(), frames);
+    assert_eq!(test.due(), Next::Draw);
+}
+
+#[test]
+fn a_frame_that_failed_is_drawn_again_with_all_letters_and_three_are_the_end() {
+    let mut test = Test::new();
+    test.settle();
+    test.told.fail.store(BAD_FRAMES - 1, Ordering::SeqCst);
+    for _ in 1..BAD_FRAMES {
+        assert_eq!(test.draw(), Ok(Next::Draw));
+    }
+    let letters = test.letters();
+    test.draw().expect("drawn");
+    assert_eq!(test.letters(), letters + 1);
+    test.settle();
+    test.told.fail.store(BAD_FRAMES, Ordering::SeqCst);
+    for _ in 1..BAD_FRAMES {
+        assert_eq!(test.draw(), Ok(Next::Draw));
+    }
+    assert_eq!(test.draw(), Err("no more memory".into()));
+}
+
+#[test]
+fn a_button_whose_work_is_not_built_yet_says_so_once() {
+    let mut test = Test::new();
+    test.snapshot = open_disk();
+    test.settle();
+    // Where it is depends on the texts above it: a tap at each place.
+    for y in 1..20 {
+        test.view.screen.back();
+        test.tap(pos2(180.0, 37.0 * y as f32));
+    }
+    let say = ["say".to_string(), texts::NOT_YET.to_string()];
+    assert_eq!(test.view.waiting.take(), Some(say));
+    assert_eq!(for_java(Action::CloseWarning), None);
+    assert_eq!(for_java(Action::SetUnverifiedToo(true)), None);
+}
+
+#[test]
+fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
+    let ui = Ui::new();
+    assert!(!ui.back(), "the first screen");
+    assert_eq!(ui.due(), Next::Ask(LOOK_EVERY), "no surface yet");
+    assert_eq!(ui.with::<()>(|_| panic!("in a frame")), None);
+    for next in [ui.due(), ui.draw(5, 5)] {
+        assert_eq!(next, Next::Text);
+    }
+    ui.window(Window::default());
+    ui.touch(DOWN, 0, 1.0, 1.0);
+    assert!(!ui.back());
+    assert_eq!(ui.action(), None);
+    ui.created(|| -> Result<Fake, String> { panic!("never asked for") });
+    assert_eq!(ui.draw(5, 5), Next::Text);
+    assert_eq!(abfs_android_glue::poisoned(), None);
+    assert_eq!(abfs_android_glue::run(|| 1), Ok(1), "the engine");
+
+    // Without a font of the device, as on this computer, or without OpenGL.
+    let ui = Ui::new();
+    ui.created(|| Err::<Fake, _>("no OpenGL".into()));
+    assert_eq!(ui.due(), Next::Text);
+}

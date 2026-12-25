@@ -20,13 +20,15 @@ tools/block-source                     FileSource (an image file) or UsbDisk (SC
 the USB stick
 ```
 
-`UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust; `MainActivity.java` shows a
-status text that Rust writes: each disk with its state (`tools/app/rust/src/state.rs`)
-and how many files were refused or not completely read (`losses.rs`, kept until the process ends). A disk without bcachefs is
+`UsbVolumes.java` asks for the USB permission and hands the descriptor to Rust. What the app knows is one snapshot:
+each disk with its state (`tools/app/rust/src/state.rs`) and how many files were refused or not completely read (`losses.rs`, kept until the process ends). A disk without bcachefs is
 named by a few marks at its start (`foreign.rs`). `report.rs` puts the disks, the newest lines of the log and the versions into the
-text of a report; no screen shows it yet. The egui screens (ROADMAP goal 6) are written but not connected: `tools/ui` draws a
-copy of what the app knows and answers with what was pressed, without the engine; `tools/app/rust/src/screen.rs` makes that copy from
-the snapshot. Nothing calls it on Android yet.
+text of a report; no screen shows it yet.
+
+**The screens** (ROADMAP goal 6; written, never run on a device): `MainActivity.java` shows `UiView.java`, whose render thread calls
+`tools/app/rust/src/view.rs`: it checks touches and window, decides when a frame is due, and paints with OpenGL ES (`view/gl.rs`) in
+the device's font. `screen.rs` copies the snapshot for `tools/ui`, which draws it and answers with what was pressed, without the
+engine. If drawing fails, `MainActivity` shows the plain status text instead, and the engine goes on.
 
 ## The parts
 

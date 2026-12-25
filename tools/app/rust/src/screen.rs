@@ -70,6 +70,11 @@ impl Screen {
         });
     }
 
+    /// The system's Back ([`Screens::back`]).
+    pub fn back(&mut self) -> bool {
+        self.screens.back()
+    }
+
     /// One frame of @snapshot with text of the size @text_scale, and what the user asked for with
     /// it; a setting is changed already then. @losses copies a part of a list
     /// ([`crate::api::losses_part`]): asked for when a page of one is opened, and again when the

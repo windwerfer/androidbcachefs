@@ -18,3 +18,4 @@ pub mod resolve;
 pub mod rows;
 pub mod screen;
 pub mod state;
+pub mod view;

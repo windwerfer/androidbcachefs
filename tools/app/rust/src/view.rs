@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The screens on Android's surface (plan-goal6 S5): what `UiView.java` calls, frame by frame, on its
+//! render thread (jni-boundary.md, *The screen*). A frame is made of the newest snapshot and waits for
+//! no engine call. The app's one [`Ui`] outlives every Activity, surface and OpenGL context. If drawing
+//! fails or panics it is over until the process ends: Java shows the plain text instead, and the
+//! engine goes on.
+
+mod font;
+pub mod gl;
+mod input;
+#[cfg(test)]
+mod tests;
+
+use std::panic::AssertUnwindSafe;
+use std::sync::{Mutex, PoisonError};
+use std::thread::{self, ThreadId};
+use std::time::{Duration, Instant};
+
+use abfs_android_glue::{Priority, caught_apart, log};
+use abfs_ui::egui::{
+    ClippedPrimitive, Context, Event, FullOutput, RawInput, TexturesDelta, Theme, ViewportId,
+    ViewportInfo,
+};
+use abfs_ui::{Action, look, texts};
+
+use crate::api;
+use crate::losses::Part;
+use crate::screen::Screen;
+use crate::state::Snapshot;
+use input::Finger;
+pub use input::Window;
+
+/// How often a screen at rest is asked whether the app has news for it, as Rust does not call Java.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// So many frames in a row with an error end the drawing.
+const BAD_FRAMES: u32 = 3;
+
+/// What puts a frame on the surface.
+pub trait Paint: Send {
+    /// The longest side of a picture it takes, in pixels.
+    fn max_texture_side(&self) -> usize;
+
+    /// @primitives on a surface of @size pixels, @scale of them in a point, after @textures were
+    /// taken over.
+    fn paint(
+        &mut self,
+        size: [u32; 2],
+        scale: f32,
+        primitives: &[ClippedPrimitive],
+        textures: &mut TexturesDelta,
+    ) -> Result<(), String>;
+}
+
+/// What Java does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Draws a frame.
+    Draw,
+    /// Asks again after this time.
+    Ask(Duration),
+    /// Shows the plain text for good.
+    Text,
+}
+
+impl Next {
+    /// As Java gets it: milliseconds, 0 to draw now, less than 0 for the text.
+    pub fn to_java(self) -> i64 {
+        match self {
+            Next::Draw => 0,
+            Next::Text => -1,
+            // Rounded up, or the frame would come too early and find nothing to do.
+            Next::Ask(after) => i64::try_from(after.as_micros().div_ceil(1000))
+                .unwrap_or(i64::MAX)
+                .max(1),
+        }
+    }
+}
+
+/// The screens and, once there is one, the OpenGL context they are drawn with.
+struct View {
+    screen: Screen,
+    window: Window,
+    finger: Finger,
+    /// Since the last frame.
+    events: Vec<Event>,
+    started: Instant,
+    canvas: Option<Canvas>,
+    /// What Java has to do for the user, not fetched yet.
+    waiting: Option<[String; 2]>,
+}
+
+/// What belongs to one OpenGL context.
+struct Canvas {
+    ctx: Context,
+    font: Vec<u8>,
+    painter: Box<dyn Paint>,
+    /// The render thread, whose context it is: an earlier view may draw once more on its own.
+    thread: ThreadId,
+    /// What the last frame showed.
+    shown: Option<Snapshot>,
+    /// When egui wants the next frame, on the clock of [`View::now`].
+    again: f64,
+    /// How many frames in a row had an error.
+    bad: u32,
+}
+
+impl Default for View {
+    fn default() -> View {
+        View {
+            screen: Screen::default(),
+            window: Window::default(),
+            finger: Finger::default(),
+            events: Vec::new(),
+            started: Instant::now(),
+            canvas: None,
+            waiting: None,
+        }
+    }
+}
+
+/// A context for @font. egui sends the letters it drew only once, so a new OpenGL context needs one;
+/// it goes on where @before was, with the place of what scrolls.
+fn context(font: &[u8], before: Option<&Context>) -> Context {
+    let ctx = Context::default();
+    if let Some(before) = before {
+        let memory = before.memory(|memory| memory.clone());
+        ctx.memory_mut(|m| *m = memory);
+    }
+    look::set_font(&ctx, font.to_vec());
+    ctx
+}
+
+impl View {
+    /// In seconds, only ever forwards.
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// Everything of the OpenGL context before is gone; @painter is for the new one, which belongs
+    /// to this thread.
+    fn created(&mut self, painter: Box<dyn Paint>, font: Vec<u8>) {
+        let ctx = context(&font, self.canvas.as_ref().map(|canvas| &canvas.ctx));
+        self.finger = Finger::default();
+        self.events = vec![input::touch_screen()];
+        self.canvas = Some(Canvas {
+            ctx,
+            font,
+            painter,
+            thread: thread::current().id(),
+            shown: None,
+            again: 0.0,
+            bad: 0,
+        });
+    }
+
+    fn touch(&mut self, action: i32, pointer: i32, x: f32, y: f32) {
+        let at = self.window.point(x, y);
+        self.events.extend(self.finger.event(action, pointer, at));
+    }
+
+    /// A frame of @snapshot at the time @now on a surface of @size pixels; @losses as
+    /// [`Screen::frame`] has it. Err: there will be no other.
+    fn draw(
+        &mut self,
+        now: f64,
+        size: [i32; 2],
+        snapshot: Snapshot,
+        losses: impl FnOnce(u64, usize, usize) -> Option<Part>,
+    ) -> Result<Next, String> {
+        let here = thread::current().id();
+        let canvas = self.canvas.as_mut().filter(|canvas| canvas.thread == here);
+        let (Some(canvas), Some(size)) = (canvas, input::pixels(size)) else {
+            return Ok(Next::Ask(LOOK_EVERY));
+        };
+        let mut input = RawInput {
+            // egui draws on all of it: what is left out is what the system's bars cover.
+            screen_rect: Some(self.window.area(size)),
+            max_texture_side: Some(canvas.painter.max_texture_side()),
+            time: Some(now),
+            system_theme: Some(if self.window.night {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }),
+            focused: true,
+            events: std::mem::take(&mut self.events),
+            ..RawInput::default()
+        };
+        let root = ViewportInfo {
+            native_pixels_per_point: Some(self.window.density),
+            ..ViewportInfo::default()
+        };
+        input.viewports.insert(ViewportId::ROOT, root);
+        let text_scale = self.window.text_scale;
+        let (output, action) = self
+            .screen
+            .frame(&canvas.ctx, input, text_scale, &snapshot, losses);
+        canvas.shown = Some(snapshot);
+        if let Some(action) = action.and_then(for_java) {
+            self.waiting = Some(action);
+        }
+        canvas.paint(now, size, output)?;
+        Ok(canvas.next(now))
+    }
+
+    /// Whether a frame is due at the time @now, with @snapshot being what the app knows.
+    fn due(&self, now: f64, snapshot: &Snapshot) -> Next {
+        let here = thread::current().id();
+        match &self.canvas {
+            Some(canvas) if canvas.thread != here => Next::Ask(LOOK_EVERY),
+            Some(canvas) if canvas.shown.as_ref() != Some(snapshot) => Next::Draw,
+            Some(canvas) => canvas.next(now),
+            None => Next::Ask(LOOK_EVERY),
+        }
+    }
+}
+
+impl Canvas {
+    /// @output of a frame at the time @now on the surface. Err once too many frames failed.
+    fn paint(&mut self, now: f64, size: [u32; 2], mut output: FullOutput) -> Result<(), String> {
+        let root = output.viewport_output.get(&ViewportId::ROOT);
+        let delay = root.map_or(Duration::MAX, |root| root.repaint_delay);
+        self.again = now + delay.as_secs_f64();
+        let shapes = std::mem::take(&mut output.shapes);
+        let primitives = self.ctx.tessellate(shapes, output.pixels_per_point);
+        let textures = &mut output.textures_delta;
+        let painted = self
+            .painter
+            .paint(size, output.pixels_per_point, &primitives, textures);
+        // egui wants it empty before it is dropped, also what a painter that failed left in it.
+        textures.clear();
+        let Err(why) = painted else {
+            self.bad = 0;
+            return Ok(());
+        };
+        self.bad += 1;
+        if self.bad >= BAD_FRAMES {
+            return Err(why);
+        }
+        log(
+            Priority::Warn,
+            &format!("a frame of the screen: {why}; drawn again"),
+        );
+        // It may be letters that did not arrive: all of them are sent again.
+        self.ctx = context(&self.font, Some(&self.ctx));
+        self.again = now;
+        Ok(())
+    }
+
+    fn next(&self, now: f64) -> Next {
+        let left = self.again - now;
+        if left <= 0.0 {
+            return Next::Draw;
+        }
+        let left = Duration::try_from_secs_f64(left).unwrap_or(LOOK_EVERY);
+        Next::Ask(left.min(LOOK_EVERY))
+    }
+}
+
+/// What Java does for @action: its kind and what it is about. None if the app itself did it.
+/// `say`: a short text for the user.
+fn for_java(action: Action) -> Option<[String; 2]> {
+    match action {
+        // Built in plan-goal6 S6; until then the user is told.
+        Action::OpenFiles(_) | Action::Share(_) => {
+            Some(["say".to_string(), texts::NOT_YET.to_string()])
+        }
+        Action::SetUnverifiedToo(_) | Action::SetAppearance(_) | Action::CloseWarning => None,
+    }
+}
+
+enum State {
+    NotYet,
+    Drawing(Box<View>),
+    /// Drawing failed: never again in this process.
+    Over,
+}
+
+/// The app's screen, for any thread; a call waits at most for a frame of another view.
+pub struct Ui(Mutex<State>);
+
+/// The one of the app.
+pub static UI: Ui = Ui::new();
+
+impl Ui {
+    const fn new() -> Ui {
+        Ui(Mutex::new(State::NotYet))
+    }
+
+    /// @f on the view; None if drawing is over, and it is once @f fails or panics.
+    fn with<T>(&self, f: impl FnOnce(&mut View) -> Result<T, String>) -> Option<T> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = caught_apart(AssertUnwindSafe(|| {
+            if matches!(*state, State::NotYet) {
+                *state = State::Drawing(Box::default());
+            }
+            match &mut *state {
+                State::Drawing(view) => f(view).map(Some),
+                State::NotYet | State::Over => Ok(None),
+            }
+        }));
+        // The text of a panic can hold what is on the screen, names of files too; the log has where
+        // it was, and Rust's own message goes to stderr.
+        let done = done.unwrap_or_else(|panic| Err(panic.unnamed()));
+        done.unwrap_or_else(|why| {
+            *state = State::Over;
+            let line = format!("the screen cannot be drawn, plain text from now on: {why}");
+            log(Priority::Error, &line);
+            None
+        })
+    }
+
+    /// A new OpenGL context, current on this thread; @painter makes what draws with it.
+    pub fn created<P: Paint + 'static>(&self, painter: impl FnOnce() -> Result<P, String>) {
+        self.with(|view| {
+            let font = font::load().ok_or("no font was found on this device")?;
+            view.created(Box::new(painter()?), font);
+            Ok(())
+        });
+    }
+
+    /// What Android says of the window, for the frames from now on.
+    pub fn window(&self, window: Window) {
+        self.with(|view| {
+            view.window = window;
+            Ok(())
+        });
+    }
+
+    /// A `MotionEvent`'s masked action, of the pointer with the id @pointer, at @x and @y in pixels.
+    pub fn touch(&self, action: i32, pointer: i32, x: f32, y: f32) {
+        self.with(|view| {
+            view.touch(action, pointer, x, y);
+            Ok(())
+        });
+    }
+
+    /// The system's Back; false if the first screen is shown, so that it leaves the app.
+    pub fn back(&self) -> bool {
+        self.with(|view| Ok(view.screen.back())).unwrap_or(false)
+    }
+
+    /// A frame on a surface of @width times @height pixels.
+    pub fn draw(&self, width: i32, height: i32) -> Next {
+        self.with(|view| {
+            let now = view.now();
+            view.draw(now, [width, height], api::snapshot(), api::losses_part)
+        })
+        .unwrap_or(Next::Text)
+    }
+
+    /// Whether a frame is due, asked while nothing is drawn.
+    pub fn due(&self) -> Next {
+        self.with(|view| Ok(view.due(view.now(), &api::snapshot())))
+            .unwrap_or(Next::Text)
+    }
+
+    /// What Java has to do for the user, once: its kind and what it is about ([`for_java`]).
+    pub fn action(&self) -> Option<[String; 2]> {
+        self.with(|view| Ok(view.waiting.take())).flatten()
+    }
+}

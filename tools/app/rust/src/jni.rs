@@ -14,13 +14,15 @@ use abfs_android_glue::jni::{from_java, to_java};
 use abfs_android_glue::{Priority, log};
 use bcachefs_kernel::util::errno::Errno;
 use jni_sys::{
-    JNIEnv, jboolean, jbyte, jbyteArray, jclass, jint, jlong, jlongArray, jmethodID, jobject,
-    jobjectArray, jsize, jstring, jvalue,
+    JNIEnv, jboolean, jbyte, jbyteArray, jclass, jfloat, jint, jlong, jlongArray, jmethodID,
+    jobject, jobjectArray, jsize, jstring, jvalue,
 };
 
 use crate::api;
 use crate::error::{AppError, Kind, Result};
 use crate::rows::{Table, Value};
+use crate::view::gl::Gl;
+use crate::view::{UI, Window};
 
 /// The library's logcat tag.
 const TAG: &CStr = c"abfs";
@@ -178,23 +180,31 @@ impl Env {
         Ok(Ok(Some(out)))
     }
 
-    /// @t as a new `MatrixCursor`.
-    fn cursor(&self, t: &Table) -> Jni<jobject> {
-        let len = |n: usize| -> Jni<jsize> {
-            jsize::try_from(n).map_err(|_| self.throw_plain(Throw::Io, "a table too large"))
-        };
-        let string_class = self.class(c"java/lang/String")?;
+    /// @n as the length of an array.
+    fn length(&self, n: usize) -> Jni<jsize> {
+        jsize::try_from(n).map_err(|_| self.throw_plain(Throw::Io, "a table too large"))
+    }
+
+    /// A new `String[]` of @strings.
+    fn string_array(&self, strings: &[impl AsRef<str>]) -> Jni<jobjectArray> {
+        let class = self.class(c"java/lang/String")?;
+        let len = self.length(strings.len())?;
         // SAFETY: a valid env and class; null initial elements.
-        let columns = self.non_null(unsafe {
-            (self.f().NewObjectArray)(self.0, len(t.columns.len())?, string_class, ptr::null_mut())
-        })?;
-        for (i, c) in t.columns.iter().enumerate() {
-            let s = self.string(c)?;
+        let array = self
+            .non_null(unsafe { (self.f().NewObjectArray)(self.0, len, class, ptr::null_mut()) })?;
+        for (i, string) in strings.iter().enumerate() {
+            let s = self.string(string.as_ref())?;
             // SAFETY: @i is below the array's length; @s is a String.
-            unsafe { (self.f().SetObjectArrayElement)(self.0, columns, i as jsize, s) };
+            unsafe { (self.f().SetObjectArrayElement)(self.0, array, i as jsize, s) };
             self.drop_local(s);
             self.check()?;
         }
+        Ok(array)
+    }
+
+    /// @t as a new `MatrixCursor`.
+    fn cursor(&self, t: &Table) -> Jni<jobject> {
+        let columns = self.string_array(&t.columns)?;
         let matrix = self.class(c"android/database/MatrixCursor")?;
         let ctor = self.method(matrix, c"<init>", c"([Ljava/lang/String;)V")?;
         let cursor = self.new_object(matrix, ctor, &[jvalue { l: columns }])?;
@@ -214,7 +224,12 @@ impl Env {
         for row in &t.rows {
             // SAFETY: a valid env and class; null initial elements.
             let cells = self.non_null(unsafe {
-                (self.f().NewObjectArray)(self.0, len(row.len())?, object_class, ptr::null_mut())
+                (self.f().NewObjectArray)(
+                    self.0,
+                    self.length(row.len())?,
+                    object_class,
+                    ptr::null_mut(),
+                )
             })?;
             for (i, v) in row.iter().enumerate() {
                 let cell = match v {
@@ -372,6 +387,144 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_MainActivity_status(
     let env = Env(env);
     let text = caught(|| Ok(api::status())).unwrap_or_else(|e| e.to_string());
     env.string(&text).unwrap_or(ptr::null_mut())
+}
+
+/// `UsbVolumes.notOpened(String device, boolean allowed)`: the USB device @device is there and was
+/// not opened, as the user did not allow it or Android gave no connection. Throws nothing.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s; @device is null or a string.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_notOpened(
+    env: *mut JNIEnv,
+    _class: jclass,
+    device: jstring,
+    allowed: jboolean,
+) {
+    abfs_android_glue::start(TAG);
+    match Env(env).rust_string(device, "USB device name", Kind::Internal) {
+        Ok(device) => api::not_opened(&device, allowed),
+        Err(e) => e.log_of("notOpened"),
+    }
+}
+
+/// `UiView.created()`: the render thread has a new OpenGL context, and what lived in an earlier one
+/// is gone. Throws nothing, as every call of `UiView`: if the screen cannot be drawn, the next frame
+/// says so.
+///
+/// # Safety
+/// Called by the JVM only, from `GLSurfaceView.Renderer.onSurfaceCreated`: that context is current
+/// on this thread, and at each later `draw` from it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_created(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    abfs_android_glue::start(TAG);
+    // SAFETY: this function's contract; `Ui` draws only on the thread of this call.
+    UI.created(|| unsafe { Gl::new() });
+}
+
+/// `UiView.window(float density, float fontScale, boolean night, int left, int top, int right,
+/// int bottom)`: what Android says of the window; the last four are the pixels that the system's
+/// bars and a cut-out cover.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_window(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    density: jfloat,
+    font_scale: jfloat,
+    night: jboolean,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+) {
+    abfs_android_glue::start(TAG);
+    let insets = [left, top, right, bottom];
+    UI.window(Window::new(density, font_scale, night, insets));
+}
+
+/// `UiView.touch(int action, int pointer, float x, float y)`: a `MotionEvent`'s masked action, of
+/// the pointer with this id, at this place in pixels.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_touch(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    action: jint,
+    pointer: jint,
+    x: jfloat,
+    y: jfloat,
+) {
+    abfs_android_glue::start(TAG);
+    UI.touch(action, pointer, x, y);
+}
+
+/// `UiView.goBack(): boolean`: the system's Back; false if it leaves the app.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_goBack(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) -> jboolean {
+    abfs_android_glue::start(TAG);
+    UI.back()
+}
+
+/// `UiView.draw(int width, int height): long`: a frame on the surface, of this size in pixels; then
+/// as [`Next::to_java`](crate::view::Next::to_java): 0 to draw the next one at once, else in how many
+/// milliseconds to ask `due`, less than 0 to show the plain text instead for good.
+///
+/// # Safety
+/// Called by the JVM only, from `GLSurfaceView.Renderer.onDrawFrame`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_draw(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    width: jint,
+    height: jint,
+) -> jlong {
+    abfs_android_glue::start(TAG);
+    UI.draw(width, height).to_java()
+}
+
+/// `UiView.due(): long`: whether a frame is due, in the same numbers as `draw`; draws nothing.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_due(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) -> jlong {
+    abfs_android_glue::start(TAG);
+    UI.due().to_java()
+}
+
+/// `UiView.action(): String[]`: what the user pressed that Java has to do, once: its kind and what
+/// it is about; null if nothing waits.
+///
+/// # Safety
+/// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_action(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jobjectArray {
+    abfs_android_glue::start(TAG);
+    let action = UI.action();
+    action.map_or(ptr::null_mut(), |action| {
+        let array = Env(env).string_array(&action);
+        array.unwrap_or(ptr::null_mut())
+    })
 }
 
 /// `Provider.roots(String[] projection): Cursor`: a row per open volume. Throws

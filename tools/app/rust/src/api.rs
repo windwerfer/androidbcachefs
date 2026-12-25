@@ -147,6 +147,25 @@ pub fn open_usb(fd: BorrowedFd<'_>, device: &str) -> Result<String> {
     register(dev, name)
 }
 
+/// The USB device that Android calls @device is there and was not opened: the user did not allow it, or,
+/// if it was @allowed, Android gave no connection to it. Logged, and shown as the last failure. Waits for no
+/// engine call.
+pub fn not_opened(device: &str, allowed: bool) {
+    let name = format!("usb:{device}");
+    let e = AppError::new(Kind::Refused, not_opened_text(&name, allowed));
+    e.log();
+    shown().failure = Some(Failure::other(e.unnamed(), &name));
+}
+
+fn not_opened_text(name: &str, allowed: bool) -> String {
+    let why = if allowed {
+        "Android gave no connection to the device"
+    } else {
+        "access to the device was not allowed"
+    };
+    format!("{name}: {why}")
+}
+
 /// The kind of a failure to open a USB connection as a mass-storage transport.
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn usbfs_kind(e: &abfs_block_source::usb::usbfs::OpenError) -> Kind {
@@ -384,6 +403,20 @@ mod tests {
         assert_eq!(slot, Some(Failure::other("first", "usb:1")));
         assert_eq!(noted(&mut slot, "usb:1", Ok(3)).unwrap(), 3);
         assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn a_device_that_was_not_opened_is_told_with_the_reason() {
+        for (allowed, why) in [
+            (false, "access to the device was not allowed"),
+            (true, "Android gave no connection to the device"),
+        ] {
+            let mut slot = None;
+            let device = "usb:/dev/bus/usb/001/002";
+            let e = AppError::new(Kind::Refused, not_opened_text(device, allowed));
+            noted::<()>(&mut slot, device, Err(e.into())).unwrap_err();
+            assert_eq!(slot, Some(Failure::other(why, device)));
+        }
     }
 
     #[test]

@@ -1,10 +1,10 @@
 # JNI-boundary contract
 
-> **Status:** draft · **Last updated:** 2026-12-24
+> **Status:** draft · **Last updated:** 2026-12-25
 
-Rust holds the engine, the block sources and mass storage, and the app's logic (with egui for the
-real UI, later); minimal Java glue holds only what Android requires (the Activity, USB permission,
-the DocumentsProvider's entry points). There is no Kotlin (owner decision 2026-12-17). They meet
+Rust holds the engine, the block sources and mass storage, and the app's logic and screens (egui);
+minimal Java glue holds only what Android requires (the Activity, the view and its touches, USB
+permission, the DocumentsProvider's entry points). There is no Kotlin (owner decision 2026-12-17). They meet
 at one boundary of hand-written JNI calls over jni-sys (decision E2, 2026-12-19: uniffi's Android
 bindings are Kotlin with JNA). Each call is one Java `static native` method, one call into Rust
 and back.
@@ -20,6 +20,8 @@ From Java to Rust:
 | A USB device to open (goal 5) | the file descriptor of a `UsbDeviceConnection` and the device's name, nothing else: Rust reads the descriptors and finds the interface and endpoints |
 | A key for an encrypted filesystem | the key bytes; the engine never asks the keyring ([decisions](../agents/decisions.md), 2026-12-15) |
 | A request on an open filesystem | a root id or a document id (two for `isChild`), the projection (column names); for reads a document handle, an offset, a length and the buffer; for `release` a handle |
+| A USB device not opened | its name, and whether the user had allowed it |
+| The screen (goal 6) | that there is a new OpenGL context; the surface's size, density, font scale, night mode and insets; touches; Back. Numbers and booleans, all checked in Rust |
 
 From Rust to Java:
 
@@ -31,6 +33,8 @@ From Rust to Java:
 | An open document | a handle (a `long`) and its size; Java never sees a pointer |
 | File data | bytes copied into a buffer Java owns |
 | Whether a document is below another | a boolean |
+| When the screen is drawn next | a `long`: 0 at once, above 0 ask again in so many milliseconds, below 0 never: show the text instead |
+| What the user pressed that needs Android | two texts: the kind (`say`: show the second as a short message) and what it is about |
 | An error | see *Errors* |
 
 Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared
@@ -42,7 +46,12 @@ mutable state. Adding a kind of call is a change to this contract.
 |---|---|---|
 | `UsbVolumes.open(fd, device)` | open the USB disk, register its filesystem; its root id | `IOException` |
 | `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
-| `MainActivity.status()` | the text for the screen | nothing |
+| `UsbVolumes.notOpened(device, allowed)` | why a plugged-in device is not open | nothing |
+| `MainActivity.status()` | the plain text: shown if the screens cannot be drawn, and the view's description | nothing |
+| `UiView.created()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; what Android says of the window; one touch | nothing |
+| `UiView.goBack()` | Back; false: leave the app | nothing |
+| `UiView.draw(width, height)`, `due()` | one frame; whether one is due. Both answer when to draw next | nothing |
+| `UiView.action()` | what waits for Java, once, or null | nothing |
 | `Provider.roots(projection)` | a row per open filesystem | `FileNotFoundException` |
 | `Provider.document(id, projection)`, `Provider.children(id, projection)` | a document's row; a directory's shown entries | `FileNotFoundException` |
 | `Provider.open(id, mode)` | open a regular file for a proxy descriptor: `long[]` `{handle, size}` | `UnsupportedOperationException` for any mode but `"r"`, else `FileNotFoundException` |
@@ -76,6 +85,7 @@ class. No release build may open an image file through the boundary.
 
 - Every call into Rust is blocking and may take as long as the disk does. Java never makes one on
   the main thread ([code-quality](code-quality.md) rule 9).
+- **The calls of `UiView`** run on its render thread and wait for no engine call: a frame shows a copy of what the app last knew.
 - Rust may run threads of its own (the engine does); they never call into Java.
 - **All engine work runs on one native thread that never exits.** The engine's set-up registers
   its thread with RCU for the life of the process, and a registered thread that exits crashes
@@ -101,6 +111,7 @@ class. No release build may open an image file through the boundary.
 - **The first caught panic poisons the engine.** That call and every later call return an error
   whose message names the poisoning, without running the engine again; only a new process clears
   it.
+- **A panic while drawing does not poison the engine**, whose state it does not use: the app shows its plain text from then on.
 - No error is swallowed on either side; an `Internal` error is logged with its message.
 
 ## Read-only
@@ -110,22 +121,21 @@ The boundary has no call that writes, creates, renames or deletes anything on th
 ## Checks
 
 The Android smoke test (roadmap goal 3), `scripts/android-smoke.sh`: the app passes its files
-directory through the boundary (`tools/android-smoke`, one hand-written JNI call), Rust opens the
-image read-only and hands the engine its descriptor, and the manifest of every directory and file
-read must match the host's. It checks the threading rule
-(the app must still be alive after its result), not the error kinds or the poisoning (G11).
+directory through the boundary (`tools/android-smoke`), Rust opens the image read-only and hands the engine its descriptor, and the
+manifest of every directory and file read must match the host's.
+It checks the threading rule (the app must still be alive after its result), not the error kinds or the poisoning (G11).
 
 On the host: `tools/android-glue/tests/poison.rs` forces a panic on the engine thread and on the
 calling thread (the poisoning); `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`)
 checks the app's calls below JNI, their rows and error kinds, and handles across a close and a
-reopen of the same filesystem; `scripts/android-build.sh` checks
-that the app's library exports every call (the debug-only one in the debug library only). The JNI
-layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it on the tablet ([works](../works.md#provider-smoke-test)).
+reopen of the same filesystem; `scripts/android-build.sh` checks that the app's library exports every call (the debug-only one in the debug library only). The tests
+in `tools/app/rust/src/view/` check the screen's calls below JNI, without OpenGL. The JNI layer itself runs only on Android: `scripts/usb-provider-smoke.sh` runs it on the tablet ([works](../works.md#provider-smoke-test)).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing code does not stop other apps from reading" (owner, 2026-12-22, Q2 = a) | the screen: *What crosses*, *The calls* (`UiView`, `UsbVolumes.notOpened`), *Threading*, *Errors*, *Checks* |
 | 2026-12-24 | "tests must be able to fetch the log without the owner, from logcat or from a file in the app's own folder" (owner, 2026-12-22, Q4) | *The calls*: `DebugImageActivity.openImage`, debug builds only, also writes `report.txt`; no new call, nothing on the disk |
 | 2026-12-24 | factual correction | *Errors*: a read can fail as `Damaged`, `Unverified` or `Unread` too |
 | 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Errors*: the kinds `Damaged`, `Unverified`, `Unread` |
