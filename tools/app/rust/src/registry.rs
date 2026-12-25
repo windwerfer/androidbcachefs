@@ -396,12 +396,13 @@ fn title(said: &Super) -> String {
     }
 }
 
-/// The disk that @said this of itself, on @device, @damage being known of it.
-fn disk(said: &Super, device: &str, access: Access, damage: &Damage) -> Disk {
+/// The disk that @said this of itself, on @device of @size bytes, @damage being known of it.
+fn disk(said: &Super, (device, size): (&str, u64), access: Access, damage: &Damage) -> Disk {
     Disk {
         root_id: uuid_text(&said.uuid),
         title: title(said),
         device: device.to_string(),
+        size,
         access,
         state: DiskState::of(damage, said.check_due),
         not_removed_safely: said.not_shut_down,
@@ -562,7 +563,12 @@ impl Open {
             (None, None) => Access::Locked,
         };
         let damage = self.damage();
-        let disk = disk(&self.said, &self.device, access, &damage);
+        let disk = disk(
+            &self.said,
+            (self.device.as_str(), self.source.size()),
+            access,
+            &damage,
+        );
         (disk, self.index(&damage))
     }
 
@@ -1191,7 +1197,7 @@ impl Registry {
             let error = AppError::fs(e, otherwise);
             let mut disk = disk(
                 &sb,
-                device,
+                (device, dev.source.size()),
                 Access::CannotOpen(error.unnamed().to_string()),
                 &sb.damage,
             );
@@ -1272,7 +1278,8 @@ impl Registry {
             }
         }
         open.log_new(&damage);
-        let last = disk(&open.said, &open.device, Access::Closed, &damage);
+        let device = (open.device.as_str(), open.source.size());
+        let last = disk(&open.said, device, Access::Closed, &damage);
         lists_of(&self.lists).close(open.list, last);
         Ok(())
     }
@@ -2085,7 +2092,7 @@ mod tests {
         let sound = |access| {
             disk(
                 &one_volume(false).0.volumes[0].said,
-                "d",
+                ("d", 0),
                 access,
                 &Damage::default(),
             )

@@ -8,12 +8,15 @@
 //! runs this with `ABFS_APP_IMAGES` set to their directory.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use abfs_app::api;
 use abfs_app::error::Kind;
+use abfs_app::notices::{Id, Notice};
 use abfs_app::state::{Access, Disk, DiskState, Failure};
 use abfs_block_source::FileSource;
 use abfs_fs_read::NamedSource;
+use abfs_ui::texts;
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError, check_range};
 
 mod acting;
@@ -161,6 +164,38 @@ fn check_refused() {
     println!("state: refused: ok: {e}");
 }
 
+/// The notification of the smoke image, from its open to its close.
+fn check_notices() {
+    let due = || -> Vec<Notice> {
+        let next = || api::wait_for_notice(Some(Duration::ZERO));
+        std::iter::from_fn(next).collect()
+    };
+    assert!(due().is_empty(), "no disk is open");
+    let image = images().join("smoke/smoke.img");
+    let size = std::fs::metadata(&image).unwrap().len();
+    let (dev, _) = acting("smoke/smoke.img");
+    let root = api::open_source(dev, "state".into()).unwrap();
+    let opened = due();
+    let [Notice { id, note }] = &opened[..] else {
+        panic!("{opened:?}");
+    };
+    assert_eq!(*id, Id::Disks);
+    let note = note.as_ref().expect("shown");
+    assert_eq!(note.title, disk().title);
+    let text = format!("bcachefs, {}, open, read-only", texts::size(size));
+    assert_eq!(note.text, text);
+    assert_eq!(note.buttons, [("Open".to_string(), root.clone())]);
+    api::children(format!("{root}:1:4096"), None).unwrap();
+    assert!(due().is_empty(), "nothing new");
+    api::front(true);
+    assert_eq!(due(), opened, "the app came to the front");
+    api::front(false);
+    api::close(root).unwrap();
+    let note = None;
+    assert_eq!(due(), [Notice { id: *id, note }]);
+    println!("state: notices: ok: {text}");
+}
+
 #[test]
 #[ignore = "needs the images of scripts/make-test-image.sh; scripts/host-smoke.sh runs it"]
 fn each_disk_has_its_state() {
@@ -210,5 +245,6 @@ fn each_disk_has_its_state() {
     );
     check_reads();
     check_refused();
+    check_notices();
     println!("state: passed");
 }

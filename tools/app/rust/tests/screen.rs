@@ -80,6 +80,7 @@ fn disk(access: Access, state: DiskState) -> Disk {
         root_id: "id".into(),
         title: "Backup".into(),
         device: "usb:1".into(),
+        size: 0,
         access,
         state,
         not_removed_safely: false,

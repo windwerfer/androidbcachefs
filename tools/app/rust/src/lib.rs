@@ -13,6 +13,7 @@ mod jni;
 pub mod losses;
 pub mod mime;
 mod news;
+pub mod notices;
 mod registry;
 pub mod report;
 pub mod rescue;
