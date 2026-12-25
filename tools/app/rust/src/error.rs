@@ -99,6 +99,15 @@ impl AppError {
         self.told_as(Kind::Gone)
     }
 
+    /// The same failure, with @more after what it was.
+    pub fn and(self, more: &str) -> AppError {
+        AppError {
+            msg: format!("{}. {more}", self.msg),
+            unnamed: self.unnamed.as_ref().map(|u| format!("{u}. {more}")),
+            ..self
+        }
+    }
+
     /// What it was, without the names of files.
     pub fn unnamed(&self) -> &str {
         self.unnamed.as_deref().unwrap_or(&self.msg)
@@ -287,6 +296,17 @@ mod tests {
         }
         let e = AppError::new(Kind::Gone, "usb:1-1: unplugged");
         assert_eq!(e.log_line(false), "Gone: usb:1-1: unplugged");
+        assert_eq!(
+            e.and("More.").to_string(),
+            "Gone: usb:1-1: unplugged. More."
+        );
+        let e = AppError {
+            unnamed: Some("an entry".into()),
+            ..AppError::new(Kind::Unverified, "secret")
+        };
+        let e = e.and("More.");
+        assert_eq!(e.log_line(true), "Unverified: secret. More.");
+        assert_eq!(e.log_line(false), "Unverified: an entry. More.");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use abfs_ui::egui::{Context, FullOutput, RawInput};
 use abfs_ui::{Action, Line, PAGE, Screens, Shown, Warning, Weight, texts};
 
 use crate::losses::{Entry, Listed, Part, What};
-use crate::state::{Access, Disk, DiskState, Snapshot};
+use crate::state::{Access, Disk, DiskState, Refusals, Snapshot};
 use crate::{api, report};
 
 impl From<abfs_ui::Form> for report::Form {
@@ -41,6 +41,8 @@ struct Page {
 /// The app's screen, from one frame to the next.
 pub struct Screen {
     screens: Screens,
+    /// The refused files that the user was told of, or is just now.
+    told: Refusals,
     versions: Vec<String>,
     /// The page of a list that is open.
     page: Option<Page>,
@@ -50,6 +52,7 @@ impl Default for Screen {
     fn default() -> Screen {
         Screen {
             screens: Screens::default(),
+            told: Refusals::default(),
             versions: report::versions(),
             page: None,
         }
@@ -65,6 +68,19 @@ impl Screen {
         } else {
             Warning::Unverified
         });
+    }
+
+    /// The warning, if a file was refused since the frame before.
+    fn tell(&mut self, snapshot: &Snapshot) {
+        let now = snapshot.refused;
+        let told = std::mem::replace(&mut self.told, now);
+        // Once the option is on there is nothing left to allow.
+        if now.unverified > told.unverified && !snapshot.settings.unverified_too {
+            self.warn_unverified(false);
+        }
+        if now.unchecked > told.unchecked {
+            self.warn_unverified(true);
+        }
     }
 
     /// The system's Back ([`Screens::back`]).
@@ -84,6 +100,7 @@ impl Screen {
         snapshot: &Snapshot,
         losses: impl FnOnce(u64, usize, usize) -> Option<Part>,
     ) -> (FullOutput, Option<Action>) {
+        self.tell(snapshot);
         let disks: Vec<Disk> = snapshot
             .disks
             .iter()

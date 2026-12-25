@@ -121,6 +121,10 @@ pub const NOT_SHARED: &str = "No app took the report.";
 pub const NOT_SAVED: &str = "The settings could not be saved. They last until the app ends; look at them again \
     after that.";
 
+/// After why a file was refused as not verified, for the app that asked for it. The name is the one under
+/// the app's icon (`app_name` in its strings.xml).
+pub const APP_TELLS_MORE: &str = "The app \"bcachefs reader\" tells more.";
+
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";
 

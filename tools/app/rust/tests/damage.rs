@@ -78,11 +78,15 @@ use abfs_app::id::DocId;
 use abfs_app::losses::{self, Listed, What};
 use abfs_app::mime;
 use abfs_app::rows::Value;
-use abfs_app::state::{Access, DiskState, Failure};
+use abfs_app::screen::Screen;
+use abfs_app::state::{Access, DiskState, Failure, Refusals, Snapshot};
 use abfs_block_source::FileSource;
 use abfs_fs_read::{
     Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
 };
+use abfs_ui::egui::{Context, RawInput, Theme, vec2};
+use abfs_ui::texts;
+use abfs_ui_sim::Device;
 use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::{BkeyI, spos};
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, CommitFlags, UpdateTriggerFlags};
@@ -2551,6 +2555,8 @@ fn check_unwritten(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
         let _option = on.then(UnverifiedToo::on);
         let shown = marks.open(image, Vec::new(), Vec::new());
         assert_unchecked(&shown, &file, "an extent not written");
+        let read = || drop(shown.read(&file).unwrap_err());
+        assert_eq!(warned(read), [texts::CLOSE], "on: {on}");
         if on {
             assert!(shown.read(&hello).unwrap() == hello_want);
         }
@@ -2642,6 +2648,27 @@ fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String,
     assert_eq!(off, on);
 }
 
+/// The buttons on the app's screen after what @refused has made it refuse: those of its warning.
+fn warned(refused: impl FnOnce()) -> Vec<String> {
+    let before = api::snapshot().refused;
+    refused();
+    let after = api::snapshot().refused;
+    let snapshot = Snapshot {
+        refused: Refusals {
+            unverified: after.unverified - before.unverified,
+            unchecked: after.unchecked - before.unchecked,
+        },
+        ..Snapshot::default()
+    };
+    let font = epaint_default_fonts::UBUNTU_LIGHT;
+    let mut device = Device::new(font, vec2(400.0, 800.0), 1.0, Theme::Light);
+    let mut screen = Screen::default();
+    let frame = device.settle(&mut |ctx: &Context, input: RawInput| {
+        screen.frame(ctx, input, 1.0, &snapshot, |_, _, _| None)
+    });
+    frame.controls.into_iter().map(|c| c.name).collect()
+}
+
 /// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
 /// this thread and then by another one.
 fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
@@ -2654,7 +2681,11 @@ fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     let half = want.len() / 2;
     let mut read = api::read(handle, 0, half).unwrap();
     drop(option);
-    assert_eq!(open().unwrap_err().kind, Kind::Unverified);
+    let e = open().unwrap_err();
+    assert_eq!(e.kind, Kind::Unverified);
+    assert!(e.msg.ends_with(texts::APP_TELLS_MORE), "{e}");
+    let buttons = warned(|| drop(open().unwrap_err()));
+    assert_eq!(buttons, [texts::OPEN_ANYWAY, texts::CANCEL]);
     read.extend(api::read(handle, half as u64, want.len()).unwrap());
     assert!(read == want, "read on after the option was switched off");
     api::release(handle).unwrap();

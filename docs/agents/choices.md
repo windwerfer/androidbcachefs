@@ -5,6 +5,25 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s6 (plan-goal6 S6, the actions behind the screens)
+
+- **The settings file is good only to the letter:** the app compares it with the few texts it can write itself, so there is no parser, and no
+  doubt can switch the option for unverified files on. The price: a version with other settings begins with the defaults.
+- **If the settings cannot be written, the file is removed,** as the earlier one may have the option on that was just switched off. The
+  change holds until the app ends, and the first screen and the settings say so as long as it is not saved.
+- **A thread of its own writes the settings,** not the one that draws, on which the main thread can wait. The last one to write writes the newest.
+- **The settings are read where the library is loaded** (`UsbVolumes.load`), as every way into it goes through there, also when Android starts
+  only the provider. Other threads wait for that; the main thread never loads it.
+- **A shared report has at most 96 KiB** of text, the oldest log lines left out and counted. Android passes about 1 MiB at a time, in UTF-16,
+  and has the text of a share in the intent twice.
+- **The disk is opened by its root's address, then by that of its top folder,** then the user is told where to look. The Files app declares
+  both types in Android 10 and 16 (its manifests, read 2026-12-25). There is no try with the folder picker: it asks for something else.
+- **The warning follows a count of refused opens and reads** in the snapshot, so nothing new calls the engine or Java. It comes once for all that was
+  refused before the user looked or while it was open. If both warnings are due, the one with the button is shown.
+- **Only `Unverified` brings a warning.** A file refused as `Damaged` or `Unread` is in the disk's list, as before: the texts are not about it.
+- **The other app gets one sentence more,** the name under our icon ("bcachefs reader"), which is not the title on our screens
+  ("androidbcachefs"); a test holds it to `strings.xml`.
+
 ## 2026-12-25: taken by session s5-fix (the review of S5)
 
 - **The text of a caught panic is not in a release build's logcat,** only its place: it can hold names of files. This holds for the engine's

@@ -807,6 +807,17 @@ fn a_warning_that_takes_the_place_of_another_is_not_answered_by_a_press_on_that(
 }
 
 #[test]
+fn the_warning_with_the_button_stays_when_the_other_one_comes() {
+    let mut test = Test::new(PHONE, Theme::Light, state("open"));
+    test.screens.warn_unverified(Warning::Unverified);
+    test.screens.warn_unverified(Warning::Unchecked);
+    let frame = test.settle();
+    assert_eq!(names(&frame), [texts::OPEN_ANYWAY, texts::CANCEL]);
+    assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+    assert!(test.settle().control(texts::CLOSE).is_none());
+}
+
+#[test]
 fn settings_that_are_not_saved_are_told_beside_them_until_they_are() {
     on_every_device(&state("settings-not-saved"), true, |mut test, at| {
         test.press(texts::SETTINGS);
@@ -820,6 +831,15 @@ fn settings_that_are_not_saved_are_told_beside_them_until_they_are() {
         let now = frame.control(texts::UNVERIFIED_TOO).map(|c| c.rect);
         assert_eq!(now, place, "{at}: it does not move");
     });
+}
+
+#[test]
+fn another_app_is_told_the_name_under_the_apps_icon() {
+    let strings = include_str!("../../app/src/main/res/values/strings.xml");
+    let (_, name) = strings.split_once("name=\"app_name\">").expect("a name");
+    let (name, _) = name.split_once('<').expect("its end");
+    let told = texts::APP_TELLS_MORE;
+    assert!(told.contains(&format!("\"{name}\"")), "{name}: {told}");
 }
 
 #[test]

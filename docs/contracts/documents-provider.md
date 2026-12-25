@@ -1,6 +1,6 @@
 # DocumentsProvider contract
 
-> **Status:** draft · **Last updated:** 2026-12-23
+> **Status:** draft · **Last updated:** 2026-12-25
 
 Other apps see a bcachefs disk only through our `DocumentsProvider`, in the system file picker and
 in any app that uses the Storage Access Framework. This contract fixes what they see. It comes into
@@ -68,7 +68,8 @@ use with the USB OTG MVP (roadmap goal 5).
 - `openDocument` of a file that cannot be trusted throws `FileNotFoundException`: no descriptor, no
   byte. Its message starts with why: `Damaged` (something of the file is missing or wrong),
   `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
-  copy) or `Unread` (that metadata could not be read; the disk may be sound). A wrong checksum in the
+  copy) or `Unread` (that metadata could not be read; the disk may be sound). That of `Unverified` ends with the
+  name of our app, whose first screen then shows the warning about such files. A wrong checksum in the
   file's data is found only by reading it, and fails that read.
   One exception, off unless the user has allowed it: with the option "Open unverified files too" a file refused as `Unverified` opens under
   its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A read that fails is an error with
@@ -111,6 +112,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: the message for `Unverified` names our app |
 | 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |
 | 2026-12-23 | a damaged folder opens (owner, 2026-12-22; review of plan-damage D2) | *Failure*: a bad entry does not fail its folder's listing |
 | 2026-12-23 | the strict rule for damaged disks (owner, 2026-12-23; plan-damage D2) | *Failure*: a file that cannot be trusted does not open; *Checks*: the damage test |

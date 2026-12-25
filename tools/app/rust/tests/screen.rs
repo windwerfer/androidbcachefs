@@ -3,11 +3,11 @@
 //! (tools/ui-sim). No engine runs.
 
 use abfs_app::api;
-use abfs_app::error::Kind;
+use abfs_app::error::{AppError, Kind};
 use abfs_app::losses::{Count, Counts, Entry, Listed, Part, What};
 use abfs_app::screen::Screen;
 use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
-use abfs_fs_read::{Cause, SubvolInum};
+use abfs_fs_read::{Cause, Doubt, DoubtKind, SubvolInum};
 use abfs_ui::egui::{Context, RawInput, Theme, vec2};
 use abfs_ui::{Action, PAGE, texts};
 use abfs_ui_sim::{Device, Draw, Frame};
@@ -395,6 +395,69 @@ fn the_appearance_stays_as_the_user_set_it() {
     test.snapshot = api::snapshot();
     let dark = test.settle().control(texts::DARK).and_then(|c| c.on);
     assert_eq!(dark, Some(true));
+}
+
+/// The refusal of a file for a doubt of this kind, as the app makes it.
+fn refusal(kind: DoubtKind, unchecked: bool) -> AppError {
+    let doubt = Doubt {
+        unchecked,
+        ..Doubt::new(kind, "why")
+    };
+    AppError::doubted("id", &doubt)
+}
+
+#[test]
+fn a_refused_open_brings_its_own_warning() {
+    use DoubtKind::{Damaged, Unread, Unverified};
+    let allow = [texts::OPEN_ANYWAY, texts::CANCEL];
+    let cases: [(Vec<AppError>, &[&str]); 5] = [
+        (vec![refusal(Unverified, false)], &allow[..]),
+        (vec![refusal(Unverified, true)], &[texts::CLOSE]),
+        (
+            vec![refusal(Unverified, false), refusal(Unverified, true)],
+            &allow,
+        ),
+        (
+            vec![refusal(Unverified, true), refusal(Unverified, false)],
+            &allow,
+        ),
+        (
+            vec![
+                refusal(Damaged, false),
+                refusal(Damaged, true),
+                refusal(Unread, true),
+            ],
+            &[texts::SETTINGS],
+        ),
+    ];
+    for (refusals, buttons) in cases {
+        let mut test = Test::new(Snapshot::default());
+        test.settle();
+        for e in &refusals {
+            test.snapshot.refused.count(e);
+        }
+        let frame = test.settle();
+        let names: Vec<&str> = frame.controls.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, buttons, "{refusals:?}");
+    }
+}
+
+#[test]
+fn a_warning_comes_once_for_what_was_refused_and_again_for_the_next() {
+    let mut test = Test::new(Snapshot::default());
+    let e = refusal(DoubtKind::Unverified, false);
+    for _ in 0..2 {
+        // Also what is refused while the warning is open.
+        test.snapshot.refused.count(&e);
+        test.settle();
+        test.snapshot.refused.count(&e);
+        assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        assert!(!test.settle().has_text(texts::WARNING));
+    }
+    // Allowed in the settings before he saw it.
+    test.snapshot.refused.count(&e);
+    test.snapshot.settings.unverified_too = true;
+    assert!(!test.settle().has_text(texts::WARNING));
 }
 
 #[test]

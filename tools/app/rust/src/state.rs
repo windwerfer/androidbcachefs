@@ -6,6 +6,7 @@
 use abfs_fs_read::{Damage, Origin, State as Known};
 use abfs_ui::texts;
 
+use crate::error::{AppError, Kind};
 use crate::losses::Listed;
 use crate::settings::Settings;
 
@@ -169,6 +170,26 @@ impl Failure {
     }
 }
 
+/// How many opens and reads were refused since the process began because a file cannot be verified.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refusals {
+    /// Of files that the option "Open unverified files too" opens.
+    pub unverified: u64,
+    /// Of files that it does not open either ([`AppError::unchecked`]).
+    pub unchecked: u64,
+}
+
+impl Refusals {
+    /// @e counted, if it is such a refusal.
+    pub fn count(&mut self, e: &AppError) {
+        match e.kind {
+            Kind::Unverified if e.unchecked => self.unchecked += 1,
+            Kind::Unverified => self.unverified += 1,
+            _ => {}
+        }
+    }
+}
+
 /// What the app knows, as of the last call that ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -186,6 +207,7 @@ pub struct Snapshot {
     pub settings: Settings,
     /// Whether the last change of the settings could not be saved.
     pub unsaved: bool,
+    pub refused: Refusals,
 }
 
 impl Snapshot {

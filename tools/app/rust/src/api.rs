@@ -13,6 +13,7 @@ use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
 use abfs_ui::egui::ThemePreference;
+use abfs_ui::texts;
 
 use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, Part, locked};
@@ -21,7 +22,7 @@ use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
 use crate::rows::{Table, doc_table, root_table};
 use crate::settings::{self, Settings};
-use crate::state::{Failure, Snapshot};
+use crate::state::{Failure, Refusals, Snapshot};
 
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
 static LISTS: LazyLock<Arc<Mutex<Lists>>> = LazyLock::new(Arc::default);
@@ -43,6 +44,10 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
         appearance: ThemePreference::System,
     },
     unsaved: false,
+    refused: Refusals {
+        unverified: 0,
+        unchecked: 0,
+    },
 });
 
 fn shown() -> MutexGuard<'static, Snapshot> {
@@ -309,16 +314,29 @@ pub fn set_unverified_too(on: bool) {
 
 /// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
 /// and [`release`], and its size. One that cannot be trusted ([`doubt`]) is refused as `Damaged`,
-/// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`.
+/// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`, and the
+/// message of such an error, which the other app may show, names the app that has the warning about it.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
-    on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too))
+    let opened = on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too));
+    counted(opened).map_err(|e| match e.kind {
+        Kind::Unverified => e.and(texts::APP_TELLS_MORE),
+        _ => e,
+    })
+}
+
+/// @result of an open or a read, counted for the screen if it was refused as unverified.
+fn counted<T>(result: Result<T>) -> Result<T> {
+    if let Err(e) = &result {
+        shown().refused.count(e);
+    }
+    result
 }
 
 /// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
 /// once the volume it was opened on has closed, also after the same filesystem opens again.
 pub fn read(handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
-    on_engine(move |r| r.read(handle, offset, len))
+    counted(on_engine(move |r| r.read(handle, offset, len)))
 }
 
 /// The handle @handle freed; `NotFound` if it is not open.

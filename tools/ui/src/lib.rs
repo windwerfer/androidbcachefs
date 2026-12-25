@@ -45,9 +45,10 @@ pub struct Screens {
 
 impl Screens {
     /// The warning @which about a file that cannot be verified over any screen, until one of its
-    /// buttons is pressed or another warning takes its place.
+    /// buttons is pressed. The one that allows such files takes the place of the other, never the
+    /// other way round: it has something to decide.
     pub fn warn_unverified(&mut self, which: Warning) {
-        if self.warning != Some(which) {
+        if self.warning != Some(which) && self.warning != Some(Warning::Unverified) {
             self.warning = Some(which);
             self.warnings += 1;
         }

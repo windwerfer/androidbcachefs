@@ -567,6 +567,18 @@ fn java_gets_what_it_needs_for_each_action() {
 }
 
 #[test]
+fn a_file_refused_while_the_screen_rests_brings_the_warning() {
+    let mut test = Test::new();
+    test.settle();
+    test.snapshot.refused.unverified = 1;
+    assert_eq!(test.due(), Next::Draw);
+    test.settle();
+    assert!(test.view.screen.back(), "the warning is open");
+    test.settle();
+    assert!(!test.view.screen.back(), "and comes once");
+}
+
+#[test]
 fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
     let ui = Ui::new();
     assert!(!ui.back(), "the first screen");

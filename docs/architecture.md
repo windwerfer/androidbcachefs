@@ -28,7 +28,8 @@ text of a report; no screen shows it yet.
 **The screens** (ROADMAP goal 6; written, never run on a device): `MainActivity.java` shows `UiView.java`, whose render thread calls
 `tools/app/rust/src/view.rs`: it checks touches and window, decides when a frame is due, and paints with OpenGL ES (`view/gl.rs`) in
 the device's font. `screen.rs` copies the snapshot for `tools/ui`, which draws it and answers with what was pressed, without the
-engine. If drawing fails, `MainActivity` shows the plain status text instead, and the engine goes on.
+engine; what only Android can do (the file browser, the share sheet) goes to `MainActivity` as text. The settings are in `settings.rs` and a
+small file in the app's own directory. If drawing fails, `MainActivity` shows the plain status text instead, and the engine goes on.
 
 ## The parts
 

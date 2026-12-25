@@ -466,7 +466,7 @@ Withdrawn: it concerned tooling outside this repository.
   - an answer in a known time: a call of 128 KiB can take up to 256 single reads on the one engine thread, each of a bad
     sector two tries of the device; the seconds are not measured. For D8;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
-- **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`; on no screen yet) can give
+- **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`) can give
   out a wrong file, as it says itself. Two kinds have no sign of their own: a part that was overwritten in the same size, if the newer extent
   is lost with a damaged node, reads as the old data; and a file whose range was being inserted or collapsed when its writer
   stopped, if the damaged node is the one that noted it and the note is lost. It does not open a file with something unread on its own way,
@@ -488,14 +488,20 @@ Withdrawn: it concerned tooling outside this repository.
   and damaged, and compares the answers. Notes are kept outside the repository.
 
 ## G40: what the egui screens do not do yet
-- **Status:** open (sessions s4, s5). Code: `tools/ui`, `tools/app/rust/src/screen.rs`, `view.rs`, `UiView.java`.
+- **Status:** open (sessions s4, s5, s6). Code: `tools/ui`, `tools/app/rust/src/screen.rs`, `view.rs`, `settings.rs`, `UiView.java`,
+  `MainActivity.java`.
 - **Never run on a device:** the OpenGL drawing, touch, Back, bars and cut-outs, a lost context (first run: plan-goal6 S7).
 - **No picture, and no text either,** if Android makes no surface for OpenGL: `GLSurfaceView` only logs that and waits, so nothing tells
   the app. And a view whose OpenGL context is not the newest one draws nothing, but `GLSurfaceView` still shows its buffer, whatever is in
   it. Neither was seen; both found by reading (review of S5).
-- **Actions:** "Open in the file browser" and the report's "Share" only say that this version cannot do that yet (S6). Nothing asks for
-  the warning about unverified files yet.
-- **Settings are forgotten** when the app ends (S6).
+- **Actions, built and never seen on a device:** whether the tablet's Files app opens at the disk, and what other file apps do with the
+  second try, the address of its top folder; the share sheet, and whether each app takes a report of 96 KiB.
+- **The warning about unverified files waits in our app:** nothing brings the user there but the message of the failed open, and the other
+  app may not show that. The owner was told of a notification (decision of 2026-12-24); it is not built, as from Android 13 on it
+  needs a permission of the user's. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
+  that replaces the screens if they cannot be drawn has neither the warning nor the settings.
+- **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
+  ends in the moment between a press and the end of the write, the earlier settings are back, the option for unverified files too.
 - **Letters:** one font file is used. A name in a script it lacks shows boxes. It is the first of Roboto and a few others that the
   device has; with none of them the app shows the plain text.
 - **Languages and screen readers:** English only, all texts in `tools/ui/src/texts.rs`, except the reasons of errors, which come with
