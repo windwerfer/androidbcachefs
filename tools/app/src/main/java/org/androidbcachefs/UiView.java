@@ -40,6 +40,8 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     /** What the user pressed that Java has to do: its kind and what it is about, or null. */
     private static native String[] action();
 
+    private static final long SECOND_FRAME_MS = 500;
+
     private final MainActivity owner;
     private final Runnable ask = this::ask;
     /** Used on the main thread only. */
@@ -98,11 +100,16 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        int index = event.getActionIndex();
-        int pointer = event.getPointerId(index);
-        float x = event.getX(index);
-        float y = event.getY(index);
-        queueEvent(() -> touch(action, pointer, x, y));
+        // A move is of every finger that is down, anything else of one.
+        boolean move = action == MotionEvent.ACTION_MOVE;
+        int first = move ? 0 : event.getActionIndex();
+        int last = move ? event.getPointerCount() - 1 : first;
+        for (int i = first; i <= last; i++) {
+            int pointer = event.getPointerId(i);
+            float x = event.getX(i);
+            float y = event.getY(i);
+            queueEvent(() -> touch(action, pointer, x, y));
+        }
         requestRender();
         if (action == MotionEvent.ACTION_UP) {
             performClick();
@@ -131,6 +138,9 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     public void onResume() {
         super.onResume();
         started = true;
+        // GLSurfaceView may find only after the first frame that the OpenGL context was lost, and
+        // makes a new one when it is asked for another.
+        postDelayed(this::requestRender, SECOND_FRAME_MS);
     }
 
     @Override

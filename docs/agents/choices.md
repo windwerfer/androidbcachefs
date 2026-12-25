@@ -5,6 +5,17 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session s5-fix (the review of S5)
+
+- **The text of a caught panic is not in a release build's logcat,** only its place: it can hold names of files. This holds for the engine's
+  panics too and takes the place of "it stays on stderr" (session s3-fix, 2026-12-24). The text goes straight to the engine's lines of the
+  log in memory, so the full report still has it, the default one not. Debug builds, the debug APK's among them, print it as before. So does
+  every build for a panic that nobody catches, as the process may end with it.
+- **A tap may move 8 points and last 10 seconds.** Android's own buttons allow 8 dp and any time.
+- **A new OpenGL context gets waiting touches with its second frame,** as egui finds what is touched by the frame before.
+- **A refused USB device is asked for again** once it was detached, when the user taps the app's icon, or in a new process; not when Android
+  makes the activity anew, nor when another disk is plugged in.
+
 ## 2026-12-25: taken by session s5 (plan-goal6 S5, the screens on Android)
 
 - **The screen at rest looks for news twice a second,** without drawing, and only while the app is started. Rust does not call Java, and a

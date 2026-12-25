@@ -62,6 +62,12 @@ final class UsbVolumes {
     /** Devices whose permission question is showing, by name; used on the main thread only. */
     private static final Set<String> ASKED = new HashSet<>();
 
+    /** Devices the user refused, by name, until they are detached; used on the main thread only. */
+    private static final Set<String> REFUSED = new HashSet<>();
+
+    /** Run after every open, refusal and close, on the worker thread; null while no one looks. */
+    private static volatile Runnable watcher;
+
     private static boolean registered;
 
     private UsbVolumes() {}
@@ -79,6 +85,22 @@ final class UsbVolumes {
         });
     }
 
+    /** now run after every open, refusal and close from here on, not the one before; or null. */
+    static void watch(Runnable now) {
+        watcher = now;
+    }
+
+    /** As {@link #work}, for a job after which the disks may be others. */
+    private static void change(Runnable job) {
+        work(() -> {
+            job.run();
+            Runnable now = watcher;
+            if (now != null) {
+                now.run();
+            }
+        });
+    }
+
     /** The receivers for the user's answer and for detached devices, once per process. */
     static synchronized void init(Context context) {
         if (registered) {
@@ -93,15 +115,18 @@ final class UsbVolumes {
                 if (device == null) {
                     return;
                 }
+                String name = device.getDeviceName();
+                ASKED.remove(name);
                 if (ACTION_PERMISSION.equals(intent.getAction())) {
-                    ASKED.remove(device.getDeviceName());
                     if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
                         openDevice(app, device);
-                    } else {
-                        work(() -> notOpened(device.getDeviceName(), false));
+                    } else if (isAttached(app, name)) {
+                        REFUSED.add(name);
+                        change(() -> notOpened(name, false));
                     }
                 } else {
-                    detached(app, device.getDeviceName());
+                    REFUSED.remove(name);
+                    detached(app, name);
                 }
             }
         };
@@ -122,14 +147,16 @@ final class UsbVolumes {
 
     /**
      * Every attached mass-storage device opened: at once if allowed, else after the user's answer.
-     * Main thread; done runs on the worker thread after the opens it started.
+     * For one that was refused there is no second question unless again. Main thread.
      */
-    static void openAll(Context context, Runnable done) {
+    static void openAll(Context context, boolean again) {
         Context app = context.getApplicationContext();
         UsbManager manager = app.getSystemService(UsbManager.class);
         if (manager == null) {
-            work(done);
             return;
+        }
+        if (again) {
+            REFUSED.clear();
         }
         for (UsbDevice device : manager.getDeviceList().values()) {
             if (!isMassStorage(device)) {
@@ -137,7 +164,8 @@ final class UsbVolumes {
             }
             if (manager.hasPermission(device)) {
                 openDevice(app, device);
-            } else if (ASKED.add(device.getDeviceName())) {
+            } else if (!REFUSED.contains(device.getDeviceName())
+                    && ASKED.add(device.getDeviceName())) {
                 // Mutable: the system adds the answer to it. Explicit, as Android 14 asks of a
                 // mutable one.
                 Intent ask = new Intent(ACTION_PERMISSION).setPackage(app.getPackageName());
@@ -145,20 +173,27 @@ final class UsbVolumes {
                         device, PendingIntent.getBroadcast(app, 0, ask, PendingIntent.FLAG_MUTABLE));
             }
         }
-        work(done);
+    }
+
+    /** Whether the device named name is still there: one pulled out is no news of a refusal. */
+    private static boolean isAttached(Context app, String name) {
+        UsbManager manager = app.getSystemService(UsbManager.class);
+        return manager != null && manager.getDeviceList().containsKey(name);
     }
 
     /** device opened and registered on the worker thread, unless it is open. */
     private static void openDevice(Context app, UsbDevice device) {
         UsbManager manager = app.getSystemService(UsbManager.class);
         String name = device.getDeviceName();
-        work(() -> {
+        change(() -> {
             if (manager == null || OPEN.containsKey(name)) {
                 return;
             }
             UsbDeviceConnection connection = manager.openDevice(device);
             if (connection == null) {
-                notOpened(name, true);
+                if (isAttached(app, name)) {
+                    notOpened(name, true);
+                }
                 return;
             }
             boolean stored = false;
@@ -178,7 +213,7 @@ final class UsbVolumes {
 
     /** The device named name gone: its root closed, then its connection. */
     private static void detached(Context app, String name) {
-        work(() -> {
+        change(() -> {
             Opened opened = OPEN.remove(name);
             if (opened == null) {
                 return;

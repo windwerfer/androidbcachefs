@@ -490,6 +490,9 @@ Withdrawn: it concerned tooling outside this repository.
 ## G40: what the egui screens do not do yet
 - **Status:** open (sessions s4, s5). Code: `tools/ui`, `tools/app/rust/src/screen.rs`, `view.rs`, `UiView.java`.
 - **Never run on a device:** the OpenGL drawing, touch, Back, bars and cut-outs, a lost context (first run: plan-goal6 S7).
+- **No picture, and no text either,** if Android makes no surface for OpenGL: `GLSurfaceView` only logs that and waits, so nothing tells
+  the app. And a view whose OpenGL context is not the newest one draws nothing, but `GLSurfaceView` still shows its buffer, whatever is in
+  it. Neither was seen; both found by reading (review of S5).
 - **Actions:** "Open in the file browser" and the report's "Share" only say that this version cannot do that yet (S6). Nothing asks for
   the warning about unverified files yet.
 - **Settings are forgotten** when the app ends (S6).
@@ -497,7 +500,7 @@ Withdrawn: it concerned tooling outside this repository.
   device has; with none of them the app shows the plain text.
 - **Languages and screen readers:** English only, all texts in `tools/ui/src/texts.rs`, except the reasons of errors, which come with
   the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4); it reads the
-  status text for the whole view, as it was when the app last came to the front or opened a disk.
+  status text for the whole view, as it was when a disk was last opened, refused or closed or the app came to the front.
 - **The licences' own texts** are not in the app, only the names of the parts and their licences.
 - **The report** cannot be read on the screen before it is shared, though its warning asks for that.
 - **News** of a disk is seen within half a second, not at once: the screen at rest looks for it, as Rust does not call Java.

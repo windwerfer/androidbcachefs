@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
@@ -29,7 +30,6 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         text = new TextView(this);
         text.setText(R.string.starting);
-        text.setFitsSystemWindows(true);
         view = new UiView(this);
         setContentView(view);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
@@ -37,19 +37,25 @@ public final class MainActivity extends Activity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
         UsbVolumes.init(this);
-        UsbVolumes.openAll(this, this::refresh);
+        UsbVolumes.openAll(this, savedInstanceState == null && tapped());
+    }
+
+    /** Whether the user started the app, or came back to it, by its icon. */
+    private boolean tapped() {
+        return Intent.ACTION_MAIN.equals(getIntent().getAction());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        UsbVolumes.openAll(this, this::refresh);
+        UsbVolumes.openAll(this, tapped());
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        UsbVolumes.watch(this::refresh);
         if (view != null) {
             view.onResume();
         }
@@ -57,6 +63,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        UsbVolumes.watch(null);
         if (view != null) {
             view.onPause();
         }
@@ -93,7 +100,10 @@ public final class MainActivity extends Activity {
     void showText() {
         if (view != null) {
             view = null;
-            setContentView(text);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFitsSystemWindows(true);
+            scroll.addView(text);
+            setContentView(scroll);
             refresh();
         }
     }
