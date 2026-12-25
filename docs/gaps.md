@@ -411,7 +411,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** a file that cannot be trusted does not open (plan-damage D2), a folder that misses entries is marked, and the
   app's screen tells the state of the whole disk (plan-goal6 S1). The app keeps a list of the files and folders refused or not
   completely read, and the screen has their numbers (plan-damage D4); no text names them yet (D10). Other apps are warned in
-  the listings and beside the disk's name (plan-damage D5; not compiled or run when this was written).
+  the listings and beside the disk's name (plan-damage D5; tested on the host, not yet on a device).
 - **What is known of a volume** (`tools/fs-read/src/damage.rs`, `api::damage`; sticky until the volume closes,
   looked at after the open and after every call). `Damage::state()` is one of three, and from *unread* on an
   answer may be incomplete or wrong:
