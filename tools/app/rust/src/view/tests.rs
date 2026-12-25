@@ -727,6 +727,22 @@ fn a_pressed_button_is_told_to_java_once() {
 }
 
 #[test]
+fn the_question_for_notifications_is_counted_when_java_fetches_it() {
+    let asked = || api::snapshot().settings.notices_asked;
+    let mut test = Test::new();
+    test.view.waiting = Some(["files".into(), String::new(), "id".into()]);
+    let ui = ui_of(test.view);
+    assert!(ui.action().is_some());
+    assert_eq!(asked(), Asked::No, "another action");
+    let mut test = Test::new();
+    test.view.waiting = Some([PERMISSION.into(), String::new(), NOTIFICATIONS.into()]);
+    let ui = ui_of(test.view);
+    assert_eq!(asked(), Asked::No, "not fetched yet");
+    assert!(ui.action().is_some());
+    assert_eq!(asked(), Asked::Once);
+}
+
+#[test]
 fn java_fetches_an_action_once() {
     let mut test = Test::new();
     test.snapshot = open_disk();
