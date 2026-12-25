@@ -245,19 +245,28 @@ pub struct Snapshot {
     pub failure: Option<Failure>,
     /// Why no call runs any more, until the app starts again.
     pub stopped: Option<String>,
+    /// In the text, but not in the report.
+    pub refused: Refusals,
     /// Not in the text, as what follows.
     pub settings: Settings,
     /// Whether the last change of the settings could not be saved.
     pub unsaved: bool,
-    pub refused: Refusals,
     /// Of the open disks those that can have the rescue place, and whether it is on.
     pub rescues: Vec<Offer>,
 }
 
 impl Snapshot {
-    /// The text for the app's screen.
+    /// The text for the app's screen. A refused file is in it too: where no screen can be drawn there is no
+    /// warning, and the notification leads here.
     pub fn text(&self) -> String {
-        self.lines().join("\n")
+        let mut lines = self.lines();
+        if self.refused.unverified + self.refused.unchecked > 0 {
+            lines.push(texts::REFUSED.into());
+        }
+        if self.refused.damaged > 0 {
+            lines.push(texts::REFUSED_NOT_WHOLE.into());
+        }
+        lines.join("\n")
     }
 
     /// Whether no disk is connected or being opened, and one could be.
@@ -329,6 +338,31 @@ mod tests {
             on.text(),
             Snapshot::default().text(),
             "no place on a screen"
+        );
+    }
+
+    #[test]
+    fn refused_files_are_in_the_text_as_a_screen_may_be_missing() {
+        let text = |unverified, unchecked, damaged| {
+            let mut snapshot = Snapshot::default();
+            snapshot.refused.unverified = unverified;
+            snapshot.refused.unchecked = unchecked;
+            snapshot.refused.damaged = damaged;
+            assert_eq!(snapshot.lines(), [texts::NO_DISK], "not in the report");
+            snapshot.text()
+        };
+        let with = |lines: &[&str]| {
+            let mut all = vec![texts::NO_DISK];
+            all.extend(lines);
+            all.join("\n")
+        };
+        assert_eq!(text(0, 0, 0), with(&[]));
+        assert_eq!(text(2, 0, 0), with(&[texts::REFUSED]));
+        assert_eq!(text(0, 1, 0), with(&[texts::REFUSED]));
+        assert_eq!(text(0, 0, 3), with(&[texts::REFUSED_NOT_WHOLE]));
+        assert_eq!(
+            text(1, 1, 1),
+            with(&[texts::REFUSED, texts::REFUSED_NOT_WHOLE])
         );
     }
 

@@ -25,7 +25,7 @@ use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
 use crate::rescue::{Rescue, Switches, locked as switches_of};
 use crate::rows::{Table, doc_table, root_table};
-use crate::settings::{self, Settings};
+use crate::settings::{self, Asked, Settings};
 use crate::state::{Failure, Refusals, Snapshot};
 
 /// The lists of losses: held only to add to them or to copy one, never over an engine call.
@@ -306,26 +306,39 @@ pub fn wait_for_notice(limit: Option<Duration>) -> Option<Notice> {
     let rest = notices().rest(Instant::now());
     std::thread::sleep(rest);
     loop {
-        let now = snapshot();
-        let notice = notices().next(&now, Instant::now());
-        if notice.is_some() || !NOTICES_NEWS.wait(limit) {
+        let shown = snapshot();
+        let (notice, held) = {
+            let (mut notices, now) = (notices(), Instant::now());
+            (notices.next(&shown, now), notices.held(now))
+        };
+        if notice.is_some() {
             return notice;
+        }
+        // One that is held back is due without any news.
+        let held = held.filter(|held| limit.is_none_or(|limit| *held <= limit));
+        if !NOTICES_NEWS.wait(held.or(limit)) && held.is_none() {
+            return None;
         }
     }
 }
 
 /// Whether the app's own screen is @in_front: a refused file has its warning there, and no notification. Once
 /// it is, the notification of the disks is given again, as Android may have refused it before. Waits
-/// for no engine call.
+/// for nothing, so that the main thread may call it.
 pub fn front(in_front: bool) {
     let refused = shown().refused;
     notices().front(in_front, refused);
     NOTICES_NEWS.tell();
 }
 
-/// The user was asked whether the app may show notifications: never again.
+/// The user is asked whether the app may show notifications: once more at most, if there is no answer.
 pub fn notices_asked() {
-    settings::change(|settings| settings.notices_asked = true);
+    settings::change(|settings| settings.notices_asked = settings.notices_asked.once_more());
+}
+
+/// The user has answered that, whatever the answer: never again.
+pub fn notices_answered() {
+    settings::change(|settings| settings.notices_asked = Asked::Done);
 }
 
 /// A row per open volume, in @projection (null: the default columns). Its summary begins with the damage

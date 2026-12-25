@@ -62,6 +62,18 @@ impl Env {
         }
     }
 
+    /// What Java has thrown here in @call goes to logcat, for a call that throws nothing.
+    fn clear(&self, call: &str) {
+        if self.check().is_err() {
+            log(Priority::Error, &format!("{call}: Java has thrown"));
+            // SAFETY: a valid env; both may be called with an exception pending.
+            unsafe {
+                (self.f().ExceptionDescribe)(self.0);
+                (self.f().ExceptionClear)(self.0);
+            }
+        }
+    }
+
     /// @p, or Err if it is null (then an exception is pending, or one is thrown here).
     fn non_null<T>(&self, p: *mut T) -> Jni<*mut T> {
         self.check()?;
@@ -500,13 +512,16 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_notice(
         None
     });
     notice.map_or(ptr::null_mut(), |notice| {
-        let array = Env(env).string_array(&notice.to_java());
-        array.unwrap_or(ptr::null_mut())
+        let env = Env(env);
+        env.string_array(&notice.to_java()).unwrap_or_else(|_| {
+            env.clear("notice");
+            ptr::null_mut()
+        })
     })
 }
 
 /// `DiskService.front(boolean inFront)`: whether the app's activity is on the screen ([`api::front`]).
-/// Throws nothing.
+/// Waits for nothing; throws nothing.
 ///
 /// # Safety
 /// Called by the JVM only.
@@ -523,6 +538,26 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_front(
     });
     if let Err(e) = told {
         e.log_of("front");
+    }
+}
+
+/// `DiskService.answered()`: the user has answered whether the app may show notifications
+/// ([`api::notices_answered`]). Throws nothing.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_answered(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    abfs_android_glue::start(TAG);
+    let told = caught(|| {
+        api::notices_answered();
+        Ok(())
+    });
+    if let Err(e) = told {
+        e.log_of("answered");
     }
 }
 
