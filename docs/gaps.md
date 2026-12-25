@@ -464,7 +464,7 @@ Withdrawn: it concerned tooling outside this repository.
   - an answer in a known time: a call of 128 KiB can take up to 256 single reads on the one engine thread, each of a bad
     sector two tries of the device; the seconds are not measured. For D8;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
-- **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`; written, not yet tested, on no screen yet) can give
+- **The option "Open unverified files too"** (plan-damage D12, `api::set_unverified_too`; its damage test has not passed yet, on no screen yet) can give
   out a wrong file, as it says itself. One kind has no sign at all: a file whose range was being inserted or collapsed when its writer
   stopped, if the damaged node is the one that noted it and the note is lost. It does not open a file with something unread on its own way,
   nor one with a damaged node on the way to its data whose inode says that its sector sum is not kept up: lost extents would read as zeroes.

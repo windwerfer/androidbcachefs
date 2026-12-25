@@ -13,6 +13,18 @@ pub const ABOUT_UNVERIFIED_TOO: &str = "Files that cannot be verified: a damaged
     leads to them, where it keeps names and folders, sizes and dates, or where the data is. Most of these \
     files are probably fine, a few may be wrong. Files known to be damaged still do not open.";
 
+/// The warning for one file that cannot be verified, in the owner's words (2026-12-24), with
+/// [`OPEN_UNVERIFIED`] and [`CANCEL`] as its buttons. Not for a file whose doubt is
+/// [`unchecked`](abfs_fs_read::Doubt::unchecked): that one does not open with the option either.
+pub const UNVERIFIED_WARNING: &str = "This file could not be fully verified. Part of the disk's index is \
+    damaged, so bcachefs can't confirm that this file is right. It is probably fine, but it may be wrong or \
+    out of date. Many file systems, NTFS for example, don't check file contents and would usually open it \
+    without telling you.";
+/// The button that turns the option on ([`crate::api::set_unverified_too`]).
+pub const OPEN_UNVERIFIED: &str = "Open such files anyway";
+/// The button that leaves everything as it is.
+pub const CANCEL: &str = "Cancel";
+
 /// What is known of a disk's damage. The later one wins if several are true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiskState {
@@ -240,6 +252,17 @@ mod tests {
             Snapshot::default().text(),
             "no place on a screen"
         );
+    }
+
+    #[test]
+    fn the_warning_is_one_line_in_the_owners_words() {
+        let sentences = [
+            "This file could not be fully verified.",
+            "Part of the disk's index is damaged, so bcachefs can't confirm that this file is right.",
+            "It is probably fine, but it may be wrong or out of date.",
+            "Many file systems, NTFS for example, don't check file contents and would usually open it without telling you.",
+        ];
+        assert_eq!(UNVERIFIED_WARNING, sentences.join(" "));
     }
 
     #[test]

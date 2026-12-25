@@ -36,7 +36,14 @@ moved unchanged.
 - **A half-done insert or collapse stays *damaged*,** also when the node that notes it is marked. If the note itself cannot be found, the
   file is *unverified* and opens with the option ([gaps](../gaps.md) G38).
 - **No lock:** one atomic value. The switch does not wait for the engine, so a screen may call it.
-- **The words** are `state::ABOUT_UNVERIFIED_TOO`, one text, with the three kinds of place in the index and without a number.
+- **The words** are `state::ABOUT_UNVERIFIED_TOO`, one text for beside the switch, with the three kinds of place in the index and without a
+  number. The warning for one file is the owner's, word for word: `state::UNVERIFIED_WARNING`, its buttons `OPEN_UNVERIFIED` and `CANCEL`.
+  A file that is `unchecked` does not open with the option either, so a screen must not offer it the first button.
+- **A mark in the damage test must be met.** In the encrypted image a node's own header does not tell its btree without the key, so the
+  test found none to mark there, also in the older check of the disk's state, and nothing said so. Now the superblock's place of a
+  btree's root tells it; no node to mark fails the test, each open prints what is marked, and the engine must have counted a wrong
+  checksum, or none where nothing is marked. An extent gone or lost cannot be made in that image without the key: its cases are
+  printed as 0.
 
 ## 2026-12-24: taken by session damage-d6 (plan-damage D6)
 
