@@ -425,7 +425,9 @@ Withdrawn: it concerned tooling outside this repository.
 - **One file or folder** (`tools/fs-read/src/trust.rs`: `Volume::doubt`, `Volume::doubt_of_entry`; `api::doubt`, for a file or
   folder without opening it): *damaged*, *unverified*, *unread*, or none. `api::open` refuses the three as `Damaged`,
   `Unverified`, `Unread`, before a handle exists. Which nodes count: [choices](agents/choices.md), 2026-12-23.
-  - **Held back though right:** one marked node holds back every file it leads to, on a small disk all of them.
+  - **Held back though right:** one marked node holds back every file it leads to, on a small disk all of them. A node of entries or extents that
+    cannot be read also holds back the folder or file whose keys end right before it, and an empty one whose
+    keys would be there, as nobody can tell that they have none in it; one of inodes holds back only its own.
   - **A symlink listed as a folder is a way to it:** its entry, inode, text and what it passes are judged for every file below
     that folder, whichever name the app came by.
   - **A folder that misses entries:** an entry whose row fails, or a symlink with a lost target, is left out, logged, and
@@ -438,7 +440,13 @@ Withdrawn: it concerned tooling outside this repository.
     entry is *damaged*, as names may be missing; a file with such a key is *unverified*, as the key may be a newer one than what is seen
     or one that only another subvolume saw. A folder whose inode has one may be listed with an older date: the disk's line is above the
     entries of that listing. A file's row with an older date or size has no line before the file is judged. It is not looked for
-    where the journal could not be read whole, as the snapshot may then be a newer one; nor in the extended attributes.
+    where the journal could not be read whole, as the snapshot may then be a newer one; nor behind a node that cannot be read, which is
+    damage by itself; nor in the extended attributes. A lookup that finds no entry, as for a symlink's target, looks for such a key only at
+    the place that the name's hash gives: if another name has that place, the key is noticed when its folder is listed. Then the disk
+    counts as damaged; the folder of the symlink, which is left out, does not say that it misses one.
+  - **A key of a snapshot that is marked as deleted** is not noticed: the snapshot is still there. Not tested: a disk on which an older
+    version left keys behind when it deleted a snapshot. By reading, such keys count as damage of the disk here, though nothing that a
+    subvolume sees is missing.
   - **An entry that leads to another file** is noticed when the file remembers another name; not if it remembers none.
   - **Cost**, on the PC, at each open and not kept: a 1 GiB file in
     64k extents 10 to 11 ms, with 262,144 extents 147 ms (the review measured 12 to 21 and 159 to 252 ms); a small file about
