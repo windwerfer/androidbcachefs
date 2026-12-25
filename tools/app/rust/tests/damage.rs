@@ -107,8 +107,8 @@ use bcachefs_kernel::data::io_misc;
 use bcachefs_kernel::data::ptrs::PtrsMut;
 use bcachefs_kernel::data_structures::enum_array::ArrayEnum;
 use bcachefs_kernel::format::{
-    Bkey, BkeyType, Btree, Csum, ErrorAction, Jset, JsetEntryType, MetadataVersion, Sb, SbFeatures,
-    SbFieldClean, SbFieldType, SbHead,
+    Bkey, BkeyType, Bpos, Btree, Csum, ErrorAction, Jset, JsetEntryType, MetadataVersion, Sb,
+    SbFeatures, SbFieldClean, SbFieldType, SbHead,
 };
 use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
@@ -124,8 +124,8 @@ use bcachefs_kernel::util::vstructs::{Unvalidated, cast_plain};
 mod nodes;
 
 use nodes::{
-    Node, Patch, SB_AT, SECTOR, extent_gone, extents_lost, keys, leaves, name, nodes, retyped,
-    summed,
+    NO_SNAPSHOT, Node, Patch, SB_AT, SECTOR, extent_gone, extents_lost, keys, leaves, moved, name,
+    nodes, retyped, summed,
 };
 
 /// Set for a child process: the image it runs cases on.
@@ -2262,6 +2262,125 @@ fn check_older_state(image: &Path, flush: usize) {
     println!("damage: the journal not read whole: ok: above the folder: {warning}");
 }
 
+/// The newest of the keys of @btree that are @which, now of a snapshot that there is not ([`moved`]).
+fn strayed(
+    image: &[u8],
+    nodes: &[Node],
+    btree: Btree,
+    which: impl Fn(&Bkey) -> bool,
+) -> Option<Vec<Patch>> {
+    moved(image, nodes, btree, which, |place| {
+        place.snapshot = NO_SNAPSHOT
+    })
+}
+
+/// Keys of a snapshot that there is not, the checksums right, in each of @small: an entry of the root folder,
+/// the newest version of a folder's inode, and one beside a file's inode. The folder that misses an entry, that
+/// of a row with an older date, and the file say so; the files listed beside the entry can be trusted.
+fn check_strays(small: &[(PathBuf, Vec<u64>)]) {
+    let mut folders = 0;
+    for (image, reads) in small {
+        let bytes = std::fs::read(image).unwrap();
+        let nodes = nodes(&bytes, reads);
+        let what = image.file_name().unwrap().to_str().unwrap();
+        let shown = Shown::open(image, Faults::default());
+        let top = shown.top();
+        let base = shown.list(&top).unwrap();
+        let (file, inum) = (shown.id("random-1m.bin"), shown.inum("random-1m.bin"));
+        let nested = shown.inum("nested");
+        shown.close();
+
+        let of_top = |key: &Bkey| key.p.inode == ROOT;
+        let patches = strayed(&bytes, &nodes, Btree::dirents, of_top).expect("an entry");
+        let shown = open_own(image, patches, Vec::new());
+        let rows = shown.list(&top).unwrap();
+        assert!(rows.len() < base.len(), "{what}: {rows:?}");
+        let warning = format!("{} {}", texts::left_out(None, true), texts::DISK_DAMAGED);
+        assert_eq!(shown.warning(&top), Some(warning), "{what}");
+        assert_eq!(shown.doubt(&top), Some(DoubtKind::Damaged), "{what}");
+        for (name, id, is_folder) in &rows {
+            assert!(*is_folder || shown.doubt(id).is_none(), "{what}: {name}");
+        }
+        shown.close();
+
+        for (name, inum) in [("the root", ROOT), ("nested", nested)] {
+            let of = |key: &Bkey| key.p.offset == inum;
+            let patches = strayed(&bytes, &nodes, Btree::inodes, of).expect("an inode");
+            let shown = open_own(image, patches, Vec::new());
+            // Without an older version there is no inode: that is damage in any case.
+            if shown.list(&top).is_ok_and(|rows| rows.len() == base.len()) {
+                let warning = shown.warning(&top);
+                assert_eq!(
+                    warning.as_deref(),
+                    Some(texts::DISK_DAMAGED),
+                    "{what}: {name}"
+                );
+                folders += 1;
+            }
+            shown.close();
+        }
+
+        // The inode before it is lost for that.
+        let before = |key: &Bkey| key.p.offset == inum - 1;
+        let to = |place: &mut Bpos| (place.offset, place.snapshot) = (inum, NO_SNAPSHOT);
+        let patches = moved(&bytes, &nodes, Btree::inodes, before, to).expect("an inode");
+        let shown = open_own(image, patches, Vec::new());
+        shown.list(&top).unwrap();
+        assert_eq!(shown.doubt(&file), Some(DoubtKind::Unverified), "{what}");
+        shown.close();
+    }
+    assert!(folders > 0, "no older version of a folder's inode");
+    println!(
+        "damage: keys of no snapshot: ok: an entry and an inode in each of {} images, {folders} folders \
+         with an older inode",
+        small.len()
+    );
+}
+
+/// An extent of a file of the smoke image of a snapshot that there is not, the checksum right, and the sum of
+/// the file's sectors not kept up, so that the hole would be given out as zeroes: refused, with the option
+/// "Open unverified files too" as without it. The file beside it opens.
+fn check_stray_extent(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FILE: &str = "random-1m.bin";
+    let shown = Shown::open(image, Faults::default());
+    let [file, hello] = [FILE, &LINKED[1..]].map(|path| shown.id(path));
+    let inum = shown.inum(FILE);
+    let size = shown.read(&file).unwrap().len() as u64;
+    shown.close();
+    let of = |key: &Bkey| key.p.inode == inum && key.size > 0;
+    let mut patches = strayed(bytes, nodes, Btree::extents, of).expect("an extent");
+    patches.extend(sum_not_kept(bytes, nodes, inum, size));
+    for option in [false, true] {
+        let _option = option.then(UnverifiedToo::on);
+        let shown = open_own(image, patches.clone(), Vec::new());
+        shown.list(&shown.top()).unwrap();
+        assert_unchecked(&shown, &file, "an extent of no snapshot");
+        assert_eq!(shown.state(), DiskState::DamageFound);
+        shown.read(&hello).unwrap();
+        shown.close();
+    }
+    println!("damage: an extent of no snapshot: ok: its file refused, the option on or off");
+}
+
+/// The unclean image without the newest flush of its journal, at @flush, and with an entry of a snapshot that
+/// there is not: in an older state the snapshot may be a newer one, so that says no damage.
+fn check_stray_in_an_older_state(image: &Path, reads: &[u64], flush: usize) {
+    let bytes = std::fs::read(image).unwrap();
+    let nodes = nodes(&bytes, reads);
+    let root = strayed(&bytes, &nodes, Btree::dirents, |key| key.p.inode == ROOT);
+    let patches = root.expect("an entry of the root folder in a node");
+    for (bad, state) in [
+        (Vec::new(), DiskState::DamageFound),
+        (vec![flush as u64], DiskState::Unread),
+    ] {
+        let shown = open_own(image, patches.clone(), bad);
+        shown.list(&shown.top()).unwrap();
+        assert_eq!(shown.state(), state);
+        shown.close();
+    }
+    println!("damage: a key of no snapshot, the journal not read whole: ok: not called damage");
+}
+
 /// The entry of a symlink to a folder in the many image leads to another such symlink, so it is
 /// listed as the other folder. The files of that folder are not given out by any name; one whose
 /// way does not go through the entry's node is.
@@ -4071,6 +4190,8 @@ fn main() -> ExitCode {
     check_rescue(&small);
     check_sum_not_kept(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
     check_unwritten(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
+    check_strays(&small);
+    check_stray_extent(&smoke, &smoke_bytes, &smoke_nodes);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());
@@ -4154,6 +4275,7 @@ fn main() -> ExitCode {
     check_torn(&unclean, &entries);
     let newest = entries.iter().rfind(|e| e.flush).unwrap();
     check_older_state(&unclean, newest.at);
+    check_stray_in_an_older_state(&unclean, &unclean_reads, newest.at);
     let flush = format!("newest flush of the journal at {}", newest.at);
     let cases: Vec<Case> = nodes(&unclean_bytes, &unclean_reads)
         .iter()

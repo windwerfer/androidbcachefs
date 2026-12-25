@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use bcachefs_kernel::data::checksum::{CHACHA_BLOCK_SIZE, NONCE_POLY, chacha20, csum_vstruct};
 use bcachefs_kernel::format::{
-    Bkey, BkeyP, BkeyType, Bset, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, CsumType,
+    Bkey, BkeyP, BkeyType, Bpos, Bset, Btree, BtreeNodeEntry, BtreeNodeFirstEntry, Csum, CsumType,
     EncryptedKey, Key, Nonce, SbHead,
 };
 use bcachefs_kernel::os::crypto::{KeyInit, Poly1305};
@@ -97,6 +97,11 @@ pub fn summed(bytes: &[u8], first: bool, offset: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn words(bytes: &[u8]) -> Vec<u64> {
+    let words = bytes.as_chunks().0.iter();
+    words.map(|w| u64::from_ne_bytes(*w)).collect()
+}
+
 /// The keys of the bset @bset of @node, each with its bytes' place in @image.
 pub fn keys(image: &[u8], node: &Node, bset: (usize, usize)) -> Vec<(Range<usize>, Bkey)> {
     const WORD: usize = size_of::<u64>();
@@ -113,12 +118,7 @@ pub fn keys(image: &[u8], node: &Node, bset: (usize, usize)) -> Vec<(Range<usize
     let mut found = Vec::new();
     while at < to {
         let next = at + usize::from(image[at]) * WORD;
-        let words: Vec<u64> = image[at..next]
-            .as_chunks::<WORD>()
-            .0
-            .iter()
-            .map(|w| u64::from_ne_bytes(*w))
-            .collect();
+        let words = words(&image[at..next]);
         let key = BkeyP::<Unvalidated>::from_slice(&words).unwrap();
         let key = if key.is_packed() {
             first.format.unpack_key(key.into())
@@ -236,6 +236,46 @@ pub fn retyped(
         }
     }
     patches
+}
+
+/// A snapshot that no image of the tests has.
+#[allow(dead_code)] // not every test needs it
+pub const NO_SNAPSHOT: u32 = u32::MAX - 2;
+
+/// The newest of the keys of @btree that are @which with its position changed by @to, the checksums right:
+/// it stays between the same two keys. None if there is none, or if its node cannot store that position.
+#[allow(dead_code)] // not every test needs it
+pub fn moved(
+    image: &[u8],
+    nodes: &[Node],
+    btree: Btree,
+    which: impl Fn(&Bkey) -> bool,
+    to: impl Fn(&mut Bpos),
+) -> Option<Vec<Patch>> {
+    in_the_clear(image, nodes, |image, nodes| {
+        let bsets = leaves(nodes, btree).flat_map(|n| n.bsets.iter().map(move |b| (n, *b)));
+        let of = bsets.flat_map(|(node, bset)| {
+            let keys = keys(image, node, bset).into_iter();
+            keys.map(move |(at, key)| (node, bset, at, key))
+        });
+        let (node, (from, end), at, mut key) = of.filter(|(.., key)| which(key)).last()?;
+        let mut place = key.p;
+        to(&mut place);
+        key.p = place;
+        let first = BtreeNodeFirstEntry::<Unvalidated>::from_bytes(&image[node.at..]).unwrap();
+        let old = words(&image[at.clone()]);
+        let head = if BkeyP::<Unvalidated>::from_slice(&old).unwrap().is_packed() {
+            plain_bytes(first.format.pack_key(&key)?.as_slice()).to_vec()
+        } else {
+            plain_bytes(&key).to_vec()
+        };
+        let mut bytes = image[from..end].to_vec();
+        // The first byte is the length, with the value's.
+        let after = at.start - from + 1;
+        bytes[after..after + head.len() - 1].copy_from_slice(&head[1..]);
+        let made = summed(&bytes, from == node.at, from - node.at).unwrap_or(bytes);
+        Some(vec![(from as u64, made)])
+    })
 }
 
 /// What @make makes of @image and its @nodes; those of an encrypted one, whose key must be stored in the
