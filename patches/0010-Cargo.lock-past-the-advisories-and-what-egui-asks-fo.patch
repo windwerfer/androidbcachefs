@@ -1,23 +1,28 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Barth <windwerfer@gmail.com>
 Date: Mon, 21 Dec 2026 16:27:35 +0100
-Subject: [PATCH] Cargo.lock: ctutils 0.4.4, rustix 1.1.6, serde_json 1.0.157
+Subject: [PATCH] Cargo.lock: past the advisories, and what egui asks for
 
 The lockfile pinned crates with RustSec advisories: ctutils 0.4.2
 (RUSTSEC-2026-0385, non-constant-time mask generation), rustix 1.1.4
 (RUSTSEC-2026-0486, unsound) and serde_json 1.0.150 (RUSTSEC-2026-0649,
 -0650, -0659). Each moves to the first release with the fix, a patch
-release within the same requirement. Only these three entries change;
-no manifest changes and no other package moves.
+release within the same requirement.
+
+log 0.4.33 becomes 0.4.35 and smallvec 1.15.2 becomes 1.16.7: the app
+draws its screens with egui 0.38.1, which asks for these, and links the
+engine with the same versions as this lockfile. Only these five entries
+change; no manifest changes and no other package moves.
 
 Assisted-by: Claude Opus 5.5 via Claude Code (implementation)
 Assisted-by: Grok (project management and review)
+Assisted-by: Claude Opus 5.6 via Claude Code (implementation)
 ---
- Cargo.lock | 24 ++++++++++++------------
- 1 file changed, 12 insertions(+), 12 deletions(-)
+ Cargo.lock | 32 ++++++++++++++++----------------
+ 1 file changed, 16 insertions(+), 16 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 7e0965f77de0f20abb5501eb228d417097c513ba..97a6f0588ccdbe82a6c628a77967837b65af7143 100644
+index 7e0965f77de0f20abb5501eb228d417097c513ba..52baf0507b27f50ef36181b4cfa95a75a73d3551 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -155,7 +155,7 @@ name = "bcachefs-errno"
@@ -77,6 +82,18 @@ index 7e0965f77de0f20abb5501eb228d417097c513ba..97a6f0588ccdbe82a6c628a77967837b
  dependencies = [
   "cmov",
  ]
+@@ -954,9 +954,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "log"
+-version = "0.4.33"
++version = "0.4.35"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
++checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+ 
+ [[package]]
+ name = "memchr"
 @@ -1405,9 +1405,9 @@ dependencies = [
  
  [[package]]
@@ -101,6 +118,18 @@ index 7e0965f77de0f20abb5501eb228d417097c513ba..97a6f0588ccdbe82a6c628a77967837b
  dependencies = [
   "itoa",
   "memchr",
+@@ -1585,9 +1585,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "smallvec"
+-version = "1.15.2"
++version = "1.16.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
++checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+ 
+ [[package]]
+ name = "strsim"
 @@ -1645,7 +1645,7 @@ version = "0.4.4"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"

@@ -81,8 +81,9 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 2. In `bcachefs-tools/`: fetch that commit, `git checkout -B android SHA`, then
    `git am -3 ../patches/*.patch`; resolve a conflict inside the patch's own subject, never by
    widening it (AGENTS.md section 1.4). The lock patch (0010: ctutils, rustix, serde_json past
-   their advisories, G34) is redone on the new `Cargo.lock` with `cargo update -p NAME --precise`,
-   or dropped once upstream's lock is at or past those versions. Patches 0011 to 0020 are
+   their advisories, G34; log, smallvec as egui 0.38.1 asks for) is redone on the new `Cargo.lock` with `cargo update -p NAME --precise`,
+   or dropped once upstream's lock is at or past those versions. For another egui, first change `tools/ui/Cargo.toml`: what
+   `scripts/tools-sync.sh` then names goes into 0010, and `scripts/egui-helper-check.sh` runs. Patches 0011 to 0020 are
    winbcachefs' 0004 to 0013, the same change in each ([gaps](gaps.md) G37): drop one once upstream
    has the same change, and keep the names in `scripts/engine-tests.sh` in step; 0014 and 0017 to 0020 belong together, in order.
    0021 is our own.
@@ -103,6 +104,8 @@ tools-sync, android-check and host-smoke there. To move the pin in this checkout
 | `tools/android-smoke/rust` | the app's native library (`libabfs_android_smoke.so`): the smoke test's JNI call and its USB mode's two |
 | `tools/android-smoke/app` | the smoke app: one Java activity (minimal glue, no Kotlin), package `org.androidbcachefs.smoke` |
 | `tools/app/rust` | the app's native library (`libabfs_app.so`): open volumes, the provider's rows and reads, the JNI calls (jni-boundary.md *The calls*) |
+| `tools/ui` | the app's screens in Rust with egui, from plain data: does not depend on the engine, so it builds and tests alone (`cargo test -p abfs-ui`) |
+| `tools/unicode-general-category` | our stand-in for an Apache-2.0-only crate that egui needs ([licences](licences.md)) |
 | `tools/app` | the app (one Gradle project), package `org.androidbcachefs`: `MainActivity`, `UsbVolumes`, `Provider`, `ProxyRead` in `src/main`, and `DebugImageActivity` in `src/debug` (debug APK only) |
 | `tools/Cargo.toml` | one cargo workspace for the crates of `tools/`, with the engine's `[patch.crates-io]` |
 
