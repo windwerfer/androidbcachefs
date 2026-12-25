@@ -6,6 +6,10 @@ license = "GPL-2.0-only"
 publish = false
 description = "What the Android libraries share: the one engine thread, the poison after a panic, logcat and the stderr pump, JNI strings and exceptions"
 
+[features]
+# The names of files in logcat, also in a release build: the debug APK's library (tools/app/rust).
+names-logged = []
+
 [dependencies]
 abfs-fs-read = { path = "../fs-read" }
 jni-sys = "0.4.1"

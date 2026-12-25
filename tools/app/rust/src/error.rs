@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use abfs_android_glue::{Failure as Stopped, Priority, log_apart};
+use abfs_android_glue::{Failure as Stopped, NAMES_LOGGED, Priority, log_apart};
 use abfs_fs_read::{Cause, Doubt, DoubtKind};
 use bcachefs_kernel::os::block_source::SourceError;
 use bcachefs_kernel::util::errno::Errno;
@@ -55,9 +55,6 @@ pub struct AppError {
     /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
 }
-
-/// Whether the log may have the names of files: in debug builds only, the debug APK's among them.
-const NAMES_LOGGED: bool = cfg!(any(debug_assertions, feature = "debug-image"));
 
 impl AppError {
     pub fn new(kind: Kind, msg: impl Into<String>) -> AppError {

@@ -96,7 +96,8 @@ pub fn utc(millis: u64) -> String {
 pub enum Source {
     /// The app: without names of files, contents or the text of a panic.
     App,
-    /// Whoever writes to stderr: the engine, the USB code and Rust's panics. It can hold anything.
+    /// Whoever writes to stderr: the engine, the USB code and Rust's panics; and the text of a caught
+    /// panic that stderr did not get ([`crate::NAMES_LOGGED`]). It can hold anything.
     Engine,
 }
 

@@ -31,6 +31,9 @@ pub use system::property;
 /// `TIMEOUT_S` on purpose: this guards the app against a hung engine, that is the test's own budget.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Whether logcat may have the names of files: in debug builds only, the debug APK's among them.
+pub const NAMES_LOGGED: bool = cfg!(any(debug_assertions, feature = "names-logged"));
+
 /// A panic that was caught.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panic {
@@ -114,18 +117,26 @@ pub fn poisoned() -> Option<&'static Panic> {
 thread_local! {
     /// Where this thread panicked last; what a panic is caught with does not say it.
     static PLACE: Cell<Option<String>> = const { Cell::new(None) };
+    /// Whether a panic of this thread will be caught and its text must not get to logcat.
+    static HUSHED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The panics of this process leave their place in [`PLACE`], beside what was done about them before.
+/// The panics of this process leave their place in [`PLACE`]. What was done about them before is still
+/// done, which prints their text to stderr, except for a [`HUSHED`] one: of that logcat gets the place.
 fn note_places() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let before = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
             let at = info.location().map(|l| place(l.file(), l.line()));
+            if HUSHED.try_with(Cell::get).unwrap_or(false) {
+                let at = at.as_deref().unwrap_or("a place not known");
+                log::to_logcat(Priority::Error, &format!("panicked at {at}"));
+            } else {
+                before(info);
+            }
             // A thread that is ending has no PLACE any more, and nobody who would ask for it.
             let _ = PLACE.try_with(|p| p.set(at));
-            before(info);
         }));
     });
 }
@@ -150,10 +161,29 @@ pub fn caught<T>(f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Failure> {
 /// As [`caught`], but the engine goes on: for code that has no part in the engine's state, which is
 /// the drawing of the screens (jni-boundary.md, *Errors*).
 pub fn caught_apart<T>(f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Panic> {
+    catch(NAMES_LOGGED, f)
+}
+
+/// @f with a panic in it caught. Its text goes to stderr, so to logcat, if that may have the @names of
+/// files; else only to the log kept in memory, among the engine's lines, for the full report.
+fn catch<T>(names: bool, f: impl FnOnce() -> T + UnwindSafe) -> Result<T, Panic> {
     note_places();
-    panic::catch_unwind(f).map_err(|p| Panic {
-        message: panic_message(&*p).to_string(),
-        place: PLACE.take(),
+    let outer = HUSHED.replace(!names);
+    let done = panic::catch_unwind(f);
+    HUSHED.set(outer);
+    done.map_err(|p| {
+        let panic = Panic {
+            message: panic_message(&*p).to_string(),
+            place: PLACE.take(),
+        };
+        if !names {
+            // Not in the hook: the thread may have panicked with the log's lock.
+            let whole = format!("{}:\n{}", panic.unnamed(), panic.message);
+            for line in whole.lines().filter(|line| !line.is_empty()) {
+                kept::keep(Source::Engine, Priority::Error, line);
+            }
+        }
+        panic
     })
 }
 
@@ -253,6 +283,47 @@ mod tests {
         assert_eq!(poisoned(), None);
         assert_eq!(run(|| 1), Ok(1));
         assert_eq!(caught_apart(|| 2), Ok(2));
+    }
+
+    /// Runs itself in a process of its own, as it is about all that gets to stderr.
+    #[test]
+    fn a_hushed_panic_prints_its_place_and_keeps_its_text() {
+        const CHILD: &str = "ABFS_TEST_HUSHED";
+        if std::env::var_os(CHILD).is_some() {
+            let hushed = catch(false, || {
+                // Within it one that is not: afterwards it is hushed again.
+                catch(true, || panic!("told: inner")).expect_err("a panic");
+                panic!("secret.txt\n\nand more")
+            });
+            let hushed = hushed.expect_err("a panic");
+            assert_eq!(hushed.message, "secret.txt\n\nand more");
+            let kept = kept();
+            let texts: Vec<&str> = kept.of(Source::Engine).map(|l| &*l.text).collect();
+            let place = format!("{}:", hushed.unnamed());
+            assert_eq!(texts, [&*place, "secret.txt", "and more"]);
+            catch(true, || panic!("told: may have names")).expect_err("a panic");
+            let uncaught = thread::spawn(|| panic!("told: nobody catches it"));
+            uncaught.join().expect_err("a panic");
+            return;
+        }
+        let name = "tests::a_hushed_panic_prints_its_place_and_keeps_its_text";
+        let child = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("a child");
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success(), "{stderr}");
+        for told in ["inner", "may have names", "nobody catches it"] {
+            assert!(stderr.contains(&format!("told: {told}")), "{stderr}");
+        }
+        assert!(
+            stderr.contains(": panicked at android-glue/src/lib.rs:"),
+            "{stderr}"
+        );
+        for hushed in ["secret.txt", "and more"] {
+            assert!(!stderr.contains(hushed), "{stderr}");
+        }
     }
 
     #[test]

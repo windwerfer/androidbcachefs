@@ -12,7 +12,8 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # The debug build's image root (decision E11): the JNI call that opens an image file. Only the
 # debug APK's library is built with it (scripts/android-build.sh checks the release one lacks it).
-debug-image = []
+# Its logcat may have the names of files.
+debug-image = ["abfs-android-glue/names-logged"]
 
 [dependencies]
 abfs-android-glue = { path = "../../android-glue" }
