@@ -457,7 +457,8 @@ Withdrawn: it concerned tooling outside this repository.
 - **What the rescue read does not give** (plan-damage D6, `Volume::rescue_at`; used by nobody yet):
   - a file whose inode, or the way to it, cannot be read;
   - the place of an extent that is gone without a trace: only a number for the whole file (`Volume::missing`), which can include
-    space that was only set aside;
+    space that was only set aside; and no number where something on the way failed its checks and a part of the file is reserved
+    or not written yet, as lost data may then make no difference;
   - a word about wrong bytes in data stored without checksums;
   - what lies behind a pointer to a bucket used again since: an error, not a gap;
   - a bad sector of an image file: the system says only EIO, so it is an error. Of a stick it is told by the sense key;

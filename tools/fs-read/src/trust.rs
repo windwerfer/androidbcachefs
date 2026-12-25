@@ -169,6 +169,16 @@ fn without_sum(found: Option<Doubt>, whole: Option<&Doubt>) -> Option<Doubt> {
     })
 }
 
+/// The sectors that a file's inode has @counted (None: its sum is not kept up) more than @extents have; None if
+/// that cannot be told. With a mark on the way to them (@marked) and space inside the file that is not written,
+/// it cannot: data written there later may be lost, and the sums fit all the same.
+fn not_there(counted: Option<u64>, extents: &Extents, marked: bool) -> Option<u64> {
+    if marked && extents.unwritten {
+        return None;
+    }
+    counted?.checked_sub(extents.sectors)
+}
+
 /// The inode @inum as its subvolume sees it, looked up in the btree and the journal's keys, without
 /// the key cache: keep it so, the damage test (`Cut::Unplug`) checks it (docs/agents/choices.md,
 /// 2026-12-23).
@@ -369,17 +379,16 @@ impl Judge<'_> {
         Ok(found)
     }
 
-    /// The sectors that the inode @inum counts more than its extents have; None if that cannot be told.
+    /// [`not_there`] of the inode @inum.
     fn missing(&mut self, inum: SubvolInum) -> Judged<Option<u64>> {
         let snapshot = self.snapshot(inum.subvol)?;
         let bi = self.inode(inum)?;
         self.all_of(Btree::extents, bi.bi_inum)?;
-        let extents = self.extents(bi.bi_inum, snapshot, u64::MAX)?;
-        Ok(if bi.flag(InodeFlags::i_sectors_dirty) {
-            None
-        } else {
-            bi.bi_sectors.checked_sub(extents.sectors)
-        })
+        let last = last_sector(bi.bi_size, self.fs.block_bytes());
+        let extents = self.extents(bi.bi_inum, snapshot, last)?;
+        let counted = (!bi.flag(InodeFlags::i_sectors_dirty)).then_some(bi.bi_sectors);
+        let marked = self.found.is_some() || self.vol.whole.is_some();
+        Ok(not_there(counted, &extents, marked))
     }
 
     /// What the logged operations say of @inum; a doubt of them is [`of_operations`].
@@ -594,7 +603,9 @@ impl Volume {
     /// The bytes of the regular file @inum that its inode counts and no extent has: data that is gone,
     /// or space set aside for some. They are not in the [`Gaps`] of a rescue, as they read as
     /// zeroes like a hole and nothing says where they are. None if it cannot be told: a node on the
-    /// way cannot be read, or the two numbers do not fit together.
+    /// way cannot be read, the two numbers do not fit together or the inode's is not kept up, or something on
+    /// the way failed its checks and a part of the file is reserved or not written yet, as data written there
+    /// later may then be lost with no difference. Such space past the file's end does not matter.
     ///
     /// [`Gaps`]: crate::Gaps
     pub fn missing(&self, inum: SubvolInum) -> Result<Option<u64>> {
@@ -800,6 +811,31 @@ mod tests {
         for whole in [None, Some(&whole)] {
             let is = without_sum(Some(found.clone()), whole);
             assert_eq!(is, unchecked(&found));
+        }
+    }
+
+    #[test]
+    fn what_is_not_there_cannot_be_told_with_a_mark_and_unwritten_space() {
+        let extents = |unwritten| Extents {
+            sectors: 8,
+            unwritten,
+            ..Extents::default()
+        };
+        for (counted, missing) in [
+            (Some(8), Some(0)),
+            (Some(24), Some(16)),
+            (Some(0), None),
+            (None, None),
+        ] {
+            for (unwritten, marked) in [(false, false), (false, true), (true, false)] {
+                let is = not_there(counted, &extents(unwritten), marked);
+                assert_eq!(is, missing, "{counted:?}, {unwritten}, {marked}");
+            }
+            assert_eq!(
+                not_there(counted, &extents(true), true),
+                None,
+                "{counted:?}"
+            );
         }
     }
 
