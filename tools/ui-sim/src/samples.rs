@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Made-up states of the app, for the tests and the pictures.
 
-use abfs_ui::{Disk, Entry, Failure, Line, List, PAGE, Shown, Weight, texts};
+use abfs_ui::{Disk, Entry, Failure, Line, List, PAGE, Rescue, Shown, Weight, texts};
 
 const UUID: &str = "8a3c1e52-6b0d-4c3f-9f1e-0123456789ab";
 const DEVICE: &str = "usb:/dev/bus/usb/001/002";
@@ -24,6 +24,7 @@ pub fn disk(name: &str) -> Disk {
         counts: Vec::new(),
         root: Some(UUID.into()),
         list: None,
+        rescue: None,
     }
 }
 
@@ -54,6 +55,18 @@ pub fn damaged(name: &str) -> Disk {
         ],
         list: Some(7),
         ..with(name, &[(Weight::Damage, found.as_str())])
+    }
+}
+
+/// A damaged disk that can have the rescue, the one with the number @open; @on as [`Rescue::on`].
+pub fn rescuable(name: &str, open: u64, on: Option<bool>) -> Disk {
+    Disk {
+        rescue: Some(Rescue {
+            open,
+            root: format!("{name}:zeroes"),
+            on,
+        }),
+        ..damaged(name)
     }
 }
 
@@ -123,6 +136,9 @@ pub fn states() -> Vec<(&'static str, Shown)> {
             one(with("Backup", &[(Damage, recorded.as_str())])),
         ),
         ("damage-found", one(damaged("Backup"))),
+        ("rescue-offered", one(rescuable("Backup", 1, None))),
+        ("rescue-on", one(rescuable("Backup", 1, Some(false)))),
+        ("rescue-of-all", one(rescuable("Backup", 1, Some(true)))),
         (
             "encrypted",
             one(refused(
@@ -185,6 +201,7 @@ pub fn states() -> Vec<(&'static str, Shown)> {
 pub fn many() -> Shown {
     let mut disks: Vec<Disk> = (0..30).map(|i| damaged(&format!("Disk {i}"))).collect();
     disks.push(damaged(&"W".repeat(400)));
+    disks.push(rescuable(&"V".repeat(400), 7, Some(false)));
     disks.push(damaged(&"\u{fffd}".repeat(32)));
     disks.push(damaged(&"a\u{301}\u{fe0f}\u{200d}".repeat(50)));
     disks.push(damaged(" "));
@@ -201,7 +218,10 @@ pub fn with_list(shown: Shown, first: usize, total: usize) -> Shown {
         },
         folder: (i % 7 != 6).then(|| texts::in_folder("/Pictures/2026/Somewhere far away")),
         wrong: match i % 3 {
-            0 => line(Weight::Damage, &texts::missing(texts::IS_DAMAGED, 4096)),
+            0 => line(
+                Weight::Damage,
+                &texts::missing(texts::IS_DAMAGED, 4096, false),
+            ),
             1 if i.is_multiple_of(2) => line(Weight::Attention, texts::IS_UNCHECKED),
             1 => line(Weight::Attention, texts::IS_UNVERIFIED),
             _ => line(Weight::Attention, texts::IS_NOT_READ),
