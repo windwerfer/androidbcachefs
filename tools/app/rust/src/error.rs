@@ -51,6 +51,8 @@ pub struct AppError {
     /// It is the refusal of a file of which not all could be checked ([`Doubt::unchecked`]): the option "Open
     /// unverified files too" does not open it, also if it is `Unverified`. For Rust only, as @cause.
     pub unchecked: bool,
+    /// It is the refusal of a file that the option would have opened. For Rust only, as @cause.
+    pub liftable: bool,
     pub msg: String,
     /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
@@ -66,6 +68,7 @@ impl AppError {
                 _ => Cause::Other,
             },
             unchecked: kind == Kind::Unread,
+            liftable: false,
             msg: msg.into(),
             unnamed: None,
         }

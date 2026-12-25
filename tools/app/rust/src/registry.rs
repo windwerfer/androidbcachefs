@@ -184,11 +184,12 @@ struct Given {
 }
 
 /// @file (its inode and size) as an open gives it out, @doubted being what speaks against it: that is why
-/// it is refused, also if there is no such file, unless it is @admitted.
+/// it is refused, also if there is no such file, unless the option @admits it and is @on.
 fn given(
     file: Result<(SubvolInum, u64)>,
     doubted: Option<AppError>,
-    admitted: bool,
+    admits: bool,
+    on: bool,
 ) -> Result<Given> {
     match (file, doubted) {
         (Ok((file, size)), None) => Ok(Given {
@@ -196,12 +197,16 @@ fn given(
             size,
             doubted: None,
         }),
-        (Ok((file, size)), Some(e)) if admitted => Ok(Given {
+        (Ok((file, size)), Some(e)) if admits && on => Ok(Given {
             file,
             size,
             doubted: Some(e),
         }),
-        (_, Some(e)) | (Err(e), None) => Err(e),
+        (Ok(_), Some(e)) => Err(AppError {
+            liftable: admits,
+            ..e
+        }),
+        (Err(_), Some(e)) | (Err(e), None) => Err(e),
     }
 }
 
@@ -686,9 +691,9 @@ impl Open {
     ) -> Result<Given> {
         let file = shown.and_then(|shown| self.regular(inum, shown));
         let doubt = self.doubt(inum)?;
-        let admitted = unverified_too && doubt.as_ref().is_some_and(admits);
+        let admitted = doubt.as_ref().is_some_and(admits);
         let doubted = doubt.map(|d| AppError::doubted(&self.doc_id(inum), &d));
-        given(file, doubted, admitted)
+        given(file, doubted, admitted, unverified_too)
     }
 
     /// The regular file @inum names (itself or a symlink's target) and its size.
@@ -1122,7 +1127,10 @@ impl Registry {
             {
                 let e = AppError::doubted(&open.doc_id(inum), &doubt);
                 if !still_reads_on(h, &doubt) {
-                    return Err(e);
+                    return Err(AppError {
+                        liftable: admits(&doubt),
+                        ..e
+                    });
                 }
                 doubted = Some(e);
             }
@@ -1590,19 +1598,24 @@ mod tests {
         let file = (ino(4), 5);
         let doubted = AppError::new(Kind::Unverified, "doubted");
         let none = AppError::new(Kind::NotFound, "none");
-        let sound = given(Ok(file), None, false).unwrap();
+        let sound = given(Ok(file), None, false, false).unwrap();
         assert_eq!((sound.file, sound.size), file);
         assert_eq!(sound.doubted, None);
-        let refused = given(Ok(file), Some(doubted.clone()), false);
-        assert_eq!(refused, Err(doubted.clone()));
-        let admitted = given(Ok(file), Some(doubted.clone()), true).unwrap();
+        for on in [false, true] {
+            let refused = given(Ok(file), Some(doubted.clone()), false, on);
+            assert_eq!(refused, Err(doubted.clone()), "the option does not help");
+        }
+        let refused = given(Ok(file), Some(doubted.clone()), true, false).unwrap_err();
+        assert!(refused.liftable, "the option would");
+        let admitted = given(Ok(file), Some(doubted.clone()), true, true).unwrap();
         assert_eq!((admitted.file, admitted.size), file);
         assert_eq!(admitted.doubted, Some(doubted.clone()));
         // No file: refused for the same reason with the option and without.
-        for admitted in [false, true] {
-            let e = given(Err(none.clone()), Some(doubted.clone()), admitted).unwrap_err();
+        for on in [false, true] {
+            let e = given(Err(none.clone()), Some(doubted.clone()), true, on).unwrap_err();
             assert_eq!(e, doubted);
-            assert_eq!(given(Err(none.clone()), None, admitted), Err(none.clone()));
+            assert!(!e.liftable, "nor would there be one with it");
+            assert_eq!(given(Err(none.clone()), None, true, on), Err(none.clone()));
         }
     }
 

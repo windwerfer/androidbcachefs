@@ -2635,7 +2635,18 @@ fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String,
             }
             assert_eq!(shown.doubt(id), Some(DoubtKind::Unverified), "{id}");
         }
-        let e = api::open(folder.to_string(), "r").expect_err("a folder is no file");
+        let mut asked = None;
+        let buttons = warned(|| asked = api::open(folder.to_string(), "r").err());
+        assert_eq!(
+            buttons,
+            [texts::SETTINGS],
+            "no warning, as it would not help"
+        );
+        let e = asked.expect("a folder is no file");
+        assert!(
+            !e.liftable && !e.msg.ends_with(texts::APP_TELLS_MORE),
+            "{e}"
+        );
         let listed = api::snapshot().disks[0].listed;
         let counts = listed.expect("a list").counts;
         assert_eq!(counts.unverified.met, files.len() as u64);

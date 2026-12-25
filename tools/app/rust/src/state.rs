@@ -170,23 +170,26 @@ impl Failure {
     }
 }
 
-/// How many opens and reads were refused since the process began because a file cannot be verified.
+/// How many opens and reads were refused since the process began because a file cannot be verified, as far as
+/// there is a warning about it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Refusals {
-    /// Of files that the option "Open unverified files too" opens.
+    /// Of files that the option "Open unverified files too" opens ([`AppError::liftable`]).
     pub unverified: u64,
     /// Of files that it does not open either ([`AppError::unchecked`]).
     pub unchecked: u64,
 }
 
 impl Refusals {
-    /// @e counted, if it is such a refusal.
-    pub fn count(&mut self, e: &AppError) {
-        match e.kind {
-            Kind::Unverified if e.unchecked => self.unchecked += 1,
-            Kind::Unverified => self.unverified += 1,
-            _ => {}
-        }
+    /// @e counted, if it is such a refusal; whether it is.
+    pub fn count(&mut self, e: &AppError) -> bool {
+        let of = match e.kind {
+            Kind::Unverified if e.unchecked => &mut self.unchecked,
+            Kind::Unverified if e.liftable => &mut self.unverified,
+            _ => return false,
+        };
+        *of += 1;
+        true
     }
 }
 

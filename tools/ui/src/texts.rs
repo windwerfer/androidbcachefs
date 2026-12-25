@@ -121,9 +121,12 @@ pub const NOT_SHARED: &str = "No app took the report.";
 pub const NOT_SAVED: &str = "The settings could not be saved. They last until the app ends; look at them again \
     after that.";
 
-/// After why a file was refused as not verified, for the app that asked for it. The name is the one under
+/// After why a file was refused, if this app has a warning about it, for the app that asked for it. The name is the one under
 /// the app's icon (`app_name` in its strings.xml).
 pub const APP_TELLS_MORE: &str = "The app \"bcachefs reader\" tells more.";
+/// After why a file that is open already is not read on, if files like it may open or could be allowed to.
+pub const OPEN_AGAIN: &str =
+    "Files that cannot be verified have to be allowed before they are opened: open it again.";
 
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";

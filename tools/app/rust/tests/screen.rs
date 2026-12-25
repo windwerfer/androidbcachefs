@@ -397,13 +397,17 @@ fn the_appearance_stays_as_the_user_set_it() {
     assert_eq!(dark, Some(true));
 }
 
-/// The refusal of a file for a doubt of this kind, as the app makes it.
+/// The refusal of a file for a doubt of this kind, as the app makes it; the option opens the file if it can
+/// at all.
 fn refusal(kind: DoubtKind, unchecked: bool) -> AppError {
     let doubt = Doubt {
         unchecked,
         ..Doubt::new(kind, "why")
     };
-    AppError::doubted("id", &doubt)
+    AppError {
+        liftable: kind == DoubtKind::Unverified && !unchecked,
+        ..AppError::doubted("id", &doubt)
+    }
 }
 
 #[test]
@@ -423,6 +427,8 @@ fn a_refused_open_brings_its_own_warning() {
         ),
         (
             vec![
+                // As of a folder that was asked for as a file.
+                AppError::new(Kind::Unverified, "no file"),
                 refusal(Damaged, false),
                 refusal(Damaged, true),
                 refusal(Unread, true),

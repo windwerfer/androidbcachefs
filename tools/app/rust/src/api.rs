@@ -311,29 +311,41 @@ pub fn set_unverified_too(on: bool) {
 
 /// The regular file @id opened in @mode: a handle bound to this open of its volume, for [`read`]
 /// and [`release`], and its size. One that cannot be trusted ([`doubt`]) is refused as `Damaged`,
-/// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`, and the
-/// message of such an error, which the other app may show, names the app that has the warning about it.
+/// `Unverified` or `Unread`: no handle, no byte. [`set_unverified_too`] changes that for `Unverified`. If there
+/// is a warning about it on the app's screen, the error's message, which the other app may show, names the app.
 pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
     let opened = on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too));
-    counted(opened).map_err(|e| match e.kind {
-        Kind::Unverified => e.and(texts::APP_TELLS_MORE),
-        _ => e,
+    opened.map_err(|e| {
+        if shown().refused.count(&e) {
+            e.and(texts::APP_TELLS_MORE)
+        } else {
+            e
+        }
     })
 }
 
-/// @result of an open or a read, counted for the screen if it was refused as unverified.
-fn counted<T>(result: Result<T>) -> Result<T> {
-    if let Err(e) = &result {
-        shown().refused.count(e);
+/// The refusal @e of a read. A handle stays with the option it was opened with: the file must be opened
+/// again, and if the option is @on by now, that is all it takes.
+fn of_open_file(e: AppError, on: bool) -> AppError {
+    if !e.liftable {
+        return e;
     }
-    result
+    AppError {
+        liftable: !on,
+        ..e.and(texts::OPEN_AGAIN)
+    }
 }
 
 /// Up to @len bytes from @offset of the document open as @handle; fewer only at its end. `Gone`
 /// once the volume it was opened on has closed, also after the same filesystem opens again.
 pub fn read(handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
-    counted(on_engine(move |r| r.read(handle, offset, len)))
+    let read = on_engine(move |r| r.read(handle, offset, len));
+    read.map_err(|e| {
+        let e = of_open_file(e, settings::now().0.unverified_too);
+        shown().refused.count(&e);
+        e
+    })
 }
 
 /// The handle @handle freed; `NotFound` if it is not open.
@@ -431,6 +443,24 @@ mod tests {
             assert_eq!(snapshot().settings.unverified_too, on);
             assert!(snapshot().unsaved, "no directory was given");
         }
+    }
+
+    #[test]
+    fn a_file_open_from_before_the_option_is_to_be_opened_again() {
+        let refused = AppError {
+            liftable: true,
+            ..AppError::new(Kind::Unverified, "why")
+        };
+        let mut counted = Refusals::default();
+        for (on, warns) in [(false, true), (true, false)] {
+            let e = of_open_file(refused.clone(), on);
+            assert_eq!(e.msg, format!("why. {}", texts::OPEN_AGAIN));
+            assert_eq!(counted.count(&e), warns, "on: {on}");
+        }
+        assert_eq!((counted.unverified, counted.unchecked), (1, 0));
+        // Opening it again would not help.
+        let other = AppError::new(Kind::Unverified, "why");
+        assert_eq!(of_open_file(other.clone(), true), other);
     }
 
     #[test]
