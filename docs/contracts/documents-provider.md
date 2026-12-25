@@ -86,7 +86,7 @@ use with the USB OTG MVP (roadmap goal 5).
   whole, but metadata on the way to it failed its checksum and has no good copy) or `Unread` (that metadata could not be read; the disk may
   be sound). If the option below would open the file, or a loss in it could not be noticed, that of `Unverified` ends with the name of our
   app, as do those of a file that is `Damaged` or `Unread`: it has a warning about such files, over its screen, or behind a button on its
-  first screen once the user has closed one. A wrong checksum in the file's data is found only by reading it, and fails that read. One
+  first screen once the user has closed one. While the app is not on the screen a notification leads to that warning; it names no file. A wrong checksum in the file's data is found only by reading it, and fails that read. One
   exception in the disk's own root, off unless the user has allowed it: with the option "Open unverified files too" a file refused as
   `Unverified` opens under its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A file that
   is open keeps to the option as it was at its open: it has to be opened again. A read that fails is an error with it too.
@@ -108,33 +108,29 @@ use with the USB OTG MVP (roadmap goal 5).
 
 ## Checks
 
-On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`) lists the
-smoke image's root (flags 18: `FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD`) and every document (flags
-0, MIME, size, bytes; the symlink shown as its target), refuses mode `"w"`, checks
-`isChildDocument`'s answer for every document against each directory above it, itself, its siblings
-and ids that are not ours, and checks the unplugged and the locked (encrypted) root and closed
-roots' documents, and the image closed and opened again: a read through a handle of the first open
-fails, the same id opens anew; on the links image (`make-test-image.sh --kind links`) each symlink
-to a directory (direct, chained, to the root) by its target's id and children, and the broken,
-escaping, absolute and looping ones left out. Unit tests in `registry.rs` cover hard links and a
-loop, in `resolve.rs` the symlink rules. `tools/app/rust/tests/damage.rs` checks on damaged images that no
-file is opened that cannot be trusted, that a listing which is wrong has its warning and the summary its word, that a sound disk has neither,
-and that a change is told once. `scripts/android-build.sh` checks that both APKs' manifests
-guard the provider with `MANAGE_DOCUMENTS` and runs Android lint.
+On the host, below JNI: `tools/app/rust/tests/image.rs` (run by `scripts/host-smoke.sh`) lists the smoke image's root (flags 18:
+`FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD`) and every document (flags 0, MIME, size, bytes; the symlink shown as its target), refuses mode
+`"w"`, checks `isChildDocument`'s answer for every document against each directory above it, itself, its siblings and ids that are not ours,
+and checks the unplugged and the locked (encrypted) root and closed roots' documents, and the image closed and opened again: a read through
+a handle of the first open fails, the same id opens anew; on the links image (`make-test-image.sh --kind links`) each symlink to a directory
+(direct, chained, to the root) by its target's id and children, and the broken, escaping, absolute and looping ones left out. Unit tests in
+`registry.rs` cover hard links and a loop, in `resolve.rs` the symlink rules. `tools/app/rust/tests/damage.rs` checks on damaged images that
+no file is opened that cannot be trusted, that a listing which is wrong has its warning and the summary its word, that a sound disk has
+neither, and that a change is told once. `scripts/android-build.sh` checks that both APKs' manifests guard the provider with
+`MANAGE_DOCUMENTS` and runs Android lint.
 
-On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app
-(owner decision 2026-12-20, option A): the root's flags, every document walked and read against
-the expected manifest, every write mode refused, every document through the root's tree URI, and
-one outside a subdirectory's tree refused with `SecurityException`. The image root (`--phase
-image`, decision E11) is the automatic run; the USB stick (`--phase both`) needs the owner (E12).
-`--phase replug`, also with the owner's stick, checks *Failure* across a replug in one app process: a
-descriptor held open fails with `EIO` after the unplug and again after the replug, the same document
-id then opens anew and its bytes match the manifest. What has run is in [works](../works.md).
+On the tablet, `scripts/usb-provider-smoke.sh` runs the debug build's self-check inside the app (owner decision 2026-12-20, option A): the
+root's flags, every document walked and read against the expected manifest, every write mode refused, every document through the root's tree
+URI, and one outside a subdirectory's tree refused with `SecurityException`. The image root (`--phase image`, decision E11) is the automatic
+run; the USB stick (`--phase both`) needs the owner (E12). `--phase replug`, also with the owner's stick, checks *Failure* across a replug
+in one app process: a descriptor held open fails with `EIO` after the unplug and again after the replug, the same document id then opens
+anew and its bytes match the manifest. What has run is in [works](../works.md).
 
 ## Revision history
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | a notification leads to the warning (owner, 2026-12-24; plan-damage D9) | *Failure*: a refused file |
 | 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new); *Roots*, *Failure*: what it changes there |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *Roots*: the summary; *Failure*: a folder listed in part, the warning on a listing, when a change is told; *Checks*: the damage test |
 | 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: when the message for `Unverified` names our app, and where that tells of it; a file open from before the option |

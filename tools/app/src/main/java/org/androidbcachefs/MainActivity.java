@@ -4,6 +4,7 @@ package org.androidbcachefs;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
@@ -119,8 +120,8 @@ public final class MainActivity extends Activity {
      */
     void act(String[] action) {
         boolean taken = switch (action[0]) {
-            case "files" -> start(new Intent(Intent.ACTION_VIEW).setDataAndType(
-                    DocumentsContract.buildRootUri(Provider.AUTHORITY, action[2]), ROOT_TYPE));
+            case "files" -> start(files(action[2]));
+            case "permission" -> ask(action[2]);
             case "share" -> start(Intent.createChooser(new Intent(Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(Intent.EXTRA_TEXT, action[2]), null));
             default -> false;
@@ -128,6 +129,28 @@ public final class MainActivity extends Activity {
         if (!taken) {
             Toast.makeText(this, action[1], Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Opens the root rootId in the system's file browser. */
+    static Intent files(String rootId) {
+        return new Intent(Intent.ACTION_VIEW).setDataAndType(
+                DocumentsContract.buildRootUri(Provider.AUTHORITY, rootId), ROOT_TYPE);
+    }
+
+    /** Asks for permission, one that exists from Android 13 on, unless the app has it; true. */
+    private boolean ask(String permission) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {permission}, 0);
+        }
+        return true;
+    }
+
+    /** What could not be shown before the answer is given again, as when the app comes to the front. */
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        UsbVolumes.watch(this::refresh);
     }
 
     /** Whether an app took intent: there may be none, or none that lets us, or intent is too large. */

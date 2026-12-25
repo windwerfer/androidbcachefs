@@ -9,6 +9,13 @@
         android:name="android.hardware.usb.host"
         android:required="true" />
 
+    <!-- The service that keeps the app running while a disk is open, of the type connectedDevice
+         (plan-damage D9); Android grants both without a question. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Asked for once, from Android 13 on; everything else works without it. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -38,6 +45,10 @@
                 android:resource="@xml/usb_device_filter" />
         </activity>
 
+        <service
+            android:name=".DiskService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <provider
             android:name=".Provider"
             android:authorities="org.androidbcachefs.documents"

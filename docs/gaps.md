@@ -339,10 +339,11 @@ Withdrawn: it concerned tooling outside this repository.
 - A card reader shows several LUNs; the MVP reads LUN 0 and logs the count.
 
 ## G29: the roots last only as long as the app's process
-- **Status:** open, needs owner (plan-goal5 E10).
+- **Status:** open: a service is written, never run (plan-damage D9; owner decision 2026-12-22, Q6).
 - Android may kill a background process that no client holds; an open volume and its root go with
-  it. Not measured. A foreground service would keep it, at the cost of more Java and a
-  notification.
+  it. Not measured. `DiskService` (`connectedDevice`) is there to prevent it while a disk is open. Not if Android refuses it, as when the user left
+  our app before the disk was open: then all is as before until our screen is opened again (plan-damage section 11).
+- To see on the tablet: that the service starts with a stick, also one allowed without a question, and that it ends with the unplug.
 
 ## G30: Android may offer to format an unsupported USB disk
 - **Status:** answered 2026-12-20 for the TB336FU, Android 16 ([probes/usb.md](probes/usb.md)).
@@ -442,7 +443,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **What other apps are told** (plan-damage D5), and what they are not:
   - **A copy of a folder that misses entries reports success:** Android's Files app does not look at the warning while it copies
     (plan-damage section 5). A provider could only refuse the whole listing, and the owner decided that a damaged folder opens. Only our
-    own notification can say it: D9.
+    own notification can say it: it has the counts, "folders may miss entries" among them (D9), but not that a copy was made.
   - The warning above a folder's entries is of what is known when it is listed. If the disk gets worse, open folders are listed again;
     an entry left out of one folder alone, by damage in a file's data, is told in the next listing of that folder.
   - **A small window:** if the disk gets worse after our provider has answered and before Android has set the address to watch on the
@@ -519,9 +520,8 @@ Withdrawn: it concerned tooling outside this repository.
   it. Neither was seen; both found by reading (review of S5).
 - **Actions, built and never seen on a device:** whether the tablet's Files app opens at the disk; the share sheet, and whether each app
   takes a report of 96 KiB. How long a frame of the longest report takes on a device is not measured.
-- **The warning about unverified files waits in our app:** nothing brings the user there but the message of the failed open, and the other
-  app may not show that. The notification that leads to it is decided (2026-12-22 Q6, 2026-12-24) and not part of S6: it comes with
-  plan-damage D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
+- **The warning about a refused file waits in our app:** the message of the failed open names the app, and a notification leads there (plan-damage
+  D9). Without the permission for notifications only the message does, and the other app may not show it. A file that is open from before the option has to be opened again; the other app gets only an error number for a
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
 - **The rescue of damaged files on our screens** (plan-damage D8), never seen on a device: whether the Files app opens at the place, and
@@ -529,6 +529,17 @@ Withdrawn: it concerned tooling outside this repository.
   disk alone; of two files of one kind refused one after the other only the newer one's waits behind the line on the first screen. A damaged
   file whose inode is lost brings no warning, as the rescue place does not have it: it is in the disk's list and count. "Show all files" is kept for one open of the disk, until Android ends the process or our
   screen is made anew.
+- **The two notifications** (plan-damage D9, `notices.rs`, `DiskService.java`), never seen on a device:
+  - how they look, that the one of the disk comes at once (Android may hold it back for some seconds), and whether "Open" reaches the disk in the Files app. If
+    no app takes it nothing happens, where our screen's button would say what to do;
+  - **a stick that we cannot read has none**, though the decision (2026-12-22, Q6) wants its file system named there: nothing of it is held open,
+    so the service would keep the app running for nothing. Our screen names it;
+  - the one of a refused file makes no sound and does not pop up. It does not say which file or disk, nor that several were refused. One about an unverified file goes only with
+    the last disk, as the refusal does not carry its own. Another refusal within ten seconds does not bring it back if it was swiped away;
+  - whether our app is in front is told on the thread that also opens disks: while a slow one is being opened, a file refused on another disk may bring the notification
+    over our own screen, until the open ends;
+  - the damage of a disk that was pulled out is on our screen only, not in a notification;
+  - if the drawing of the screens failed, the question for the permission does not come, and the tap leads to the plain text without the warning.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
   ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified
   files stays on only if it ends before the old file is removed, the first thing done after the press.

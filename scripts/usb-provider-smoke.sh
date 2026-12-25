@@ -35,7 +35,8 @@
 # Exit 0: passed; 1: failed.
 # Builds the APKs (scripts/android-build.sh), installs the debug one, and at the end, also after a
 # failure, uninstalls it: the tablet is left as it was, unless --keep. --no-install: neither builds
-# nor installs; the installed app is used and kept, and only what the script pushed is removed.
+# nor installs; the installed app is used and kept, and only what the script pushed is removed;
+# but it may show notifications from then on.
 # Log: $ABFS/logs/usb-provider-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG. adb: $ADB, the
 # one on PATH, or $HOME/.local/android/platform-tools/adb; the device: --serial, $ANDROID_SERIAL, or
 # the one authorized device `adb devices` lists (docs/android-build.md).
@@ -194,6 +195,8 @@ else
     sed -n '/lastUpdateTime=/{s/^ *lastUpdateTime=//;s/\r$//;p;q}'), last updated)"
   trap cleanup EXIT
 fi
+# The question for notifications would lie over the app. Android below 13 has no such permission.
+"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 # @@ until it succeeds, for up to RETRY_S seconds: adb over Wi-Fi may drop for a while.
 retry() {
   local end=$((SECONDS + RETRY_S))

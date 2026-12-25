@@ -194,7 +194,7 @@ One worker each. Lines are rough estimates, not measured. D1 to D8 need no scree
 | D6, **done 2026-12-25** (`Volume::rescue_at`, `tools/fs-read/src/rescue.rs`; [choices](choices.md)); used by D8 | Rescue reads with zeroes and a count (R4) | Each byte outside the gaps equals the original; a pulled source gives an error | 150 / 0 |
 | D7 | Ignoring checksums (R5), inline data tried | The kinds of data of section 3; no byte of another file in the answer | 100 / 0 |
 | D8, **written 2026-12-25** with its button and warnings, not compiled or tested as a whole then (`tools/app/rust/src/rescue.rs`, `api::set_rescue`, `tools/ui/src/warning.rs`; [choices](choices.md)); not seen on a device ([gaps](../gaps.md) G40) | The rescue entry (R6), switches as Rust calls | Normal ids fail with rescue on; names, ids, type; entry gone after the close | 200 / 0 |
-| D9 | Notification with the count, and its service; and one when a file was refused as unverified, leading to the warning with its button ([decision](decisions.md), 2026-12-24). After D4 | Lint and build; the text in Rust tests | 60 / 120 |
+| D9, **written 2026-12-25**, not compiled then (`tools/app/rust/src/notices.rs`, `DiskService.java`; section 11; [choices](choices.md)); not seen on a device ([gaps](../gaps.md) G29, G40) | Notification with the count, and its service; and one when a file was refused, leading to the matching warning ([decision](decisions.md), 2026-12-24) | Lint and build; texts and states in Rust tests | 330 + tests / 164 |
 | D10 | Switches, question marks, list on the screen. **Needs the screens of goal 6** | Texts and states in Rust tests | 200 / 10 |
 | D11 | The tablet: every "tablet" above, with a damaged image, no stick | None; `--phase image` with new checks | 100 / 60 |
 | D12, **done 2026-12-25** (`api::set_unverified_too`; [choices](choices.md)) | The option "Open unverified files too" ([decision](decisions.md), 2026-12-23) as a Rust call: unverified files open in the normal entry, damaged and unread ones never; still counted. Its place on the screen comes later | Off: as D2. On: only the unverified ones open; switched while a file is open; off again after a restart | not estimated |
@@ -218,3 +218,29 @@ D2 depends on D1; D12 on D2 and D4; D4 on D2 and D3; D5 on D4; D6 on D3; D7 on D
 Copy of commit `e968bed`, host only, images made by format; scripts and logs in `/var/tmp/abfs/plan-damage` (`run.sh`,
 `raw.rs`, `tally2.py`, `logs/raw.log`, `probe2.log`, `sum.log`).
 Nothing here ran on the tablet.
+
+## 11. Android's rules for the service and the notifications (D9)
+
+Looked up on 2026-12-25 on developer.android.com. Marks: **page** (it says so), **ours** (what the code does), **tablet** (needs a check there).
+
+- **Type `connectedDevice`** ([service types](https://developer.android.com/develop/background-work/services/fgs/service-types)). Page: from
+  Android 14 on it needs `FOREGROUND_SERVICE_CONNECTED_DEVICE` beside `FOREGROUND_SERVICE`, and one of several conditions; ours is the one
+  about USB, "Call `UsbManager.requestPermission()`". A stick that Android opens our app for is allowed without that call; whether Android counts
+  this too the page does not say (**tablet**). If not, `startForeground` throws `SecurityException`: caught, no service. The page's other way is to declare a permission
+  such as `CHANGE_NETWORK_STATE`, which we do not need for anything: not done.
+- **Started from the background** ([restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
+  Page: from Android 12 on `ForegroundServiceStartNotAllowedException`, but not just after an activity was visible, among other exceptions. That
+  another app uses our provider is not one of them. A disk is opened only by our activity or by the answer to its question, so this happens if
+  the user leaves before a slow disk is open.
+- **`startService`, not `startForegroundService`.** Page ([Android 8](https://developer.android.com/about/versions/oreo/background)): after the second one the
+  app has five seconds to call `startForeground`, or it is ended as not responding. A stick pulled in that moment must not do that. `startService` throws
+  `IllegalStateException` for an app that Android counts as in the background: caught.
+- **What happens then (ours), on each version:** no crash; the disk stays open and readable, without its notification and without the
+  protection of the process, as before D9. Coming back to our screen starts it. Android 10 and 11: only `startService` can refuse; 12 and 13:
+  `startForeground` too; 14 and later: also for the type's condition.
+- **`POST_NOTIFICATIONS`** ([page](https://developer.android.com/develop/ui/views/notifications/notification-permission)), Android 13 on. Page: a
+  service needs it not to run; without it the user sees the service in the Task Manager and nothing in the notification drawer. Ours: asked once, when a disk is open
+  on our screen and no warning is; the answer is not asked for again, also if the user swiped the question away.
+- **Updates** ([page](https://developer.android.com/develop/ui/views/notifications/build-notification)): many within a second may be dropped, so
+  ours come at least a second apart. At most three buttons.
+- The debug build's image has no USB device: from Android 14 on it has no service and no notification of the disk (**tablet**), unless a stick is allowed too.

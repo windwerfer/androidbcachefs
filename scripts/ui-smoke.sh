@@ -27,7 +27,7 @@
 # Installs the debug APK that scripts/android-build.sh made (this script builds nothing); an installed
 # copy of the app is removed first, its settings with it. At the end, also after a failure, the app is
 # uninstalled, unless --keep. --no-install: the installed app is used and kept, and what the script
-# pushed is removed.
+# pushed is removed; but it may show notifications from then on.
 # Log: $ABFS/logs/ui-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG. adb and the device: as
 # scripts/usb-provider-smoke.sh.
 # usage: scripts/ui-smoke.sh [--serial ID] [--keep] [--no-install]
@@ -828,6 +828,8 @@ else
   TOUCHED=1
   device am force-stop "$PKG" || die "adb does not answer"
 fi
+# The question for notifications would lie over the app. Android below 13 has no such permission.
+device pm grant "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 say "leave the tablet alone until this script ends: it taps by itself; near the end it may ask you to unlock it"
 # The screen stays on, and nothing pops up under a tap or in a picture.
 change system screen_off_timeout "$SCREEN_TIMEOUT_MS" || exit 1
