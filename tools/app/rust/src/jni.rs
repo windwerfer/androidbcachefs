@@ -2,7 +2,8 @@
 //! The app's hand-written JNI calls: jni-boundary.md (*The calls*, decision E2) names each, what
 //! it does and what it throws. Each function here is one call into [`api`] and back; its doc gives
 //! the `static native` Java method it implements. A panic on the calling thread is caught here
-//! ([`caught`]) and poisons the engine (tools/android-glue).
+//! ([`caught`]) and poisons the engine (tools/android-glue); one in a call of `UiView` is caught in
+//! [`crate::view`] and only ends the drawing.
 
 use std::ffi::CStr;
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -402,9 +403,16 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UsbVolumes_notOpened(
     allowed: jboolean,
 ) {
     abfs_android_glue::start(TAG);
-    match Env(env).rust_string(device, "USB device name", Kind::Internal) {
-        Ok(device) => api::not_opened(&device, allowed),
-        Err(e) => e.log_of("notOpened"),
+    let told = Env(env)
+        .rust_string(device, "USB device name", Kind::Internal)
+        .and_then(|device| {
+            caught(|| {
+                api::not_opened(&device, allowed);
+                Ok(())
+            })
+        });
+    if let Err(e) = told {
+        e.log_of("notOpened");
     }
 }
 
