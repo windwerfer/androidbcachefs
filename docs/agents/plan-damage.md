@@ -168,8 +168,9 @@ recorded, but not what it did with the answer.
 - **Found late:** the state only grows. The change is announced for the roots and for the open folders (today only the roots
   have a notification address; the listing needs one too), so the line appears in an open window (tablet). A file already
   copied cannot be called back: the notification says *"Damage was found after files had been copied. Check the copies."*
+  (D9 as written gives the damage and the count, not that a copy was made.)
 - **Found at the close:** the engine's log is looked at once more after the close. An error at the close alone
-  proves nothing. The last state stays in the app and the notification after the unplug.
+  proves nothing. The last state stays in the app after the unplug; the notification goes with the disk, as the app is not kept running without one.
 - **Process killed** (G29): list and state are lost. The service behind the notification makes that less likely (not measured).
 
 ## 7. Contract changes needed (not made here)
@@ -225,8 +226,9 @@ Looked up on 2026-12-25 on developer.android.com. Marks: **page** (it says so), 
 
 - **Type `connectedDevice`** ([service types](https://developer.android.com/develop/background-work/services/fgs/service-types)). Page: from
   Android 14 on it needs `FOREGROUND_SERVICE_CONNECTED_DEVICE` beside `FOREGROUND_SERVICE`, and one of several conditions; ours is the one
-  about USB, "Call `UsbManager.requestPermission()`". A stick that Android opens our app for is allowed without that call; whether Android counts
-  this too the page does not say (**tablet**). If not, `startForeground` throws `SecurityException`: caught, no service. The page's other way is to declare a permission
+  about USB, "Call `UsbManager.requestPermission()`". A stick that Android opens our app for is allowed without that call. Android's source counts it too:
+  `UsbDevicePermission` in [ForegroundServiceTypePolicy](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/app/ForegroundServiceTypePolicy.java)
+  asks whether the app may use any attached device (still to be seen: **tablet**). If not, `startForeground` throws `SecurityException`: caught, no service. The page's other way is to declare a permission
   such as `CHANGE_NETWORK_STATE`, which we do not need for anything: not done.
 - **Started from the background** ([restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
   Page: from Android 12 on `ForegroundServiceStartNotAllowedException`, but not just after an activity was visible, among other exceptions. That
@@ -238,9 +240,14 @@ Looked up on 2026-12-25 on developer.android.com. Marks: **page** (it says so), 
 - **What happens then (ours), on each version:** no crash; the disk stays open and readable, without its notification and without the
   protection of the process, as before D9. Coming back to our screen starts it. Android 10 and 11: only `startService` can refuse; 12 and 13:
   `startForeground` too; 14 and later: also for the type's condition.
+- **Battery use "Restricted".** Android's source ([ActiveServices](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/am/ActiveServices.java),
+  `ignoreForeground`): `startForeground` does nothing then, and throws nothing. Ours: after it, and before each newer notification, `getForegroundServiceType()` says
+  whether the service has its place; if not it stops, and is started again when our screen comes back (**tablet**).
+- **Tablet:** the notifications turned off during a copy, and the one of the disk swiped away, which Android 14 allows: does the service, and with it the copy, go on?
 - **`POST_NOTIFICATIONS`** ([page](https://developer.android.com/develop/ui/views/notifications/notification-permission)), Android 13 on. Page: a
-  service needs it not to run; without it the user sees the service in the Task Manager and nothing in the notification drawer. Ours: asked once, when a disk is open
-  on our screen and no warning is; the answer is not asked for again, also if the user swiped the question away.
+  service needs it not to run; without it the user sees the service in the Task Manager and nothing in the notification drawer. Ours: asked when a disk is open
+  on our screen and no warning is. Android gives no results if the question closed without an answer, as when our app is opened over it: then it comes once more, the next time
+  the app comes to the screen. Never after an answer, never a third time.
 - **Updates** ([page](https://developer.android.com/develop/ui/views/notifications/build-notification)): many within a second may be dropped, so
   ours come at least a second apart. At most three buttons.
 - The debug build's image has no USB device: from Android 14 on it has no service and no notification of the disk (**tablet**), unless a stick is allowed too.

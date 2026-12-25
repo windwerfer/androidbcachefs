@@ -85,7 +85,7 @@ final class UsbVolumes {
     /** Held while the library is loaded; never on the main thread. */
     private static final Object LOADING = new Object();
 
-    private static boolean loaded;
+    private static volatile boolean loaded;
 
     private UsbVolumes() {}
 
@@ -117,7 +117,21 @@ final class UsbVolumes {
      */
     static void watch(Runnable now) {
         watcher = now;
-        work(() -> DiskService.front(now != null));
+        tellFront();
+    }
+
+    /**
+     * Tells the library whether the activity is on the screen: from the main thread too, as that
+     * waits for nothing, where {@link #WORK} may be opening a slow disk. Before the library is
+     * loaded nothing; the thread of {@link DiskService} calls this once it is.
+     */
+    static void tellFront() {
+        // The last one to call it has the last word.
+        synchronized (DiskService.class) {
+            if (loaded) {
+                DiskService.front(watcher != null);
+            }
+        }
     }
 
     /** As {@link #work}, for a job after which the disks may be others. */
