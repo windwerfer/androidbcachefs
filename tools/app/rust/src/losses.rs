@@ -522,6 +522,7 @@ mod tests {
             root_id: "id".into(),
             title: "t".into(),
             device: "d".into(),
+            size: 0,
             access: Access::Closed,
             state,
             not_removed_safely: false,

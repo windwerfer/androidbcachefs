@@ -227,6 +227,48 @@ pub const APP_TELLS_MORE: &str = "The app \"bcachefs reader\" tells more.";
 pub const OPEN_AGAIN: &str =
     "Files that cannot be verified have to be allowed before they are opened: open it again.";
 
+/// The notifications, which other people may see on a locked device: no names of files. First how Android's settings
+/// call the two kinds.
+pub const NOTICE_DISKS: &str = "Connected disks";
+pub const NOTICE_REFUSED: &str = "Files that did not open";
+
+/// Of a disk: its file system, its size and whether its files can be reached.
+pub fn basics(bytes: u64, access: &str) -> String {
+    format!("bcachefs, {}, {access}", size(bytes))
+}
+
+/// @bytes as Android and the makers of disks count them.
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
+    let (mut tenths, mut unit) = (bytes / 100, 0);
+    while tenths >= 10_000 && unit + 1 < UNITS.len() {
+        tenths /= 1000;
+        unit += 1;
+    }
+    format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
+}
+
+/// Over several disks, @number of them.
+pub fn disks(number: usize) -> String {
+    format!("{number} disks")
+}
+
+/// One of them, with what is said of it.
+pub fn one_of_disks(name: &str, is: &str) -> String {
+    format!("{name}: {is}")
+}
+
+/// The button that opens the disk in the file browser.
+pub const NOTICE_OPEN: &str = "Open";
+
+/// Of a refused file, for each kind of warning a name and what it is; a tap opens this app with the warning.
+pub const NOTICE_UNVERIFIED: &str = "A file cannot be verified";
+pub const NOTICE_UNVERIFIED_IS: &str =
+    "It was not opened, or not read to its end. Tap to see why, and how to open such files.";
+pub const NOTICE_UNCHECKED_IS: &str = "It was not opened, or not read to its end. Tap to see why.";
+pub const NOTICE_NOT_WHOLE: &str = "A file is damaged or could not be read";
+pub const NOTICE_NOT_WHOLE_IS: &str = "It was not opened, or not read to its end. If an app kept a part of it, do not use that copy. Tap for more.";
+
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";
 
@@ -315,6 +357,21 @@ mod tests {
             (512, true, "damaged, at least 512 bytes missing"),
         ] {
             assert_eq!(missing(IS_DAMAGED, bytes, more), is);
+        }
+    }
+
+    #[test]
+    fn a_size_has_one_decimal_and_the_largest_unit_that_fits() {
+        for (bytes, is) in [
+            (0, "0.0 kB"),
+            (999, "0.9 kB"),
+            (999_999, "999.9 kB"),
+            (1_000_000, "1.0 MB"),
+            (15_376_318_464, "15.3 GB"),
+            (2_000_398_934_016, "2.0 TB"),
+            (u64::MAX, "18446.7 PB"),
+        ] {
+            assert_eq!(size(bytes), is, "{bytes}");
         }
     }
 

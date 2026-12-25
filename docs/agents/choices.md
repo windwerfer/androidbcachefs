@@ -5,6 +5,27 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d9 (the notifications)
+
+- **No file is named in a notification,** as a locked device may show it to others; the decisions do not ask for a name. The one of the disk has the
+  disk's name, which the owner wants there; the one of a refused file has no name at all.
+- **The one of the disk is there while a disk is held open,** a locked one too, and not for a stick that we cannot read, though the decision names that:
+  nothing of such a stick is open, so there is nothing to keep the app running for. For the owner.
+- **Nor once the engine has stopped:** only a new start of the app helps then, and the service would stand in its way. Nor after the unplug, where
+  plan-damage section 6 wanted the last state to stay: the app is not to be kept for it. Our screen still has it.
+- **What needs attention comes first,** then file system, size, "open, read-only": folded up only the first line is seen. "No damage recorded" is left out:
+  without its second sentence it would promise too much. The size is counted as Android does (1 GB is 1,000,000,000 bytes).
+- **The one of a refused file is one, without a sound,** in a channel of normal weight, so that it is not among the silent ones. Of several kinds it
+  has the one whose warning the screen shows first. It is renewed for a further refusal after ten seconds at the earliest (a guess, not measured).
+- **Seen is what was refused by the time our app is on the screen:** the warning lies over it then.
+- **For every kind with a warning,** damaged ones too, not only the unverified ones of the decision: the warning is there and leads to the rescue.
+- **`startService` in place of `startForegroundService`:** no crash if the disk goes first (plan-damage section 11).
+- **Without the service there is no notification of the disk,** not an ordinary one in its place: that would stay behind if Android ends the process.
+- **The question for the permission is kept in the settings file as asked,** so it comes once, whatever the answer. A file of an earlier build is
+  not read (G40). The tablet scripts grant the permission first, as the question would lie over what they press.
+- **Android's own icons,** as no binary file comes into the repository without the owner.
+- **Two waiting threads, not one:** the roots and folders are told of a worse disk at once, notifications at most once a second.
+
 ## 2026-12-25: taken by session damage-d8 (after the second review of the rescue place)
 
 - **A refused file leads to the rescue of its own disk,** in place of all disks that can have it (below, *the screens of the rescue*): the refusal

@@ -88,6 +88,8 @@ pub struct Disk {
     pub root_id: String,
     pub title: String,
     pub device: String,
+    /// The bytes of the whole device.
+    pub size: u64,
     pub access: Access,
     pub state: DiskState,
     /// A note, beside any state: it was not shut down when it was last written.
@@ -108,6 +110,11 @@ impl Disk {
         self.known().is_damage() || self.listed.is_some_and(|l| l.counts.any())
     }
 
+    /// Whether it is there and held open by the app, also if its files need a key.
+    pub(crate) fn is_reached(&self) -> bool {
+        matches!(self.access, Access::Open | Access::Locked)
+    }
+
     /// @stopped: the engine makes no call any more ([`Snapshot::stopped`]).
     pub(crate) fn access_text(&self, stopped: bool) -> String {
         match &self.access {
@@ -125,7 +132,7 @@ impl Disk {
     /// reads failed, says nothing more. Of one that does not open no file can be copied.
     pub(crate) fn state_text(&self) -> Option<String> {
         let state = self.known();
-        let reached = matches!(self.access, Access::Open | Access::Locked);
+        let reached = self.is_reached();
         if self.access == Access::Superseded {
             state.is_damage().then(|| texts::DAMAGE_THEN.to_string())
         } else if state.is_damage() && !matches!(self.access, Access::CannotOpen(_)) {
@@ -199,6 +206,14 @@ pub struct Refusals {
 }
 
 impl Refusals {
+    pub const NONE: Refusals = Refusals {
+        unverified: 0,
+        unchecked: 0,
+        damaged: 0,
+        unchecked_on: None,
+        damaged_on: None,
+    };
+
     /// @e counted, if it is such a refusal; whether it is.
     pub fn count(&mut self, e: &AppError) -> bool {
         match e.kind {
@@ -351,6 +366,7 @@ mod tests {
             root_id: "id".into(),
             title: "t".into(),
             device: "d".into(),
+            size: 0,
             access,
             state,
             not_removed_safely,

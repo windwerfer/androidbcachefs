@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The word that a disk is known to be worse than was told, for the one thread of Java that waits for it
-//! (`UsbVolumes.worse`) and has the other apps read the roots and the open folders again. Rust does not
-//! call Java.
+//! The word that something is to be told outside the app, for the one thread of Java that waits for it: that a
+//! disk is known to be worse than was told (`UsbVolumes.worse`), so that other apps read the roots and the open
+//! folders again, or that a notification may have to change (`DiskService.notice`). Rust does not call Java.
 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
