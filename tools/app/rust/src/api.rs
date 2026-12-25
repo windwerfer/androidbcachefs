@@ -552,6 +552,7 @@ pub fn write_report(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{Access, Disk, DiskState};
 
     #[test]
     fn image_names_stay_in_the_files_directory() {
@@ -595,6 +596,45 @@ mod tests {
         // Opening it again would not help.
         let other = AppError::new(Kind::Unverified, "why");
         assert_eq!(of_open_file(other.clone(), true), other);
+    }
+
+    /// @f wakes the thread that waits for the next notification, each time. Another test may tell news at the
+    /// same moment, but not at that of every round; only here is it taken, by one test at a time.
+    fn assert_wakes_the_notices(f: impl Fn()) {
+        const ROUNDS: usize = 50;
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        for round in 0..ROUNDS {
+            NOTICES_NEWS.wait(Some(Duration::ZERO));
+            f();
+            assert!(NOTICES_NEWS.wait(Some(Duration::ZERO)), "round {round}");
+        }
+    }
+
+    #[test]
+    fn another_list_of_disks_wakes_the_notices() {
+        let disk = Disk {
+            root_id: "id".into(),
+            title: "Stick".into(),
+            device: "usb:1".into(),
+            size: 4096,
+            access: Access::Open,
+            state: DiskState::NoDamageRecorded,
+            not_removed_safely: false,
+            listed: None,
+        };
+        // In the snapshot, but no longer in the registry: as after a close.
+        assert_wakes_the_notices(|| {
+            shown().disks = vec![disk.clone()];
+            on_engine(|_| Ok::<_, AppError>(())).expect("the engine");
+            assert_eq!(shown().disks, []);
+        });
+    }
+
+    #[test]
+    fn a_refusal_wakes_the_notices() {
+        let e = AppError::new(Kind::Unverified, "why").with_liftable(true);
+        assert_wakes_the_notices(|| assert!(refused(&e)));
     }
 
     #[test]
