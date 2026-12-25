@@ -9,9 +9,10 @@ after a dependency change and update this file. Taken 2026-12-19, at upstream 66
 
 **The rule:** a crate that offers only Apache-2.0 does not fit the GPL-2.0-only engine
 ([plan-goal6](agents/plan-goal6.md) section 2). `tools/deny.toml` has the allowed licences, without plain
-`Apache-2.0`; a crate that offers another one beside it passes by that. `scripts/licences.sh` holds the crates
-of both libraries, those for build time too, to that list and fails otherwise, as `cargo deny` does in hosted CI for the workspace. `cargo deny` has one exception, clang-sys (Apache-2.0 only): bindgen
-uses it in a build script of the engine, it is not linked.
+`Apache-2.0`; a crate that offers another one beside it passes by that. `scripts/licences.sh` holds to that list the crates
+of both libraries and the proc macros they use at build time with what those need, and fails otherwise. It does not look at what
+build scripts need; `cargo deny`, in hosted CI, looks at the whole workspace, so at that too. It has one exception, clang-sys
+(Apache-2.0 only): bindgen uses it in a build script of the engine, it is not linked.
 
 ## Our code and the engine
 

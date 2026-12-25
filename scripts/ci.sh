@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Every gate of AGENTS.md section 3 that needs no device, in this container, one after another.
-# At the end it prints the APK's Java libraries and the Java glue's size, and fails if a Kotlin
-# file is in the repository (scripts/licences.sh).
+# At the end it prints the APK's Java libraries and the Java glue's size, and fails if a crate's
+# licence does not fit or a Kotlin file is in the repository (scripts/licences.sh).
 # Each gate's output goes to $LOG_DIR/NAME.log; the first failure stops the run with that gate's
 # exit status and the end of its log. The Android smoke test is not run (it needs the tablet).
 # Cold, the run takes as long as android-check.sh and host-smoke.sh together: run it in the
@@ -55,6 +55,15 @@ for gate in "${GATES[@]}"; do
   fi
   echo "ci: ok: $name ($((SECONDS - start)) s)"
 done
-echo "ci: passed: ${#GATES[@]} gates"
-# For the owner (AGENTS.md section 2): what the APK carries besides our code; fails on a Kotlin file.
-"$ROOT/scripts/licences.sh" | sed -n '/^## Java libraries/,$p' | sed 's/^/ci: /'
+# For the owner (AGENTS.md section 2): what the APK carries besides our code. It fails on a crate whose
+# licence does not fit and on a Kotlin file.
+log=$LOG_DIR/licences.log
+status=0
+"$ROOT/scripts/licences.sh" > "$log" 2>&1 || status=$?
+if [[ "$status" -ne 0 ]]; then
+  tail -n "$TAIL_LINES" "$log" | sed 's/^/  /'
+  echo "ci: FAIL: licences: exit $status (log $log)"
+  exit "$status"
+fi
+sed -n '/^## Java libraries/,$p' "$log" | sed 's/^/ci: /'
+echo "ci: passed: ${#GATES[@]} gates, and the licences"
