@@ -185,6 +185,12 @@ Compare two opens only on an image that was initialised, as `make-test-image.sh`
   `git -C bcachefs-tools status --short` must be empty. Undone with `git -C bcachefs-tools restore .` once a copy
   of its HEAD, formatted the same way (twice: one file changed again on the second pass), was equal in all files.
 
+## A damaged node in the encrypted test image that was not damaged
+- **Seen:** 2026-12-24: the damage test read a file of `clear-key.img` that should have been refused.
+- **Cause:** the test looked for the nodes of a btree by the header of each node. In an encrypted filesystem that part of the header is
+  encrypted, so it found none and damaged nothing. An older check went over the same empty list and passed.
+- **Fix:** `of_btree` in `tools/app/rust/tests/damage.rs` takes the root's place from the superblock, and a mark that is not met fails.
+
 ## A test image that could not be made
 If `scripts/host-smoke.sh` stops while it makes an image, keep the log, report it and run it again: our reader had not begun.
 One such failure alone is no reason to change the test.

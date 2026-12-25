@@ -801,6 +801,116 @@ fn remade(rng: &mut Rng, image: &[u8], node: &Node) -> Case {
     }
 }
 
+/// Where the root of @btree is noted in the superblock @sb, by its entry's place; None if the disk was not
+/// closed.
+fn root_entry(sb: &[u8], btree: Btree) -> Option<usize> {
+    let word = |at: usize| u32::from_le_bytes(sb[at..at + 4].try_into().unwrap());
+    let mut at = size_of::<SbHead>();
+    while at < sb.len() && word(at + 4) != SbFieldType::clean.0 {
+        at += word(at) as usize * size_of::<u64>();
+    }
+    if at >= sb.len() {
+        return None;
+    }
+    let end = at + word(at) as usize * size_of::<u64>();
+    // Entries as in the journal: 16 bits the length in u64s, 8 the btree, 8 the level, 8 the type.
+    at += size_of::<SbFieldClean>();
+    while at < end {
+        let len = u16::from_le_bytes(sb[at..at + 2].try_into().unwrap());
+        if u32::from(sb[at + 4]) == JsetEntryType::btree_root.0 && u32::from(sb[at + 2]) == btree.0
+        {
+            return Some(at);
+        }
+        at += (1 + usize::from(len)) * size_of::<u64>();
+    }
+    None
+}
+
+/// The nodes among @nodes of @btree, one at least. In an encrypted image a node's own header does not tell
+/// its btree without the key; the superblock does, which has the place of the root.
+fn of_btree<'a>(image: &[u8], nodes: &'a [Node], btree: Btree) -> Vec<&'a Node> {
+    // An entry's header, the key, and what a pointer to a node has before its place on the disk.
+    const PLACE: usize = 8 + 40 + 40;
+    let len = size_of_val(Sb::<Unvalidated>::from_bytes(&image[SB_AT..]).unwrap());
+    let sb = &image[SB_AT..][..len];
+    let root = root_entry(sb, btree).map(|at| {
+        let place = &sb[at + PLACE..][..size_of::<u64>()];
+        // 4 bits of flags, then 44 of the sector.
+        let sector = (u64::from_le_bytes(place.try_into().unwrap()) >> 4) & ((1 << 44) - 1);
+        sector as usize * SECTOR
+    });
+    let of = |n: &&Node| n.btree == btree || Some(n.at) == root;
+    let found: Vec<&Node> = nodes.iter().filter(of).collect();
+    assert!(!found.is_empty(), "no node of {:?} read", btree.name());
+    found
+}
+
+/// Nodes of a btree that the engine must find wrong by their checksum, or none.
+#[derive(Clone)]
+struct Marks {
+    btree: &'static str,
+    at: Vec<u64>,
+    patches: Vec<Patch>,
+}
+
+impl Marks {
+    fn none() -> Marks {
+        Marks::by(Btree::extents, Vec::new())
+    }
+
+    /// Those that @patches make wrong, each from the start of a node or of a bset.
+    fn by(btree: Btree, patches: Vec<Patch>) -> Marks {
+        Marks {
+            btree: btree.name().unwrap_or("?"),
+            at: patches.iter().map(|(at, _)| *at).collect(),
+            patches,
+        }
+    }
+
+    /// The checksum alone wrong of each of @nodes, which are of @btree.
+    fn on(image: &[u8], btree: Btree, nodes: &[&Node]) -> Marks {
+        let of = nodes.iter();
+        let patches = of.flat_map(|node| csum_only(image, node).faults.patches);
+        Marks::by(btree, patches.collect())
+    }
+
+    /// [`Marks::on`] all of @btree's nodes.
+    fn all(image: &[u8], nodes: &[Node], btree: Btree) -> Marks {
+        Marks::on(image, btree, &of_btree(image, nodes, btree))
+    }
+
+    fn print(&self, image: &Path) {
+        let image = image.file_name().unwrap().to_str().unwrap();
+        if self.at.is_empty() {
+            println!("damage: {image}: marked: none");
+            return;
+        }
+        println!(
+            "damage: {image}: marked: {}: {} nodes, at {:?}",
+            self.btree,
+            self.at.len(),
+            self.at
+        );
+    }
+
+    /// [`open_own`] with these marks and @more, the marks printed.
+    fn open(&self, image: &Path, more: Vec<Patch>, bad: Vec<u64>) -> Shown {
+        self.print(image);
+        open_own(image, [more, self.patches.clone()].concat(), bad)
+    }
+
+    /// The engine has counted a wrong checksum of a node on @shown, which was opened with these marks;
+    /// without any mark, none.
+    fn assert_met(&self, shown: &Shown) {
+        let known = damage(&shown.root);
+        let met = known
+            .signs(Origin::Found)
+            .any(|sign| *sign == Sign::Error("bset_bad_csum"));
+        let (btree, at) = (self.btree, &self.at);
+        assert_eq!(met, !at.is_empty(), "{btree} at {at:?}: {known:?}");
+    }
+}
+
 /// The checksum of @node's first bset wrong and nothing else: every key is what was written, and
 /// nobody can know.
 fn csum_only(image: &[u8], node: &Node) -> Case {
@@ -826,25 +936,10 @@ fn inode_gone(image: &[u8], nodes: &[Node], inum: u64) -> Vec<Patch> {
 /// @image's superblocks with the root of @from recorded as that of @to, checksums right.
 fn relabelled(image: &[u8], from: Btree, to: Btree) -> Vec<Patch> {
     let relabel = |sb: &mut Vec<u8>| {
-        let word = |at: usize| u32::from_le_bytes(sb[at..at + 4].try_into().unwrap());
-        let mut at = size_of::<SbHead>();
-        while word(at + 4) != SbFieldType::clean.0 {
-            at += word(at) as usize * size_of::<u64>();
-        }
-        let end = at + word(at) as usize * size_of::<u64>();
-        // Entries as in the journal: 16 bits the length in u64s, 8 the btree, 8 the level, 8 the type.
-        at += size_of::<SbFieldClean>();
-        while at < end {
-            let len = u16::from_le_bytes(sb[at..at + 2].try_into().unwrap());
-            if u32::from(sb[at + 4]) == JsetEntryType::btree_root.0
-                && u32::from(sb[at + 2]) == from.0
-            {
-                sb[at + 2] = to.0 as u8;
-                return;
-            }
-            at += (1 + usize::from(len)) * size_of::<u64>();
-        }
-        panic!("no root of {:?} in the superblock", from.name());
+        let Some(at) = root_entry(sb, from) else {
+            panic!("no root of {:?} in the superblock", from.name());
+        };
+        sb[at + 2] = to.0 as u8;
     };
     superblocks_with(image, relabel, |_| ())
 }
@@ -1845,13 +1940,16 @@ fn check_state_follows(small: &[(PathBuf, Vec<u64>)]) {
             assert_eq!(shown.state(), DiskState::DamageFound, "it stays");
             shown.close();
         }
-        for node in nodes.iter().filter(|n| BTREES.contains(&n.btree)) {
-            let case = csum_only(&bytes, node);
-            let shown = Shown::open(image, case.faults);
-            let e = shown.read(&shown.id(FILES[0])).unwrap_err();
-            assert_eq!(e.kind, Kind::Unverified, "{}: {e}", case.what);
-            assert_eq!(shown.state(), DiskState::DamageFound, "{}", case.what);
-            shown.close();
+        for btree in BTREES {
+            for node in of_btree(&bytes, &nodes, btree) {
+                let marks = Marks::on(&bytes, btree, &[node]);
+                let shown = marks.open(image, Vec::new(), Vec::new());
+                let e = shown.read(&shown.id(FILES[0])).unwrap_err();
+                assert_eq!(e.kind, Kind::Unverified, "{}: {e}", marks.btree);
+                assert_eq!(shown.state(), DiskState::DamageFound, "{}", marks.btree);
+                marks.assert_met(&shown);
+                shown.close();
+            }
         }
     }
     assert!(nr_gone > 0 && nr_lost > 0, "{nr_gone} {nr_lost}");
@@ -2091,10 +2189,11 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let state = shown.state();
     println!("damage: missing: a made-up subvolume leaves a sound disk with {state:?}");
     shown.close();
-    let marked = leaves(nodes, Btree::inodes).map(|node| csum_only(bytes, node).faults.patches);
-    let shown = open_own(image, marked.flatten().collect(), Vec::new());
+    let marks = Marks::all(bytes, nodes, Btree::inodes);
+    let shown = marks.open(image, Vec::new(), Vec::new());
     made_up_is_nothing(&shown, "a marked node");
     assert_eq!(list(), []);
+    marks.assert_met(&shown);
     shown.close();
     println!("damage: missing: ok: made-up ids are not listed");
 }
@@ -2131,20 +2230,19 @@ fn check_by_id(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let shown = Shown::open(image, Faults::default());
     let [link, file, folder] = [&LINK[1..], &LINKED[1..], "nested"].map(|path| shown.id(path));
     shown.close();
-    let marked: Vec<Patch> = leaves(nodes, Btree::inodes)
-        .flat_map(|node| csum_only(bytes, node).faults.patches)
-        .collect();
+    let marks = Marks::all(bytes, nodes, Btree::inodes);
     for (id, is_listed) in [(&link, true), (&file, true), (&folder, false)] {
-        let shown = open_own(image, marked.clone(), Vec::new());
+        let shown = marks.open(image, Vec::new(), Vec::new());
         let e = api::open(id.clone(), "r").unwrap_err();
         assert_eq!(e.kind, Kind::Unverified, "{e}");
         let want = is_listed.then_some((What::File, Kind::Unverified, None));
         let list = listed_of(api::snapshot().disks[0].listed);
         assert_eq!(list, Vec::from_iter(want), "{e}");
+        marks.assert_met(&shown);
         shown.close();
     }
     // Listed before, the symlink is in the list as the file it leads to, though that was not asked for.
-    let shown = open_own(image, marked, Vec::new());
+    let shown = marks.open(image, Vec::new(), Vec::new());
     shown.list(&shown.top()).unwrap();
     api::open(link, "r").unwrap_err();
     let list = listed_of(api::snapshot().disks[0].listed);
@@ -2180,11 +2278,6 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         let nodes = nodes(&bytes, reads);
         let tree = image.parent().unwrap().join("tree");
         let [want, hello_want] = [FILE, HELLO].map(|f| std::fs::read(tree.join(f)).unwrap());
-        let marked = |btree: Btree| -> Vec<Patch> {
-            let of = nodes.iter().filter(|n| n.btree == btree);
-            of.flat_map(|n| csum_only(&bytes, n).faults.patches)
-                .collect()
-        };
         let shown = Shown::open(image, Faults::default());
         let [file, hello, link, folder] =
             [FILE, HELLO, &LINK[1..], "nested"].map(|path| shown.id(path));
@@ -2199,26 +2292,30 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         for btree in BTREES {
             check_same_list(
                 image,
-                marked(btree),
+                &Marks::all(&bytes, &nodes, btree),
                 &folder,
                 &[(&file, &want), (&link, &hello_want)],
             );
         }
-        let marked = marked(Btree::inodes);
-        check_switched(image, &marked, &file, &want);
+        let marks = Marks::all(&bytes, &nodes, Btree::inodes);
+        check_switched(image, &marks, &file, &want);
 
         // Damaged, by itself and with the node on the way marked too.
         let gone = extent_gone(&bytes, &nodes, inum);
         let lost = Some(extents_lost(&bytes, &nodes, inum)).filter(|lost| !lost.is_empty());
-        for patches in gone.into_iter().chain(lost) {
-            nr_damaged += 1;
-            for more in [Vec::new(), marked.clone()] {
-                let patches = [patches.clone(), more].concat();
+        let cases: Vec<_> = gone.into_iter().chain(lost).collect();
+        nr_damaged += cases.len();
+        let name = image.file_name().unwrap().to_str().unwrap();
+        let nr = cases.len();
+        println!("damage: unverified too: {name}, an extent gone or lost: counted: {nr} cases");
+        for patches in cases {
+            for marks in [Marks::none(), marks.clone()] {
                 for on in [false, true] {
                     let _option = on.then(UnverifiedToo::on);
-                    let shown = open_own(image, patches.clone(), Vec::new());
+                    let shown = marks.open(image, patches.clone(), Vec::new());
                     let e = shown.read(&file).unwrap_err();
                     assert_eq!(e.kind, Kind::Damaged, "on: {on}: {e}");
+                    marks.assert_met(&shown);
                     if on {
                         assert!(shown.read(&hello).unwrap() == hello_want);
                     }
@@ -2232,32 +2329,35 @@ fn check_unverified_too(small: &[(PathBuf, Vec<u64>)]) {
         let is = |kind| [(What::File, kind, Some(format!("/{FILE}")))];
         // Its data wrong too: no wrong byte, and from then on it is a damaged file.
         let wrong = (data, vec![bytes[data as usize] ^ 1]);
-        let shown = open_own(image, [marked.clone(), vec![wrong]].concat(), Vec::new());
+        let shown = marks.open(image, vec![wrong], Vec::new());
         shown.list(&shown.top()).unwrap();
         let opened = api::open(file.clone(), "r").unwrap();
         assert_eq!(list(), is(Kind::Unverified));
         let e = shown.read(&file).unwrap_err();
         assert_eq!(e.kind, Kind::Damaged, "{e}");
         assert_eq!(list(), is(Kind::Damaged));
+        marks.assert_met(&shown);
         api::release(opened.handle).unwrap();
         shown.close();
 
         // A bad sector in the one file: its read fails, and the other opens and reads as before.
-        let shown = open_own(image, marked.clone(), vec![data]);
+        let shown = marks.open(image, Vec::new(), vec![data]);
         let opened = api::open(hello.clone(), "r").unwrap();
         assert!(api::read(opened.handle, 0, READ_SIZE).unwrap() == hello_want);
         let e = shown.read(&file).unwrap_err();
         assert_eq!(e.kind, Kind::Io, "{e}");
         assert!(damage(&shown.root).has(Origin::Unread));
+        marks.assert_met(&shown);
         assert!(api::read(opened.handle, 0, READ_SIZE).unwrap() == hello_want);
         assert!(shown.read(&hello).unwrap() == hello_want);
         api::release(opened.handle).unwrap();
         shown.close();
 
         // The root of the extents cannot be read, if the disk opens at all: no file without its data.
-        for node in leaves(&nodes, Btree::extents) {
+        for node in of_btree(&bytes, &nodes, Btree::extents) {
+            marks.print(image);
             let faults = Faults {
-                patches: marked.clone(),
+                patches: marks.patches.clone(),
                 bad: vec![node.at as u64],
                 ..Faults::default()
             };
@@ -2305,12 +2405,10 @@ fn check_marked_and_unread(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Pa
         panic!("the small files have less than two leaves of extents");
     };
     let want = std::fs::read(tree.join(FOLDER).join(name)).unwrap();
-    let on_every_way = nodes.iter().filter(|n| n.btree == Btree::subvolumes);
-    let marked: Vec<Patch> = on_every_way
-        .flat_map(|node| csum_only(bytes, node).faults.patches)
-        .collect();
+    // It is on every file's way.
+    let marks = Marks::all(bytes, nodes, Btree::subvolumes);
     let _option = UnverifiedToo::on();
-    let shown = open_own(image, marked, vec![unread.at as u64]);
+    let shown = marks.open(image, Vec::new(), vec![unread.at as u64]);
     let doubt = api::doubt(refused.clone()).unwrap().expect("a doubt");
     assert!(
         doubt.kind == DoubtKind::Unverified && doubt.unchecked,
@@ -2324,6 +2422,7 @@ fn check_marked_and_unread(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Pa
         "{doubt:?}"
     );
     assert!(shown.read(opens).unwrap() == want);
+    marks.assert_met(&shown);
     shown.close();
     println!("damage: marked and unread: ok: only the file with both on its way is refused: {e}");
 }
@@ -2372,26 +2471,23 @@ fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
     let [file, hello] = [FILE, HELLO].map(|path| shown.id(path));
     let inum = shown.inum(FILE);
     shown.close();
-    let marked = |btree: Btree| -> Vec<Patch> {
-        let of = leaves(nodes, btree);
-        of.flat_map(|n| csum_only(bytes, n).faults.patches)
-            .collect()
-    };
     let gone = extent_gone(bytes, nodes, inum).map(|mut patches| {
         // The first byte of each is the checksum's.
         patches.iter_mut().for_each(|(_, made)| made[0] ^= 1);
-        ("an extent gone with a marked node", patches, false)
+        let marks = Marks::by(Btree::extents, patches);
+        ("an extent gone with a marked node", marks, false)
     });
     let has_gone = gone.is_some();
     let flagged = sum_not_kept(bytes, nodes, inum, want.len() as u64);
     let _option = UnverifiedToo::on();
+    let all = |btree| Marks::all(bytes, nodes, btree);
     let cases = [
-        ("nothing marked", Vec::new(), true),
-        ("the names marked", marked(Btree::dirents), true),
-        ("the extents marked", marked(Btree::extents), false),
+        ("nothing marked", Marks::none(), true),
+        ("the names marked", all(Btree::dirents), true),
+        ("the extents marked", all(Btree::extents), false),
     ];
-    for (what, patches, opens) in cases.into_iter().chain(gone) {
-        let shown = open_own(image, [flagged.clone(), patches].concat(), Vec::new());
+    for (what, marks, opens) in cases.into_iter().chain(gone) {
+        let shown = marks.open(image, flagged.clone(), Vec::new());
         shown.list(&shown.top()).unwrap();
         match shown.read(&file) {
             Ok(read) => assert!(opens && read == want, "{what}"),
@@ -2405,6 +2501,7 @@ fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
             assert_eq!(list, [is], "{what}");
         }
         assert!(shown.read(&hello).unwrap() == hello_want, "{what}");
+        marks.assert_met(&shown);
         shown.close();
     }
     println!(
@@ -2412,14 +2509,14 @@ fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
     );
 }
 
-/// @image with @marked, nodes whose checksum alone is wrong: each of @files, an id and what it holds, is
+/// @image with @marks, nodes whose checksum alone is wrong: each of @files, an id and what it holds, is
 /// refused without the option and right with it; the rows, the doubts, the folder @folder asked for as a
 /// file, the list and the counts are the same.
-fn check_same_list(image: &Path, marked: Vec<Patch>, folder: &str, files: &[(&String, &Vec<u8>)]) {
+fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String, &Vec<u8>)]) {
     let [off, on] = [false, true].map(|on| {
         let _option = on.then(UnverifiedToo::on);
         assert_eq!(api::snapshot().unverified_too, on);
-        let shown = open_own(image, marked.clone(), Vec::new());
+        let shown = marks.open(image, Vec::new(), Vec::new());
         let rows = shown.list(&shown.top()).unwrap();
         for (id, want) in files {
             match shown.read(id) {
@@ -2434,6 +2531,7 @@ fn check_same_list(image: &Path, marked: Vec<Patch>, folder: &str, files: &[(&St
         assert_eq!(counts.unverified.met, files.len() as u64);
         assert_eq!(counts.damaged.met, 0);
         let state = shown.state();
+        marks.assert_met(&shown);
         shown.close();
         (rows, e.kind, listed_of(listed), counts, state)
     });
@@ -2442,10 +2540,10 @@ fn check_same_list(image: &Path, marked: Vec<Patch>, folder: &str, files: &[(&St
 
 /// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
 /// this thread and then by another one.
-fn check_switched(image: &Path, marked: &[Patch], id: &str, want: &[u8]) {
+fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     const SWITCHES: usize = 200;
     const OPENS: usize = 20;
-    let shown = open_own(image, marked.to_vec(), Vec::new());
+    let shown = marks.open(image, Vec::new(), Vec::new());
     let open = || api::open(id.to_string(), "r");
     let option = UnverifiedToo::on();
     let handle = open().unwrap().handle;
@@ -2470,6 +2568,7 @@ fn check_switched(image: &Path, marked: &[Patch], id: &str, want: &[u8]) {
     assert_eq!(open().unwrap_err().kind, Kind::Unverified);
     let list = listed_of(api::snapshot().disks[0].listed);
     assert_eq!(list.len(), 1, "{list:?}");
+    marks.assert_met(&shown);
     shown.close();
 }
 
@@ -2728,14 +2827,12 @@ fn check_cut_off(image: &Path, tree: &Path, dir: &Path) {
 fn check_marked_ops(image: &Path, reads: &[u64], id: &str) {
     let bytes = std::fs::read(image).unwrap();
     let nodes = nodes(&bytes, reads);
-    let marked: Vec<Patch> = leaves(&nodes, Btree::logged_ops)
-        .flat_map(|node| csum_only(&bytes, node).faults.patches)
-        .collect();
-    assert!(!marked.is_empty(), "no node of the unfinished operations");
+    let marks = Marks::all(&bytes, &nodes, Btree::logged_ops);
     let _option = UnverifiedToo::on();
-    let shown = open_own(image, marked, Vec::new());
+    let shown = marks.open(image, Vec::new(), Vec::new());
     let e = shown.read(id).unwrap_err();
     assert_eq!(e.kind, Kind::Damaged, "{e}");
+    marks.assert_met(&shown);
     shown.close();
 }
 
