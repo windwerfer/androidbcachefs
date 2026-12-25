@@ -53,7 +53,8 @@ pub struct Doubt {
     /// The first thing found of that kind, for the log.
     pub why: String,
     /// Not all of the way could be checked, whatever @kind is: something on it could not be read, or what
-    /// failed its checks may have lost a part of the data, and the inode has no sum to tell it by.
+    /// failed its checks may have lost a part of the data, which then reads as zeroes, and the inode's sum of
+    /// sectors would not tell it.
     pub unchecked: bool,
 }
 
@@ -83,6 +84,26 @@ impl Doubt {
     }
 }
 
+/// @doubt added to what was @found. Of one kind the first stays; that something is unchecked always does.
+fn add_to(found: &mut Option<Doubt>, doubt: Doubt) {
+    match found {
+        Some(found) if found.kind >= doubt.kind => found.unchecked |= doubt.unchecked,
+        found => {
+            let unchecked = doubt.unchecked || found.as_ref().is_some_and(|d| d.unchecked);
+            *found = Some(Doubt { unchecked, ..doubt });
+        }
+    }
+}
+
+/// What @doubt of the logged operations is to a file: it cannot be verified, never more, as they are no
+/// part of it. What was not read of them stays unchecked.
+fn of_operations(doubt: Doubt) -> Doubt {
+    Doubt {
+        kind: doubt.kind.min(DoubtKind::Unverified),
+        ..doubt
+    }
+}
+
 /// Why a judgement ended early.
 enum Stop {
     /// A node cannot be read: noted, and what is below it cannot be asked.
@@ -109,6 +130,8 @@ struct Extents {
     past_end: Option<u64>,
     /// The engine replaced a key by one that says its data is lost.
     lost: bool,
+    /// Space inside the file is reserved or not written yet: it counts in @sectors and reads as zeroes.
+    unwritten: bool,
     /// The ranges of the reflink btree it points to.
     shared: Vec<Range<u64>>,
 }
@@ -135,8 +158,9 @@ fn half_shifted(state: LoggedOpFinsertState, src: u64, dst: u64) -> bool {
 }
 
 /// What was @found of a file's snapshot, inode and extents, or else speaks against the @whole disk, if the
-/// inode's sector sum cannot be used: data lost with a node or a part of the journal would then read as a hole
-/// and nothing would tell. No doubt comes of the sum alone.
+/// inode's sector sum does not tell that data is lost: it is not kept up, or a part of the file is reserved or
+/// unwritten, which may hide data that was written there later and is lost with a node or a part of the journal.
+/// Either reads as zeroes. No doubt comes of that alone.
 fn without_sum(found: Option<Doubt>, whole: Option<&Doubt>) -> Option<Doubt> {
     let doubt = found.or_else(|| whole.cloned());
     doubt.map(|d| Doubt {
@@ -190,15 +214,8 @@ impl Judge<'_> {
         self.add_doubt(Doubt::new(kind, why));
     }
 
-    /// Of one kind the first stays; that something is unchecked always does.
     fn add_doubt(&mut self, doubt: Doubt) {
-        match &mut self.found {
-            Some(found) if found.kind >= doubt.kind => found.unchecked |= doubt.unchecked,
-            found => {
-                let unchecked = doubt.unchecked || found.as_ref().is_some_and(|d| d.unchecked);
-                *found = Some(Doubt { unchecked, ..doubt });
-            }
-        }
+        add_to(&mut self.found, doubt);
     }
 
     /// Whether a read of the volume failed, ever.
@@ -297,9 +314,11 @@ impl Judge<'_> {
         if extents.lost {
             self.add(DoubtKind::Damaged, "its data is marked as lost");
         }
-        if bi.flag(InodeFlags::i_sectors_dirty) {
+        let no_sum = bi.flag(InodeFlags::i_sectors_dirty);
+        if no_sum || extents.unwritten {
             self.found = without_sum(self.found.take(), self.vol.whole.as_ref());
-        } else if extents.sectors != bi.bi_sectors {
+        }
+        if !no_sum && extents.sectors != bi.bi_sectors {
             self.add(
                 DoubtKind::Damaged,
                 format!(
@@ -334,7 +353,9 @@ impl Judge<'_> {
             if k.is::<Allocation>() {
                 found.sectors += u64::from(k.k.size);
             }
-            if k.k.p.offset > last && !k.extent_is_reservation(self.fs) {
+            let unwritten = k.extent_is_reservation(self.fs);
+            found.unwritten |= unwritten && k.k.start_offset() < last;
+            if k.k.p.offset > last && !unwritten {
                 found.past_end = Some(k.k.p.offset);
             }
             found.lost |= k.is::<LostData>();
@@ -361,18 +382,14 @@ impl Judge<'_> {
         })
     }
 
-    /// What the logged operations say of @inum. In doubt of them the file cannot be verified, never
-    /// more: they are no part of it.
+    /// What the logged operations say of @inum; a doubt of them is [`of_operations`].
     fn cut_off(&mut self, inum: SubvolInum) -> Judged<CutOff> {
         let ops = u64::from(LoggedOpsInum::LOGGED_OPS_INUM_logged_ops.0);
         let (start, end) = (pos(ops, 0), pos(ops, u64::MAX));
         let before = self.found.take();
         let asked = self.nodes(Btree::logged_ops, start, end);
         if let Some(doubt) = std::mem::replace(&mut self.found, before) {
-            self.add_doubt(Doubt {
-                kind: doubt.kind.min(DoubtKind::Unverified),
-                ..doubt
-            });
+            self.add_doubt(of_operations(doubt));
         }
         let mut found = CutOff::default();
         match asked {
@@ -715,6 +732,58 @@ mod tests {
         let [a, b] = ["a", "b"].map(|why| Some(Doubt::new(K::Unverified, why)));
         assert_eq!(Doubt::worst(a.clone(), b.clone()), b);
         assert_eq!(Doubt::worst(b.clone(), a), b);
+    }
+
+    #[test]
+    fn what_is_unchecked_stays_so_whatever_is_found_before_or_after() {
+        use DoubtKind as K;
+        let doubt = |kind, unchecked| Doubt {
+            unchecked,
+            ..Doubt::new(kind, "z")
+        };
+        for (first, then, is) in [
+            (
+                (K::Unread, true),
+                (K::Unverified, false),
+                (K::Unverified, true),
+            ),
+            (
+                (K::Unverified, false),
+                (K::Unread, true),
+                (K::Unverified, true),
+            ),
+            (
+                (K::Unverified, true),
+                (K::Unverified, false),
+                (K::Unverified, true),
+            ),
+            (
+                (K::Unverified, false),
+                (K::Unverified, false),
+                (K::Unverified, false),
+            ),
+            (
+                (K::Unverified, false),
+                (K::Damaged, false),
+                (K::Damaged, false),
+            ),
+        ] {
+            let mut found = None;
+            for (kind, unchecked) in [first, then] {
+                add_to(&mut found, doubt(kind, unchecked));
+            }
+            assert_eq!(found, Some(doubt(is.0, is.1)), "{first:?}, then {then:?}");
+        }
+        for (kind, is) in [
+            (K::Damaged, K::Unverified),
+            (K::Unverified, K::Unverified),
+            (K::Unread, K::Unread),
+        ] {
+            for unchecked in [false, true] {
+                let of = of_operations(doubt(kind, unchecked));
+                assert_eq!(of, doubt(is, unchecked), "{kind:?}");
+            }
+        }
     }
 
     #[test]

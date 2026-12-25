@@ -38,8 +38,9 @@
 //!
 //! With the option "Open unverified files too" (plan-damage D12) a file that only cannot be verified is
 //! given out as it was written, and is in the list as without it; a damaged one, and one with a node on its
-//! way that cannot be read, is refused as before, while a bad sector elsewhere holds back nothing. A handle
-//! keeps the option it was opened with.
+//! way that cannot be read, or an extent that one flipped bit calls not written, is refused as before, while a bad sector elsewhere holds back nothing. A handle
+//! keeps the option it was opened with. The flips in the smoke image are made with the option on too: what
+//! opens and differs is counted and named, as that is what the option allows.
 //!
 //! An entry whose row cannot be made does not hide the others: its folder says that it misses one. A
 //! device gone during a listing gives no list. A symlink to a folder is a way to it: a bad one holds
@@ -116,6 +117,8 @@ use nodes::{
 const CHILD_ENV: &str = "ABFS_DAMAGE_CHILD";
 /// The same, for the child that reads below the app.
 const RAW_ENV: &str = "ABFS_DAMAGE_RAW_CHILD";
+/// The same as [`CHILD_ENV`], with the option "Open unverified files too" on.
+const OPTION_ENV: &str = "ABFS_DAMAGE_OPTION_CHILD";
 /// Set for the child that writes: the image, a copy made for it, and the place in [`CUTS`].
 const WRITER_ENV: &str = "ABFS_DAMAGE_WRITER";
 const CUT_ENV: &str = "ABFS_DAMAGE_CUT";
@@ -813,8 +816,9 @@ fn root_entry(sb: &[u8], btree: Btree) -> Option<usize> {
         return None;
     }
     let end = at + word(at) as usize * size_of::<u64>();
-    // Entries as in the journal: 16 bits the length in u64s, 8 the btree, 8 the level, 8 the type.
-    at += size_of::<SbFieldClean>();
+    // The section's own header, its length and its type, then its fields. Entries as in the journal: 16
+    // bits the length in u64s, 8 the btree, 8 the level, 8 the type.
+    at += size_of::<u64>() + size_of::<SbFieldClean>();
     while at < end {
         let len = u16::from_le_bytes(sb[at..at + 2].try_into().unwrap());
         if u32::from(sb[at + 4]) == JsetEntryType::btree_root.0 && u32::from(sb[at + 2]) == btree.0
@@ -858,7 +862,7 @@ impl Marks {
         Marks::by(Btree::extents, Vec::new())
     }
 
-    /// Those that @patches make wrong, each from the start of a node or of a bset.
+    /// Those that @patches make wrong, each in a bset whose checksum is not made again.
     fn by(btree: Btree, patches: Vec<Patch>) -> Marks {
         Marks {
             btree: btree.name().unwrap_or("?"),
@@ -1198,7 +1202,7 @@ struct Runner {
 }
 
 impl Runner {
-    /// The child @kind, [`CHILD_ENV`] or [`RAW_ENV`], on @image.
+    /// The child @kind, [`CHILD_ENV`], [`OPTION_ENV`] or [`RAW_ENV`], on @image.
     fn start(image: &Path, kind: &str) -> Runner {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .env(kind, image)
@@ -1509,6 +1513,34 @@ fn run(
         start.elapsed().as_secs_f32()
     );
     (tallies, all_silent)
+}
+
+/// @cases run on @image as by [`run`], with the option "Open unverified files too" on. A file that opens and
+/// differs is what the option allows: each case with one is printed with the first of them, and counted.
+fn run_with_option(name: &str, image: &Path, cases: &[Case], total: &mut Total) {
+    let start = Instant::now();
+    let mut runner: Option<Runner> = None;
+    let mut wrong = 0;
+    for case in cases {
+        let (end, note, held, _) = runner
+            .get_or_insert_with(|| Runner::start(image, OPTION_ENV))
+            .run(case, Rule::Damaged);
+        runner = runner.filter(|r| !r.spent);
+        tally(&held, None, &BTreeSet::new(), &mut total.held);
+        *total.ends.entry(end).or_default() += 1;
+        if end == End::WrongFile {
+            wrong += 1;
+            println!(
+                "damage: unverified too: a wrong file: {name}: {}: {note}",
+                case.what
+            );
+        }
+    }
+    println!(
+        "damage: unverified too: {name}: counted: {} cases, {wrong} with a wrong file given out ({:.1} s)",
+        cases.len(),
+        start.elapsed().as_secs_f32()
+    );
 }
 
 /// Files held back for a reason that is made, each kind by itself:
@@ -2460,6 +2492,74 @@ fn sum_not_kept(image: &[u8], nodes: &[Node], inum: u64, size: u64) -> Vec<Patch
     patches
 }
 
+/// The file @id, refused as unverified, says that not all of it could be checked: in the error and in the
+/// list, where it is the only one so far.
+fn assert_unchecked(shown: &Shown, id: &str, what: &str) {
+    let e = shown.read(id).unwrap_err();
+    assert!(e.kind == Kind::Unverified && e.unchecked, "{what}: {e}");
+    let listed = api::snapshot().disks[0].listed.expect("a list");
+    let entries = api::losses(listed.list)
+        .expect("a list that is kept")
+        .entries;
+    let is: Vec<bool> = entries.iter().map(|e| e.unchecked).collect();
+    assert_eq!(is, [true], "{what}");
+}
+
+/// The first extent of the inode @inum says that it is not written yet, the checksum not made again.
+fn unwritten(image: &[u8], nodes: &[Node], inum: u64) -> Patch {
+    /// The place of the type in a key, after its length and its format.
+    const TYPE: usize = 2;
+    /// In the first byte of a pointer.
+    const UNWRITTEN: u8 = 1 << 3;
+    const WORD: usize = size_of::<u64>();
+    for node in leaves(nodes, Btree::extents) {
+        for &bset in &node.bsets {
+            for (at, key) in keys(image, node, bset) {
+                let is_extent = u32::from(image[at.start + TYPE]) == BkeyType::extent.0;
+                if key.p.inode != inum || key.size == 0 || !is_extent {
+                    continue;
+                }
+                let value = usize::from(key.u64s) * WORD - size_of::<Bkey>();
+                let mut entry = at.end - value;
+                while entry < at.end {
+                    // An entry's type is its lowest bit set: a pointer, then the three kinds of checksum.
+                    entry += match image[entry].trailing_zeros() {
+                        0 => return (entry as u64, vec![image[entry] | UNWRITTEN]),
+                        words @ 1..=3 => words as usize * WORD,
+                        other => panic!("an extent's entry of type {other}"),
+                    };
+                }
+            }
+        }
+    }
+    panic!("no extent of inode {inum}");
+}
+
+/// A file of the smoke image of which one flipped bit says that an extent is not written yet, so that it would
+/// read as zeroes, while the sum of its sectors still fits: refused, with the option "Open unverified files
+/// too" as without it. The other file below the same node opens with it.
+fn check_unwritten(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
+    const FILE: &str = "random-1m.bin";
+    const HELLO: &str = "hello.txt";
+    let hello_want = std::fs::read(tree.join(HELLO)).unwrap();
+    let shown = Shown::open(image, Faults::default());
+    let [file, hello] = [FILE, HELLO].map(|path| shown.id(path));
+    let inum = shown.inum(FILE);
+    shown.close();
+    let marks = Marks::by(Btree::extents, vec![unwritten(bytes, nodes, inum)]);
+    for on in [false, true] {
+        let _option = on.then(UnverifiedToo::on);
+        let shown = marks.open(image, Vec::new(), Vec::new());
+        assert_unchecked(&shown, &file, "an extent not written");
+        if on {
+            assert!(shown.read(&hello).unwrap() == hello_want);
+        }
+        marks.assert_met(&shown);
+        shown.close();
+    }
+    println!("damage: an extent flipped to not written: ok: refused, with the option too");
+}
+
 /// A file of the smoke image whose inode says that its sector sum is not kept up, with the option "Open
 /// unverified files too": sound, or with only the names on its way marked, it opens; with the extents
 /// marked it does not, as an extent could be gone with nothing to tell it by.
@@ -2496,6 +2596,7 @@ fn check_sum_not_kept(image: &Path, bytes: &[u8], nodes: &[Node], tree: &Path) {
         let doubt = api::doubt(file.clone()).unwrap();
         assert_eq!(doubt.is_some_and(|d| d.unchecked), !opens, "{what}");
         if !opens {
+            assert_unchecked(&shown, &file, what);
             let list = listed_of(api::snapshot().disks[0].listed);
             let is = (What::File, Kind::Unverified, Some(format!("/{FILE}")));
             assert_eq!(list, [is], "{what}");
@@ -2521,7 +2622,10 @@ fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String,
         for (id, want) in files {
             match shown.read(id) {
                 Ok(read) => assert!(on && read == **want, "{id}, on: {on}"),
-                Err(e) => assert!(!on && e.kind == Kind::Unverified, "{id}, on: {on}: {e}"),
+                Err(e) => {
+                    let is = e.kind == Kind::Unverified && !e.unchecked;
+                    assert!(!on && is, "{id}, on: {on}: {e}");
+                }
             }
             assert_eq!(shown.doubt(id), Some(DoubtKind::Unverified), "{id}");
         }
@@ -2892,6 +2996,11 @@ fn main() -> ExitCode {
         raw_child(Path::new(&image));
         return ExitCode::SUCCESS;
     }
+    if let Some(image) = std::env::var_os(OPTION_ENV) {
+        let _option = UnverifiedToo::on();
+        child(Path::new(&image));
+        return ExitCode::SUCCESS;
+    }
     if let Some(image) = std::env::var_os(CHILD_ENV) {
         child(Path::new(&image));
         return ExitCode::SUCCESS;
@@ -2974,6 +3083,7 @@ fn main() -> ExitCode {
 
     let mut rng = Rng(0);
     let (mut flips, mut sums) = (Total::default(), Total::default());
+    let mut allowed = Total::default();
     let mut fail = false;
     let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
     check_state_follows(&small);
@@ -2986,6 +3096,7 @@ fn main() -> ExitCode {
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
     check_unverified_too(&small);
     check_sum_not_kept(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
+    check_unwritten(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
     for btree in BTREES {
         let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
         assert!(!of.is_empty(), "no node of {:?} read", btree.name());
@@ -3000,11 +3111,23 @@ fn main() -> ExitCode {
             case.faults.patches.extend(history.iter().cloned());
         }
         run(&name, &smoke, Rule::Damaged, &cases, &mut flips);
+        run_with_option(&name, &smoke, &cases, &mut allowed);
         let name = format!("{name}, checksum made again");
         let cases = pick(SMOKE_REMADE, remade);
         let (_, silent) = run(&name, &smoke, Rule::Damaged, &cases, &mut sums);
         fail |= !within_limits(btree, &silent);
     }
+    let unverified = |total: &Total| {
+        let t = total.held[HELD.iter().position(|k| *k == Kind::Unverified).unwrap()];
+        t.wrong + t.failed + t.right + t.unknown
+    };
+    // The same flips with the option and without it.
+    let [off, on] = [&flips, &allowed].map(unverified);
+    assert!(
+        on < off,
+        "held back as unverified: {on} with the option, {off} without"
+    );
+    println!("damage: unverified too: files held back as unverified: {off}, with the option {on}");
     let many_bytes = std::fs::read(&many).unwrap();
     let many_nodes = nodes(&many_bytes, &many_reads);
     check_kinds(
@@ -3088,6 +3211,11 @@ fn main() -> ExitCode {
                 End::FalseAlarm,
                 End::Crash,
             ],
+        ),
+        (
+            "unverified files too",
+            &allowed,
+            &[End::WrongSilent, End::Crash],
         ),
         ("checksum made again", &sums, &[End::Crash]),
     ] {
