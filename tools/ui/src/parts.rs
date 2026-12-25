@@ -2,8 +2,8 @@
 //! What several screens are made of. Marks and icons are painted, as a device's font may lack them.
 
 use egui::{
-    Align, AsIdSalt, Button, Color32, Frame, Label, Layout, Pos2, Rect, Response, RichText, Role,
-    Sense, Shape, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    Align, AsIdSalt, Button, Checkbox, Color32, Frame, Label, Layout, Pos2, Rect, Response,
+    RichText, Role, Sense, Shape, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 
 use crate::look::{self, GAP, TOUCH};
@@ -60,13 +60,28 @@ pub(crate) fn button_if(ui: &mut Ui, enabled: bool, key: impl AsIdSalt, text: &s
             ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, Button::new(text).wrap()));
         row.inner
     });
-    let button = scope.inner;
-    let near = button.rect.expand(ui.style().interaction.interact_radius);
+    enabled && pressed(ui, &scope.inner)
+}
+
+/// Whether @control was pressed, and is still where the pointer is.
+fn pressed(ui: &Ui, control: &Response) -> bool {
+    let near = control.rect.expand(ui.style().interaction.interact_radius);
     // Without a pointer it was pressed by a key.
-    let is_there = button
+    let is_there = control
         .interact_pointer_pos()
         .is_none_or(|at| near.contains(at));
-    enabled && button.clicked() && is_there
+    control.clicked() && is_there
+}
+
+/// A box that shows @on; whether it was pressed. The app changes what it stands for: until it did, the
+/// box shows what is. @key as of a [`button`].
+pub(crate) fn check_box(ui: &mut Ui, key: impl AsIdSalt, on: bool, text: &str) -> bool {
+    let id = ui.scope_id().with(key);
+    let scope = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
+        let mut shown = on;
+        ui.add(Checkbox::new(&mut shown, text))
+    });
+    pressed(ui, &scope.inner)
 }
 
 /// @line behind the mark of its weight.

@@ -27,6 +27,7 @@ use abfs_ui::{Action, look, texts};
 
 use crate::api;
 use crate::losses::Part;
+use crate::rescue::Choice;
 use crate::screen::Screen;
 use crate::state::Snapshot;
 use input::Finger;
@@ -306,8 +307,15 @@ impl Canvas {
 fn for_java(action: Action, snapshot: &Snapshot) -> Option<[String; 3]> {
     match action {
         Action::OpenFiles(root) => {
-            let disk = snapshot.disks.iter().find(|disk| disk.root_id == root);
-            let name = disk.map_or_else(|| root.clone(), |disk| one_line(&disk.title));
+            let name = snapshot.disks.iter().find_map(|disk| {
+                let title = one_line(&disk.title);
+                if disk.root_id == root {
+                    return Some(title);
+                }
+                let is_rescue = Choice::default().root_id(&disk.root_id) == root;
+                is_rescue.then(|| texts::rescue_of(&title))
+            });
+            let name = name.unwrap_or_else(|| root.clone());
             Some(["files".into(), texts::open_yourself(&name), root])
         }
         Action::Share(form) => {
@@ -320,6 +328,9 @@ fn for_java(action: Action, snapshot: &Snapshot) -> Option<[String; 3]> {
         Action::Read(_)
         | Action::SetUnverifiedToo(_)
         | Action::SetAppearance(_)
+        | Action::StartRescue { .. }
+        | Action::RescueAll { .. }
+        | Action::EndRescue(_)
         | Action::CloseWarning => None,
     }
 }

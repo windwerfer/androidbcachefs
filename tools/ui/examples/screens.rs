@@ -30,8 +30,10 @@ fn main() -> std::io::Result<()> {
         std::process::exit(2);
     };
     let states = samples::states();
-    let damaged = states.iter().find(|(name, _)| *name == "damage-found");
-    let damaged = damaged.map(|(_, shown)| shown.clone()).unwrap_or_default();
+    let [damaged, rescue, rescue_on] = ["damage-found", "rescue-offered", "rescue-on"].map(|of| {
+        let state = states.iter().find(|(name, _)| *name == of);
+        state.map(|(_, shown)| shown.clone()).unwrap_or_default()
+    });
     let first = Way::Press(&[]);
     let states: Vec<Screen> = states
         .into_iter()
@@ -39,7 +41,7 @@ fn main() -> std::io::Result<()> {
         .collect();
     let list = samples::with_list(damaged.clone(), 0, 120);
     // One of each kind, for the other looks and sizes.
-    let each: [Screen; 7] = [
+    let each: [Screen; 11] = [
         ("damaged-disk", damaged.clone(), first),
         ("list", list, Way::Press(&[texts::SHOW_LIST])),
         ("settings", damaged.clone(), Way::Press(&[texts::SETTINGS])),
@@ -55,6 +57,18 @@ fn main() -> std::io::Result<()> {
         ),
         ("warning", damaged.clone(), Way::Warn(Warning::Unverified)),
         ("warning-unchecked", damaged, Way::Warn(Warning::Unchecked)),
+        (
+            "warning-unchecked-rescue",
+            rescue.clone(),
+            Way::Warn(Warning::Unchecked),
+        ),
+        (
+            "warning-damaged",
+            rescue.clone(),
+            Way::Warn(Warning::Damaged),
+        ),
+        ("warning-rescue", rescue, Way::Press(&[texts::RESCUE])),
+        ("rescue-on", rescue_on, first),
     ];
     for (of, screens, size, theme, text_scale) in [
         ("phone-light", &states[..], PHONE, Theme::Light, 1.0),
@@ -82,7 +96,7 @@ fn picture(shown: &Shown, way: Way, size: Vec2, theme: Theme) -> Vec<u8> {
     let mut device = Device::new(font, size, DENSITY, theme);
     let mut screens = Screens::default();
     if let Way::Warn(which) = way {
-        screens.warn_unverified(which);
+        screens.warn(which);
     }
     let mut draw = |ctx: &Context, input: RawInput| {
         let (output, action) = screens.frame(ctx, input, shown);

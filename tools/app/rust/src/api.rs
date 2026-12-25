@@ -54,6 +54,7 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     refused: Refusals {
         unverified: 0,
         unchecked: 0,
+        damaged: 0,
     },
     rescues: Vec::new(),
 });

@@ -2,6 +2,7 @@
 //! From a [`Snapshot`] to the screens of tools/ui: what they show, in the words of `state`. Makes no call
 //! of the engine; nothing is locked while it draws.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use abfs_android_glue::one_line;
@@ -10,6 +11,7 @@ use abfs_ui::egui::{Context, FullOutput, RawInput};
 use abfs_ui::{Action, Line, PAGE, Screens, Shown, Warning, Weight, texts};
 
 use crate::losses::{Entry, Listed, Part, What};
+use crate::rescue::{Offer, Rescue};
 use crate::state::{Access, Disk, DiskState, Refusals, Snapshot};
 use crate::{api, report};
 
@@ -48,6 +50,8 @@ pub struct Screen {
     versions: Vec<String>,
     /// The page of a list that is open.
     page: Option<Page>,
+    /// The opens of disks whose rescue is to show all files, also when it is ended and begun again.
+    all: BTreeSet<u64>,
 }
 
 impl Default for Screen {
@@ -58,15 +62,24 @@ impl Default for Screen {
             open: Vec::new(),
             versions: report::versions(),
             page: None,
+            all: BTreeSet::new(),
         }
     }
 }
 
 impl Screen {
+    /// The rescue of the disk whose open has the number @open, as the user wants it.
+    fn rescue_of(&self, open: u64) -> Rescue {
+        Rescue {
+            all: self.all.contains(&open),
+            ..Rescue::default()
+        }
+    }
+
     /// The warning about a file that cannot be verified, until the user answers it; @unchecked as
     /// the file's refusal has it ([`crate::error::AppError::unchecked`]).
     pub fn warn_unverified(&mut self, unchecked: bool) {
-        self.screens.warn_unverified(if unchecked {
+        self.screens.warn(if unchecked {
             Warning::Unchecked
         } else {
             Warning::Unverified
@@ -104,6 +117,9 @@ impl Screen {
         }
         if now.unchecked > told.unchecked {
             self.warn_unverified(true);
+        }
+        if now.damaged > told.damaged {
+            self.screens.warn(Warning::Damaged);
         }
     }
 
@@ -147,7 +163,7 @@ impl Screen {
             again_in,
             disks: disks
                 .iter()
-                .map(|disk| shown_disk(disk, snapshot.stopped.is_some()))
+                .map(|disk| shown_disk(disk, snapshot))
                 .collect(),
             unverified_too: snapshot.settings.unverified_too,
             unsaved: snapshot.unsaved,
@@ -156,12 +172,31 @@ impl Screen {
             versions: self.versions.clone(),
         };
         let (output, action) = self.screens.frame(ctx, input, &shown);
-        match action {
-            Some(Action::SetUnverifiedToo(on)) => api::set_unverified_too(on),
-            Some(Action::SetAppearance(appearance)) => api::set_appearance(appearance),
+        match &action {
+            Some(Action::StartRescue { open, root }) => {
+                if api::set_rescue(*open, Some(self.rescue_of(*open))) {
+                    let files = Action::OpenFiles(root.clone());
+                    return (output, Some(files));
+                }
+                self.screens.not_rescued(*open);
+            }
+            // If the disk went meanwhile, so did its rescue: the next frame shows that.
+            Some(Action::RescueAll { open, all }) => {
+                if *all {
+                    self.all.insert(*open);
+                } else {
+                    self.all.remove(open);
+                }
+                api::set_rescue(*open, Some(self.rescue_of(*open)));
+            }
+            Some(Action::EndRescue(open)) => {
+                api::set_rescue(*open, None);
+            }
+            Some(Action::SetUnverifiedToo(on)) => api::set_unverified_too(*on),
+            Some(Action::SetAppearance(appearance)) => api::set_appearance(*appearance),
             Some(Action::Read(form)) => {
-                let text = api::report_to_share(form.into());
-                self.screens.read(form, text.into());
+                let text = api::report_to_share((*form).into());
+                self.screens.read(*form, text.into());
             }
             Some(
                 Action::OpenFiles(_)
@@ -250,8 +285,13 @@ fn place(disk: &Disk) -> String {
     one_line(&texts::place(&disk.root_id, &disk.device))
 }
 
-/// @disk for the screen; @stopped: no call to the engine can open it any more.
-fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
+/// @disk, one of @snapshot, for the screen.
+fn shown_disk(disk: &Disk, snapshot: &Snapshot) -> abfs_ui::Disk {
+    let stopped = snapshot.stopped.is_some();
+    // Once the engine stopped nothing can be read; an earlier state of a disk has the id of the open one.
+    let is_read = disk.access == Access::Open && !stopped;
+    let mut offers = snapshot.rescues.iter();
+    let offer = offers.find(|offer| is_read && offer.root_id == disk.root_id);
     let state = disk.state_text().map(|text| Line {
         weight: weight(disk.known()),
         text,
@@ -268,8 +308,18 @@ fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
         access: one_line(&disk.access_text(stopped)),
         lines: state.into_iter().chain(note).collect(),
         counts: listed.map(|l| l.counts.parts()).unwrap_or_default(),
-        root: (disk.access == Access::Open && !stopped).then(|| disk.root_id.clone()),
+        root: is_read.then(|| disk.root_id.clone()),
         list: listed.map(|l| l.list),
+        rescue: offer.map(shown_rescue),
+    }
+}
+
+fn shown_rescue(offer: &Offer) -> abfs_ui::Rescue {
+    let choice = offer.on.unwrap_or_default().choice;
+    abfs_ui::Rescue {
+        open: offer.open,
+        root: choice.root_id(&offer.root_id),
+        on: offer.on.map(|on| on.all),
     }
 }
 

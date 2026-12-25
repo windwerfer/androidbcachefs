@@ -57,7 +57,7 @@ small file in the app's own directory. If drawing fails, `MainActivity` shows th
 - **Document ids are stable** (`UUID:subvol:inum`), so another app's saved location survives a replug. Open
   files are bound to one plug-in and fail for good after the stick is pulled.
 - **Damaged files are only in a place of their own** (`rescue.rs`), a second root with other ids and names that say so, on for
-  one plug-in and only on request. The normal root never gives them out.
+  one plug-in and only on request, by a button at the disk with a warning before it. The normal root never gives them out.
 
 ## Siblings
 

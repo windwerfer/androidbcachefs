@@ -5,6 +5,19 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d8 (the screens of the rescue)
+
+- **The warning before the rescue is the one there was:** the same screen, the same second before its button can be pressed, the same Cancel. It
+  is no warning about a file, so closing it does not silence those, and none of them takes its place: a refusal waits behind the line on the first screen.
+- **A refused file leads to the disks that can be rescued, not to its own:** the screens do not know which file or disk was refused (G40). With one
+  such disk there is one button, with several each has the disk's name.
+- **A damaged file brings a warning of its own** ("This file is damaged or could not be read."), once like the others, only if the rescue place
+  gives something of it: not for a disk that is gone, a device that does not answer or a missing key (`AppError::rescuable`).
+- **The card says where the files are as long as the rescue is on,** so that it is there also if no app could be opened. Java is not asked for more.
+- **"Show all files" stays for this open of the disk,** also when the rescue is ended and begun again; another open begins without it.
+- **If the disk goes while the warning is open,** the warning stays and says so, with Close alone. The same disk plugged in again is another open:
+  its button is beside it.
+
 ## 2026-12-25: taken by session report-page (the report on a page, the advice on a damaged disk)
 
 - **The advice is a sentence of its own** (`texts::COPY_FIRST`), put behind the damage of every disk but one that cannot be opened: there
@@ -19,6 +32,7 @@ moved unchanged.
 - **The text goes with the press** (`Action::ShareText`), so that what is shared can only be what is shown.
 - **No "Refresh":** Back and "Read the report" make a new one.
 - **"Share the report" stays in the settings** beside the new button: the decision says that the report can be read first, not that it must.
+
 ## 2026-12-25: taken by session damage-d8 (the rescue place)
 
 - **The id says how a file is rescued and as what it was named** (`UUID:zeroes:incomplete:subvol:inum`), five parts where a normal id has three: so

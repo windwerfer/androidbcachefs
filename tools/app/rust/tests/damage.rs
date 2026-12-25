@@ -96,7 +96,7 @@ use abfs_fs_read::{
     Damage, DoubtKind, Kind as Ino, NamedSource, Origin, Sign, State, SubvolInum, Volume,
 };
 use abfs_ui::egui::{Context, RawInput, Theme, vec2};
-use abfs_ui::texts;
+use abfs_ui::{Action, texts};
 use abfs_ui_sim::Device;
 use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::{BkeyI, spos};
@@ -2855,6 +2855,81 @@ impl Shown {
     }
 }
 
+/// The app's screen from when this was made on: it knows nothing of what was refused before.
+struct ByHand {
+    screen: Screen,
+    device: Device,
+    before: Refusals,
+}
+
+impl ByHand {
+    fn new() -> ByHand {
+        let font = epaint_default_fonts::UBUNTU_LIGHT;
+        ByHand {
+            screen: Screen::default(),
+            device: Device::new(font, vec2(400.0, 20_000.0), 1.0, Theme::Light),
+            before: api::snapshot().refused,
+        }
+    }
+
+    /// The texts on it.
+    fn text(&mut self) -> String {
+        self.press(&[]).1
+    }
+
+    /// Each of @names pressed, after it was there for more than a second: what the last one asked for, and
+    /// the texts then.
+    fn press(&mut self, names: &[&str]) -> (Vec<Action>, String) {
+        let (screen, before) = (&mut self.screen, self.before);
+        let mut draw = |ctx: &Context, input: RawInput| {
+            let snapshot = Snapshot {
+                refused: refused_since(before),
+                ..api::snapshot()
+            };
+            screen.frame(ctx, input, 1.0, &snapshot, |_, _, _| None)
+        };
+        let mut asked = Vec::new();
+        for name in names {
+            self.device.wait(1.1, &mut draw);
+            asked = self.device.press(name, &mut draw);
+        }
+        (asked, self.device.settle(&mut draw).text())
+    }
+}
+
+/// The user's way to the rescue of @image, damaged by @patches, from the refusal of its file @file.
+fn check_rescue_by_hand(image: &Path, patches: Vec<Patch>, file: &str) {
+    let shown = open_own(image, patches, Vec::new());
+    shown.list(&shown.top()).unwrap();
+    let mut app = ByHand::new();
+    assert!(!app.text().contains(texts::NOT_WHOLE_IS));
+    let e = shown.read(file).unwrap_err();
+    assert!(e.rescuable && e.msg.ends_with(texts::APP_TELLS_MORE), "{e}");
+    let text = app.text();
+    assert!(text.contains(texts::NOT_WHOLE_RESCUE), "{text}");
+    let on = || api::snapshot().rescues[0].on;
+    let (_, text) = app.press(&[texts::RESCUE]);
+    assert!(text.contains(texts::RESCUE_IS) && on().is_none(), "{text}");
+    let root = format!("{}:zeroes", shown.root);
+    let files = [Action::OpenFiles(root.clone())];
+    assert_eq!(app.press(&[texts::SHOW_RESCUED]).0, files);
+    assert_eq!(on(), Some(Rescue::default()));
+    assert!(roots().contains(&root));
+    // The choice stays when the rescue is ended and begun again.
+    let all = Some(Rescue {
+        all: true,
+        ..Rescue::default()
+    });
+    app.press(&[texts::ALL_FILES]);
+    assert_eq!(on(), all);
+    app.press(&[texts::END_RESCUE]);
+    assert_eq!(on(), None);
+    let again = [texts::RESCUE, texts::SHOW_RESCUED];
+    assert_eq!(app.press(&again).0, files);
+    assert_eq!(on(), all);
+    shown.close();
+}
+
 /// The ids of all roots.
 fn roots() -> Vec<String> {
     let rows = api::roots(Some(vec!["root_id".into()])).unwrap().rows;
@@ -2911,6 +2986,7 @@ fn check_rescue(small: &[(PathBuf, Vec<u64>)]) {
         marks.assert_met(&shown);
         shown.close();
 
+        check_rescue_by_hand(image, wrong.clone(), &file);
         check_rescue_unplugged(image, wrong, &file, ON);
     }
     println!("damage: rescue: ok: {} images", small.len());
@@ -3285,16 +3361,22 @@ fn check_same_list(image: &Path, marks: &Marks, folder: &str, files: &[(&String,
     assert_eq!(off, on);
 }
 
+/// What was refused since @before.
+fn refused_since(before: Refusals) -> Refusals {
+    let after = api::snapshot().refused;
+    Refusals {
+        unverified: after.unverified - before.unverified,
+        unchecked: after.unchecked - before.unchecked,
+        damaged: after.damaged - before.damaged,
+    }
+}
+
 /// The buttons on the app's screen after what @refused has made it refuse: those of its warning.
 fn warned(refused: impl FnOnce()) -> Vec<String> {
     let before = api::snapshot().refused;
     refused();
-    let after = api::snapshot().refused;
     let snapshot = Snapshot {
-        refused: Refusals {
-            unverified: after.unverified - before.unverified,
-            unchecked: after.unchecked - before.unchecked,
-        },
+        refused: refused_since(before),
         ..Snapshot::default()
     };
     let font = epaint_default_fonts::UBUNTU_LIGHT;

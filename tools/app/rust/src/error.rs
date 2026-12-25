@@ -53,6 +53,8 @@ pub struct AppError {
     pub unchecked: bool,
     /// It is the refusal of a file that the option would have opened. For Rust only, as @cause.
     pub liftable: bool,
+    /// It is the failure of a file of which the rescue place gives what can be had. For Rust only, as @cause.
+    pub rescuable: bool,
     pub msg: String,
     /// @msg without the names of files and the text of a panic, if it has some.
     unnamed: Option<String>,
@@ -69,6 +71,7 @@ impl AppError {
             },
             unchecked: kind == Kind::Unread,
             liftable: false,
+            rescuable: false,
             msg: msg.into(),
             unnamed: None,
         }
@@ -114,6 +117,16 @@ impl AppError {
     /// The same refusal, with @liftable for whether the option would have opened the file.
     pub fn with_liftable(self, liftable: bool) -> AppError {
         AppError { liftable, ..self }
+    }
+
+    /// The same failure of a file; @elsewhere: the rescue place reads it in another way. It gives something
+    /// of it if that is damaged or behind a bad place, not if its disk is gone or locked.
+    pub fn with_rescuable(self, elsewhere: bool) -> AppError {
+        let lost = matches!(self.kind, Kind::Damaged | Kind::Unread) || self.cause == Cause::Medium;
+        AppError {
+            rescuable: elsewhere && lost,
+            ..self
+        }
     }
 
     /// What it was, without the names of files.
@@ -269,6 +282,31 @@ mod tests {
         }
         let gone = AppError::new(Kind::Io, "failed").gone();
         assert_eq!((gone.kind, gone.cause), (Kind::Gone, Cause::Gone));
+    }
+
+    #[test]
+    fn only_a_file_with_something_lost_is_one_for_the_rescue() {
+        let medium = AppError {
+            cause: Cause::Medium,
+            ..AppError::new(Kind::Io, "a bad place")
+        };
+        let of = |kind| AppError::new(kind, "why");
+        for (e, is) in [
+            (of(Kind::Damaged), true),
+            (of(Kind::Unread), true),
+            (medium.clone(), true),
+            (of(Kind::Io), false),
+            (of(Kind::Unverified), false),
+            (of(Kind::Timeout), false),
+            (of(Kind::KeyNeeded), false),
+            (of(Kind::Gone), false),
+            (of(Kind::Damaged).gone(), false),
+            (medium.with_rescuable(true).gone(), false),
+        ] {
+            assert!(!e.rescuable, "{e}");
+            assert_eq!(e.clone().with_rescuable(true).rescuable, is, "{e}");
+            assert!(!e.with_rescuable(false).rescuable);
+        }
     }
 
     #[test]

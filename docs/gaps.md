@@ -478,8 +478,7 @@ Withdrawn: it concerned tooling outside this repository.
   - an answer in a known time: a call of 128 KiB can take up to 256 single reads on the one engine thread, each of a bad
     sector two tries of the device; the seconds are not measured, and other calls wait;
   - what one bad transfer of a btree node hid, until the volume is closed and opened again.
-- **What the rescue place does not show** (plan-damage D8, `api::set_rescue`): it is on only by a Rust call until the screens have its button
-  (G40). It has every folder, as nobody knows which have damaged files. Damage in a file's data is known only once some app has read the
+- **What the rescue place does not show** (plan-damage D8, `api::set_rescue`): it has every folder, as nobody knows which have damaged files. Damage in a file's data is known only once some app has read the
   file, so without "all files" a damaged file that nobody tried is missing from it. A folder open in another app is not listed again when a
   further file is found damaged, only when the disk as a whole is known to be worse or the switch changes. A bad sector told only as EIO, as of an image file,
   is an error there too. A file's name says what was known at the listing: one called whole or unverified whose read fails is `incomplete`
@@ -521,8 +520,10 @@ Withdrawn: it concerned tooling outside this repository.
   plan-damage D9. A file that is open from before the option has to be opened again; the other app gets only an error number for a
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
   that replaces the screens if they cannot be drawn has neither the warning nor the settings.
-- **The rescue place has no button** (plan-damage D8; `api::set_rescue`, the snapshot's `rescues`): the button at a damaged disk, the
-  warning before it with the guard of the other one, and the way there from the warning about unchecked files and from the refusal of a damaged one.
+- **The rescue of damaged files on our screens** (plan-damage D8), never seen on a device: whether the Files app opens at the place, and
+  whether it has it in its side menu at once after the press. The warnings about a refused file do not say which file or disk it is, so with several
+  disks that can be rescued there is a button for each. "Show all files" is kept for one open of the disk, until Android ends the process or our
+  screen is made anew.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
   ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified
   files stays on only if it ends before the old file is removed, the first thing done after the press.

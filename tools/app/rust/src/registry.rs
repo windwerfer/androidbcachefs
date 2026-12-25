@@ -1427,10 +1427,11 @@ impl Registry {
                 size,
             ))
         });
+        let elsewhere = asked.is_some() && named != Some(Named::Incomplete);
         if let Some((list, file, path, doubted)) = asked {
             self.doubted(list, file, path, opened.as_ref().err().unwrap_or(&doubted));
         }
-        let (opened, rescued, size) = opened?;
+        let (opened, rescued, size) = opened.map_err(|e| e.with_rescuable(elsewhere))?;
         self.last_handle += 1;
         let handle = self.last_handle;
         self.handles.insert(handle, opened);
@@ -1492,7 +1493,9 @@ impl Registry {
             let loss = Loss::new(What::File, h.file, h.path, e);
             lists_of(&self.lists).add(h.list, loss);
         }
+        let elsewhere = h.named != Some(Named::Incomplete);
         read.map(|(buf, _)| buf)
+            .map_err(|e| e.with_rescuable(elsewhere))
     }
 
     /// The volume that @handle, which is @h, was opened on, if it is still open.

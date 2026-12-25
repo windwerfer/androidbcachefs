@@ -18,8 +18,9 @@ use std::sync::Arc;
 pub use egui;
 use egui::{CentralPanel, Context, FullOutput, Panel, RawInput, ScrollArea, Ui};
 
-pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Shown, Warning, Weight};
+pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Rescue, Shown, Warning, Weight};
 use report::Report;
+use warning::Answer;
 
 /// The most entries of a [`List`] on one page of it.
 pub const PAGE: usize = 50;
@@ -58,17 +59,26 @@ pub struct Screens {
 }
 
 impl Screens {
-    /// The warning @which about a file that cannot be verified over any screen, until one of its
-    /// buttons is pressed. The one that allows such files takes the place of the other, never the
-    /// other way round: it has something to decide. Once the user has closed one, only a line on
-    /// the first screen leads to it, until [`Self::resumed`] or [`Self::disk_opened`]: another app
-    /// may try such files again and again.
-    pub fn warn_unverified(&mut self, which: Warning) {
-        if self.quiet {
-            self.keep(which);
-        } else if self.warning != Some(which) && self.warning != Some(Warning::Unverified) {
-            self.show(which);
+    /// The warning @which about a file that did not open over any screen, until one of its buttons is
+    /// pressed. The one that allows such files takes the place of another, never the other way round:
+    /// it has something to decide. None takes that of the one before a rescue, which the user has
+    /// asked for: it waits. Once the user has closed one, only a line on the first screen leads to it,
+    /// until [`Self::resumed`] or [`Self::disk_opened`]: another app may try such files again and
+    /// again.
+    pub fn warn(&mut self, which: Warning) {
+        match self.warning {
+            _ if self.quiet => self.keep(which),
+            Some(Warning::Rescue(_)) => self.keep(which),
+            None => self.show(which),
+            Some(now) if now != which && which == Warning::Unverified => self.show(which),
+            Some(_) => {}
         }
+    }
+
+    /// The disk of [`Action::StartRescue`] could not have it any more: its warning again, which says so
+    /// once the disk is gone from [`Shown::disks`].
+    pub fn not_rescued(&mut self, open: u64) {
+        self.show(Warning::Rescue(open));
     }
 
     fn show(&mut self, which: Warning) {
@@ -89,8 +99,11 @@ impl Screens {
         let Some(which) = self.warning.take() else {
             return false;
         };
-        self.quiet = true;
-        self.keep(which);
+        // The one before a rescue has its button beside the disk.
+        if !matches!(which, Warning::Rescue(_)) {
+            self.quiet = true;
+            self.keep(which);
+        }
         true
     }
 
@@ -190,22 +203,38 @@ impl Screens {
         (output, action)
     }
 
+    /// The warning that is shown was answered: what is left for the app to do.
+    fn answered(&mut self, answer: Answer) -> Option<Action> {
+        let action = match answer {
+            Answer::Rescue(open) => {
+                self.close();
+                self.show(Warning::Rescue(open));
+                return None;
+            }
+            Answer::Do(action) => action,
+        };
+        if action == Action::CloseWarning {
+            self.close();
+            return Some(action);
+        }
+        self.warning = None;
+        let is_rescue = !matches!(action, Action::SetUnverifiedToo(_));
+        if is_rescue && self.later != Some(Warning::Unverified) {
+            // What waits leads to the rescue, and the user is there.
+            self.later = None;
+        }
+        Some(action)
+    }
+
     fn draw(&mut self, ui: &mut Ui, shown: &Shown) -> Option<Action> {
         if let Some(which) = self.warning {
             let number = self.warnings;
             let now = ui.input(|i| i.time);
             let since = *self.since.get_or_insert(now);
-            let action = page(ui, ("warning", number), |ui| {
-                warning::draw(ui, which, number, now - since)
+            let answer = page(ui, ("warning", number), |ui| {
+                warning::draw(ui, shown, which, number, now - since)
             });
-            match action {
-                Some(Action::CloseWarning) => {
-                    self.close();
-                }
-                Some(_) => self.warning = None,
-                None => {}
-            }
-            return action;
+            return self.answered(answer?);
         }
         if shown.unverified_too && self.later == Some(Warning::Unverified) {
             // Nothing is left to allow.
@@ -234,7 +263,7 @@ impl Screens {
                         self.show(which);
                         None
                     }
-                    status::Pressed::Files(root) => Some(Action::OpenFiles(root)),
+                    status::Pressed::Do(action) => Some(action),
                     status::Pressed::List(list) => {
                         self.open(Page::List(list, 0));
                         None

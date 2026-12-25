@@ -330,7 +330,7 @@ fn the_text_is_as_large_as_the_system_has_it() {
     let cancel = |text_scale| {
         let mut seen = Seen::new("no-disk");
         seen.shown.text_scale = text_scale;
-        seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+        seen.screens.warn(abfs_ui::Warning::Unverified);
         seen.place(texts::CANCEL)
     };
     let (usual, large) = (cancel(1.0), cancel(1.5));
@@ -733,6 +733,8 @@ fn java_gets_what_it_needs_for_each_action() {
     let open = |root: &str| for_java(Action::OpenFiles(root.into()), &snapshot).expect("for Java");
     let otherwise = texts::open_yourself("a\u{fffd}b");
     assert_eq!(open("id")[1], otherwise, "no control character");
+    let rescue = texts::open_yourself("Rescue: a\u{fffd}b");
+    assert_eq!(open("id:zeroes"), ["files", &rescue, "id:zeroes"]);
     let gone = texts::open_yourself("other");
     assert_eq!(open("other"), ["files", &gone, "other"]);
     for (form, title) in [
@@ -751,6 +753,12 @@ fn java_gets_what_it_needs_for_each_action() {
     for own in [
         Action::Read(Form::Full),
         Action::CloseWarning,
+        Action::StartRescue {
+            open: 1,
+            root: "id:zeroes".into(),
+        },
+        Action::RescueAll { open: 1, all: true },
+        Action::EndRescue(1),
         Action::SetUnverifiedToo(true),
         Action::SetAppearance(abfs_ui::egui::ThemePreference::Dark),
     ] {
@@ -773,7 +781,7 @@ fn a_file_refused_while_the_screen_rests_brings_the_warning() {
 /// Where the warning has the button that allows such files.
 fn open_anyway() -> Pos2 {
     let mut seen = Seen::new("no-disk");
-    seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+    seen.screens.warn(abfs_ui::Warning::Unverified);
     seen.place(texts::OPEN_ANYWAY).center()
 }
 
@@ -814,7 +822,7 @@ fn a_tap_right_after_the_warning_came_does_not_answer_it() {
 #[test]
 fn touches_that_waited_for_a_new_context_do_not_answer_a_warning_that_comes_with_it() {
     let mut seen = Seen::new("no-disk");
-    seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+    seen.screens.warn(abfs_ui::Warning::Unverified);
     let cancel = seen.place(texts::CANCEL).center();
     let mut test = Test::new();
     test.settle();

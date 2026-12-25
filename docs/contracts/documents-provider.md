@@ -80,8 +80,8 @@ use with the USB OTG MVP (roadmap goal 5).
   byte. Its message starts with why: `Damaged` (something of the file is missing or wrong),
   `Unverified` (it looks whole, but metadata on the way to it failed its checksum and has no good
   copy) or `Unread` (that metadata could not be read; the disk may be sound). If the option below
-  would open the file, or a loss in it could not be noticed, that of `Unverified` ends with the name of our app, which has a warning
-  about such files: over its screen, or behind a button on its first screen once the user has closed one. A wrong checksum in the
+  would open the file, or a loss in it could not be noticed, that of `Unverified` ends with the name of our app, as do those of a file that is
+  `Damaged` or `Unread`: it has a warning about such files, over its screen, or behind a button on its first screen once the user has closed one. A wrong checksum in the
   file's data is found only by reading it, and fails that read.
   One exception, off unless the user has allowed it: with the option "Open unverified files too" a file refused as `Unverified` opens under
   its own name, unless a loss in it could not be noticed; one that is `Damaged` or `Unread` never does. A file that is open keeps
@@ -133,7 +133,7 @@ id then opens anew and its bytes match the manifest. What has run is in [works](
 
 | Date | Decision | Summary |
 |---|---|---|
-| 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new) |
+| 2026-12-25 | rescue on request, `NAME.incomplete` (owner, 2026-12-23, R4 and R6; plan-damage D8) | *The rescue place* (new); *Failure*: the message for a damaged file names our app too |
 | 2026-12-25 | a damaged folder opens (owner, 2026-12-22; plan-damage D5 and section 7) | *Roots*: the summary; *Failure*: a folder listed in part, the warning on a listing, when a change is told; *Checks*: the damage test |
 | 2026-12-25 | "the user need not search for it" (owner, 2026-12-24; plan-goal6 S6) | *Failure*: when the message for `Unverified` names our app, and where that tells of it; a file open from before the option |
 | 2026-12-24 | "unverified files open only when the user has allowed it" (owner, 2026-12-24; plan-damage D12) | *Failure*: the exception for `Unverified` |

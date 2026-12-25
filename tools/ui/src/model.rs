@@ -77,6 +77,19 @@ pub struct Disk {
     pub root: Option<String>,
     /// The number of its list, if that has entries.
     pub list: Option<u64>,
+    /// None if it cannot have the rescue: nothing is known to be wrong with it, or it cannot be read.
+    pub rescue: Option<Rescue>,
+}
+
+/// The rescue of a disk's damaged files, a root of its own in the file browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rescue {
+    /// This open of the disk: plugged in again it has another number.
+    pub open: u64,
+    /// The id of that root.
+    pub root: String,
+    /// Whether it shows all files; None if it is off.
+    pub on: Option<bool>,
 }
 
 /// A part of the list of files and folders that were refused or not completely read.
@@ -115,13 +128,17 @@ pub enum Form {
     Full,
 }
 
-/// Which warning about a file that did not open.
+/// Which warning: about a file that did not open, or before something the user asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warning {
     /// It cannot be verified, and opens if the user allows such files.
     Unverified,
     /// Not all of it could be checked, so that it does not open then either.
     Unchecked,
+    /// It is damaged or could not be read whole.
+    Damaged,
+    /// What a rescued file is, before the rescue of the disk with this [`Rescue::open`] is on.
+    Rescue(u64),
 }
 
 /// What the user asked for.
@@ -139,6 +156,18 @@ pub enum Action {
     /// is closed then.
     SetUnverifiedToo(bool),
     SetAppearance(ThemePreference),
+    /// The rescue of the disk with this [`Rescue::open`] on, and then @root opened as by
+    /// [`Action::OpenFiles`]; [`crate::Screens::not_rescued`] if it could not be.
+    StartRescue {
+        open: u64,
+        root: String,
+    },
+    /// All files shown in the rescue that is on, or only those with something wrong.
+    RescueAll {
+        open: u64,
+        all: bool,
+    },
+    EndRescue(u64),
     /// The warning closed with nothing changed.
     CloseWarning,
 }

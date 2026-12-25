@@ -5,6 +5,7 @@
 use abfs_app::api;
 use abfs_app::error::{AppError, Kind};
 use abfs_app::losses::{Count, Counts, Entry, Listed, Missing, Part, What};
+use abfs_app::rescue::{Offer, Rescue};
 use abfs_app::screen::Screen;
 use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_fs_read::{Cause, Doubt, DoubtKind, SubvolInum};
@@ -502,6 +503,74 @@ fn a_refused_open_brings_its_own_warning() {
         let frame = test.settle();
         let names: Vec<&str> = frame.controls.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, buttons, "{refusals:?}");
+    }
+}
+
+/// A damaged disk that can have the rescue place, which is @on. The app itself has no such disk.
+fn rescuable(on: Option<Rescue>) -> Snapshot {
+    Snapshot {
+        rescues: vec![Offer {
+            root_id: "id".into(),
+            open: 9,
+            on,
+        }],
+        ..open_with(counts(1, 0))
+    }
+}
+
+#[test]
+fn only_a_disk_that_is_offered_the_rescue_and_can_be_read_shows_it() {
+    let has = |snapshot: &Snapshot| {
+        let frame = Test::new(snapshot.clone()).settle();
+        let shows = [texts::RESCUE, texts::SHOW_RESCUED];
+        shows.map(|name| frame.control(name).is_some())
+    };
+    assert_eq!(has(&open_with(counts(0, 0))), [false; 2]);
+    assert_eq!(has(&rescuable(None)), [true, false]);
+    let mut on = rescuable(Some(Rescue::default()));
+    assert_eq!(has(&on), [false, true]);
+    on.stopped = Some("start the app again".into());
+    assert_eq!(has(&on), [false; 2], "nothing is read any more");
+    on.stopped = None;
+    on.rescues[0].root_id = "other".into();
+    assert_eq!(has(&on), [false; 2]);
+    // An earlier state of the same disk has the same id.
+    on.rescues[0].root_id = "id".into();
+    on.disks[0].access = Access::Gone("why".into());
+    assert_eq!(has(&on), [false; 2]);
+}
+
+#[test]
+fn a_rescue_of_a_disk_that_the_app_has_no_more_does_not_begin_and_says_so() {
+    let mut test = Test::new(rescuable(None));
+    test.press(texts::RESCUE);
+    test.wait(1.0);
+    let asked = test.press(texts::SHOW_RESCUED);
+    assert!(
+        matches!(&asked[..], [Action::StartRescue { open: 9, root }] if root == "id:zeroes"),
+        "no file browser: {asked:?}"
+    );
+    test.snapshot = Snapshot::default();
+    let frame = test.settle();
+    assert!(frame.has_text(texts::RESCUE_GONE), "{}", frame.text());
+    assert_eq!(test.press(texts::CLOSE), [Action::CloseWarning]);
+}
+
+#[test]
+fn a_damaged_file_that_was_refused_brings_its_warning_and_a_disk_that_is_gone_none() {
+    for (kind, warns) in [
+        (Kind::Damaged, true),
+        (Kind::Unread, true),
+        (Kind::Gone, false),
+        (Kind::Timeout, false),
+        (Kind::KeyNeeded, false),
+    ] {
+        let mut test = Test::new(rescuable(None));
+        test.settle();
+        let e = AppError::new(kind, "why").with_rescuable(true);
+        assert_eq!(test.snapshot.refused.count(&e), warns, "{kind:?}");
+        let frame = test.settle();
+        assert_eq!(frame.has_text(texts::NOT_WHOLE_RESCUE), warns, "{kind:?}");
     }
 }
 

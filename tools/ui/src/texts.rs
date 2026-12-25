@@ -113,6 +113,36 @@ pub const RESCUE_ONLY: &str = "Only files known to be damaged or not verified ar
 pub const RESCUE_CHECK: &str = "Parts of a file named incomplete may be missing, replaced by zeroes or old: \
     check each file.";
 
+/// The button to the rescue of a disk's damaged files.
+pub const RESCUE: &str = "Rescue damaged files";
+/// The warning before it, under [`rescue_of`] the disk's name.
+pub const RESCUE_IS: &str = "You get what can still be read. Parts of a file may be missing, old or replaced by \
+    zeroes: check each file. The files on the disk stay as they are. The rescue ends when the disk is closed or \
+    unplugged.";
+/// In its place if the disk went meanwhile.
+pub const RESCUE_GONE: &str = "The disk is gone or can no longer be read, so nothing can be rescued from it now. \
+    Plug it in again to try once more.";
+pub const SHOW_RESCUED: &str = "Show rescued files";
+pub const ALL_FILES: &str = "Show all files";
+pub const END_RESCUE: &str = "End the rescue";
+
+/// Beside the disk @name while its rescue is on: where the files are, also if no app opened them; and
+/// unless @all are shown, which.
+pub fn rescue_is_on(name: &str, all: bool) -> String {
+    let of = rescue_of(name);
+    let on = format!("The rescue is on: in the Files app, choose \"{of}\" in the side menu.");
+    if all {
+        on
+    } else {
+        format!("{on} It has the files known to be damaged or not verified.")
+    }
+}
+
+/// The button that @does something with the disk @name, where there are several.
+pub fn of_disk(does: &str, name: &str) -> String {
+    format!("{does}: {name}")
+}
+
 pub const OPEN_FILES: &str = "Open in the file browser";
 pub const SHOW_LIST: &str = "Show these files and folders";
 
@@ -177,6 +207,8 @@ pub const NOT_SAVED: &str = "The settings could not be saved. They last until th
 /// On the first screen once the user has closed a warning about files that cannot be verified, and the
 /// button to that warning.
 pub const REFUSED: &str = "A file that cannot be verified was not opened, or not read to its end.";
+/// The same of a file that is damaged or could not be read.
+pub const REFUSED_NOT_WHOLE: &str = "A damaged file was not opened, or not read to its end.";
 pub const ABOUT_REFUSED: &str = "What this means";
 
 /// After why a file was refused, if this app has a warning about it, for the app that asked for it. The name is the one under
@@ -243,6 +275,16 @@ pub const UNCHECKED_IS: &str = "Part of the disk's index is damaged or could not
     missing, and bcachefs can't tell whether they are. That is why it does not open, even if files that can't be \
     verified are allowed.";
 pub const CLOSE: &str = "Close";
+/// In place of [`UNCHECKED_IS`] if a disk can have the rescue: its button is below.
+pub const UNCHECKED_RESCUE: &str = "Part of the disk's index is damaged or could not be read. Parts of this file may \
+    be missing, and bcachefs can't tell whether they are. You can still get what can be read of it.";
+
+/// The warning about a file that is damaged or could not be read, with [`CLOSE`].
+pub const NOT_WHOLE: &str = "This file is damaged or could not be read.";
+pub const NOT_WHOLE_IS: &str = "The app that opened it got an error, not wrong data.";
+/// The same if a disk can have the rescue.
+pub const NOT_WHOLE_RESCUE: &str = "The app that opened it got an error, not wrong data. You can still get what \
+    can be read of it.";
 
 #[cfg(test)]
 mod tests {
