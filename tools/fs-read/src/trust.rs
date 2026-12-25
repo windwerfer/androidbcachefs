@@ -27,6 +27,7 @@ use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::posix::logged_ops_format::{
     LoggedOpFinsert, LoggedOpFinsertState, LoggedOpTruncate, LoggedOpsInum,
 };
+use bcachefs_kernel::snapshots::format::Subvolume;
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
 
@@ -580,6 +581,22 @@ impl Volume {
         judge.add_failure(why);
         self.told(judge.found, judge.of_index)
             .expect("the failure just added")
+    }
+
+    /// Whether there is no subvolume @subvol, asked without the engine counting that as damage, as it does
+    /// when it looks one up. False also if that cannot be told.
+    pub fn lacks_subvolume(&self, subvol: u32) -> bool {
+        if self.lost_root(Btree::subvolumes) {
+            return false;
+        }
+        let trans = btree_trans!(self.engine());
+        let at = pos(0, subvol.into());
+        let there = trans.lockrestart_do(|t| {
+            let mut iter = BtreeIter::new(t, Btree::subvolumes, at, BtreeIterFlags::empty());
+            let there = iter.peek_slot(t)?.is_some_and(|k| k.is::<Subvolume>());
+            Ok(there)
+        });
+        matches!(there, Ok(false))
     }
 
     /// The place of the first entry from @from on that the directory @dir lists, whatever is wrong with it.

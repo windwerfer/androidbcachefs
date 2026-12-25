@@ -447,8 +447,6 @@ Withdrawn: it concerned tooling outside this repository.
     an entry left out of one folder alone, by damage in a file's data, is told in the next listing of that folder.
   - Of a disk plugged in again, damage known from before is beside its name at once, above its folders only once it is met again or if
     the disk itself says so.
-  - A made-up document id with a subvolume that does not exist makes a sound disk count as damaged, now in its folders too: the engine
-    counts it as an error, whoever asked. Only an app with access to the disk can ask.
   - Not seen on a device: how the lines look and whether they are cut off, and how soon an open folder shows a new one.
 - **What the app cannot notice:**
   - **damage under a checksum that fits:** it is what the disk says, so only what makes no sense is noticed. A name, a date,
@@ -493,7 +491,7 @@ Withdrawn: it concerned tooling outside this repository.
   answer right.
 - **Not tested:** the kinds of damage G14 lists, a filesystem over several devices (G32), and of a folder listed in part: a node of its
   entries between root and leaves (the largest image has none), a subvolume whose own node cannot be read, and entries of other snapshots
-  at the end of an unreadable node (no image has several nodes of subvolumes, or snapshots). What is left out there is said without a number.
+  at the end of an unreadable node (no image has several nodes of subvolumes, or snapshots).
 
 ## G39: the `errors` option of a disk
 - **Status:** closed 2026-12-24 (session d3-fix): the open sets `errors=fix_safe` in `open_devs` (`tools/fs-read`), so every disk is

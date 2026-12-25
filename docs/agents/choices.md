@@ -18,6 +18,9 @@ moved unchanged.
 - **The damage comes before the device in the summary,** as the end of that line may be cut off.
 - **Beside the name also what was known before a replug, above the folders not:** the first is what our screen says too; the second is about
   this listing.
+- **An id with a subvolume that is not there is `NotFound` and no damage:** the engine counts a subvolume it looks up in vain as an error, also
+  for an id that an app kept from before the subvolume was deleted on Linux. So for an id that nothing refers to, the subvolume's key is looked
+  for first, without a word to the engine. If that cannot be told, the engine is asked as before.
 - **Java waits, Rust does not call it** (`UsbVolumes.worse`, one thread of its own): the contract forbids calls into Java, and the news comes
   from whatever app reads. It is told only when a state gets worse than was told, which can happen a few times for each open of a disk.
   What comes while Java is busy is one.

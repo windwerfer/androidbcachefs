@@ -466,6 +466,21 @@ impl Open {
         .to_string()
     }
 
+    /// `NotFound` if the subvolume of @inum is not there and nothing refers to @inum: a made-up id, or one
+    /// kept from before the subvolume was deleted. That is no damage, so the engine is not to look it up.
+    fn may_have_subvolume(&self, inum: SubvolInum) -> Result<()> {
+        let unknown = inum.subvol != ROOT.subvol && !refers_to(&self.known, inum);
+        let vol = self.vol.as_ref().filter(|_| unknown);
+        if vol.is_some_and(|vol| vol.lacks_subvolume(inum.subvol)) {
+            let id = self.doc_id(inum);
+            return Err(AppError::new(
+                Kind::NotFound,
+                format!("{id}: no such subvolume"),
+            ));
+        }
+        Ok(())
+    }
+
     fn vol(&mut self) -> Result<&mut Volume> {
         self.vol.as_mut().ok_or_else(|| locked(&self.title))
     }
@@ -1038,7 +1053,10 @@ impl Registry {
         let doc = DocId::parse(id)
             .ok_or_else(|| AppError::new(Kind::NotFound, format!("{id:?}: no document id")))?;
         let i = self.index(&doc.uuid)?;
-        self.on_volume(i, doc.inum, f)
+        self.on_volume(i, doc.inum, |open, inum| {
+            open.may_have_subvolume(inum)?;
+            f(open, inum)
+        })
     }
 
     /// @f on the document @inum of the volume `volumes[i]`, as [`Self::on`].

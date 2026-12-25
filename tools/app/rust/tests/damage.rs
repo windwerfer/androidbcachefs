@@ -2524,14 +2524,22 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     println!("damage: missing: ok: after a failed read unread; a subvolume: {why}");
 
     // Sound, and with the node on the way marked: no loss.
+    // A subvolume that is not there is no damage either, by whichever call it is asked for: an id may be
+    // kept from before it was deleted.
     let shown = open_own(image, Vec::new(), Vec::new());
-    api::open(made_up.clone(), "r").unwrap_err();
-    assert_eq!(shown.state(), DiskState::NoDamageRecorded);
+    news();
     made_up_is_nothing(&shown, "sound");
+    let deleted = made_up.replace(":1:", ":77:");
+    let e = api::doubt(deleted.clone()).unwrap_err();
+    assert_eq!(e.kind, Kind::NotFound, "{e}");
+    let e = api::document(deleted, None).unwrap_err();
+    assert_eq!(e.kind, Kind::NotFound, "{e}");
     assert_eq!(list(), []);
-    // G38: the engine counts a subvolume that is not there as an error, whoever asked for it.
-    let state = shown.state();
-    println!("damage: missing: a made-up subvolume leaves a sound disk with {state:?}");
+    assert_eq!(shown.state(), DiskState::NoDamageRecorded);
+    assert_eq!(damage(&shown.root), Damage::default());
+    assert!(!news(), "made-up ids");
+    assert_eq!(shown.warning(&root_id), None);
+    assert_eq!(summary().as_deref(), Some("shown"));
     shown.close();
     let marks = Marks::all(bytes, nodes, Btree::inodes);
     let shown = marks.open(image, Vec::new(), Vec::new());
