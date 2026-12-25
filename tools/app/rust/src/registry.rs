@@ -238,6 +238,15 @@ struct Said {
 }
 
 impl Said {
+    /// Of @disk, with @folders known of its index. Beside its name also the damage that was known when it was
+    /// closed before, as on the screen ([`Disk::known`]).
+    fn of(disk: &Disk, folders: State) -> Said {
+        Said {
+            folders,
+            root: folders.max(disk.known().met()),
+        }
+    }
+
     fn is_worse_than(self, before: Said) -> bool {
         self.folders > before.folders || self.root > before.root
     }
@@ -417,10 +426,10 @@ impl Open {
         vol.map_or_else(|| self.said.damage.clone(), Volume::damage)
     }
 
-    /// What is known of its index, on which its folders depend ([`Volume::index`]).
-    fn index(&self) -> State {
+    /// What @damage, its own, says of its index, on which its folders depend ([`Volume::index`]).
+    fn index(&self, damage: &Damage) -> State {
         let vol = self.vol.as_ref();
-        vol.map_or_else(|| self.said.damage.index(), Volume::index)
+        vol.map_or_else(|| damage.index(), |vol| vol.index(damage))
     }
 
     /// What is told above the entries of the folder @dir, after its listing. A locked disk shows none,
@@ -431,7 +440,7 @@ impl Open {
             let damage = left.doubt.kind != DoubtKind::Unread;
             texts::left_out(left.entries, damage)
         });
-        let disk = match self.index() {
+        let disk = match self.index(&self.damage()) {
             State::NothingMet => None,
             State::Unread => Some(texts::DISK_UNREAD.to_string()),
             State::Damaged => Some(texts::DISK_DAMAGED.to_string()),
@@ -440,13 +449,16 @@ impl Open {
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
-    fn disk(&self) -> Disk {
+    /// As it is now, without its list; and what is known of its index.
+    fn disk(&self) -> (Disk, State) {
         let access = match (&self.gone, &self.vol) {
             (Some(why), _) => Access::Gone(gone_reason(why)),
             (None, Some(_)) => Access::Open,
             (None, None) => Access::Locked,
         };
-        disk(&self.said, &self.device, access, &self.damage())
+        let damage = self.damage();
+        let disk = disk(&self.said, &self.device, access, &damage);
+        (disk, self.index(&damage))
     }
 
     fn log_damage(&mut self) {
@@ -1014,7 +1026,8 @@ impl Registry {
             .iter()
             .filter(|v| v.gone.is_none())
             .map(|v| {
-                let damage = match self.said(v).root {
+                let (disk, folders) = self.disk(v);
+                let damage = match Said::of(&disk, folders).root {
                     State::NothingMet => None,
                     State::Unread => Some(texts::ROOT_UNREAD),
                     State::Damaged => Some(texts::ROOT_DAMAGED),
@@ -1031,26 +1044,19 @@ impl Registry {
             .collect()
     }
 
-    /// What other apps are told of @open now; beside its name also what was known when it was closed
-    /// before, as on the screen ([`Disk::known`]).
-    fn said(&self, open: &Open) -> Said {
-        let folders = open.index();
-        Said {
-            folders,
-            root: folders.max(self.disk(open).known().met()),
-        }
-    }
-
-    /// Whether other apps are to be told more of a volume than after the last call. Not of one that was
-    /// opened by this call or is gone: that its root comes or goes is told by who opens and closes it.
-    pub(crate) fn got_worse(&mut self) -> bool {
-        let said: Vec<Said> = self.volumes.iter().map(|open| self.said(open)).collect();
+    /// Every volume as it is now, for the [`crate::state::Snapshot`], and whether other apps are to be told
+    /// more of one than after the last call. Not of one that was opened by this call or is gone: that its
+    /// root comes or goes is told by who opens and closes it. Asked after every call, each read of a file
+    /// among them.
+    pub(crate) fn look(&mut self) -> (Vec<Disk>, bool) {
+        let now: Vec<_> = self.volumes.iter().map(|open| self.disk(open)).collect();
         let mut worse = false;
-        for (open, said) in self.volumes.iter_mut().zip(said) {
+        for (open, (disk, folders)) in self.volumes.iter_mut().zip(&now) {
+            let said = Said::of(disk, *folders);
             let before = open.told.replace(said);
             worse |= open.gone.is_none() && before.is_some_and(|before| said.is_worse_than(before));
         }
-        worse
+        (now.into_iter().map(|(disk, _)| disk).collect(), worse)
     }
 
     /// What is told above the entries of the folder @id, after [`Self::children`] gave them.
@@ -1263,17 +1269,11 @@ impl Registry {
         Ok((buf, doubted))
     }
 
-    /// Every volume as it is now, for the [`crate::state::Snapshot`].
-    pub fn disks(&self) -> Vec<Disk> {
-        self.volumes.iter().map(|open| self.disk(open)).collect()
-    }
-
-    /// @open with its list.
-    fn disk(&self, open: &Open) -> Disk {
-        Disk {
-            listed: lists_of(&self.lists).listed(open.list),
-            ..open.disk()
-        }
+    /// [`Open::disk`] of @open, with its list.
+    fn disk(&self, open: &Open) -> (Disk, State) {
+        let (disk, folders) = open.disk();
+        let listed = lists_of(&self.lists).listed(open.list);
+        (Disk { listed, ..disk }, folders)
     }
 
     /// Every disk closed and not opened again.
@@ -1436,16 +1436,16 @@ mod tests {
     #[test]
     fn what_was_known_before_a_replug_is_beside_the_name_and_a_new_disk_is_no_news() {
         let (mut r, ..) = one_volume(false);
-        assert!(!r.got_worse(), "just opened");
-        assert!(!r.got_worse(), "as before");
+        assert!(!r.look().1, "just opened");
+        assert!(!r.look().1, "as before");
         let id = uuid_text(&r.volumes[0].uuid);
         let mut again = one_volume(false).0.volumes.remove(0);
-        let mut last = r.disks().remove(0);
+        let mut last = r.look().0.remove(0);
         last.state = DiskState::DamageFound;
         lists_of(&r.lists).close(r.volumes[0].list, last);
         again.list = lists_of(&r.lists).begin(Key::of(&again.said));
         r.volumes = vec![again];
-        assert!(!r.got_worse(), "opened again");
+        assert!(!r.look().1, "opened again");
         let root = r.roots().remove(0);
         assert_eq!(root.root_id, id);
         assert_eq!(root.summary, format!("Damaged; d; {LOCKED}"));
@@ -1616,14 +1616,14 @@ mod tests {
 
     #[test]
     fn a_disk_is_locked_until_it_is_gone_and_keeps_what_it_said() {
-        let (r, ..) = one_volume(false);
-        let disk = r.disks().remove(0);
+        let (mut r, ..) = one_volume(false);
+        let disk = r.look().0.remove(0);
         assert_eq!((disk.title.as_str(), disk.device.as_str()), ("t", "d"));
         assert_eq!(disk.access, Access::Locked);
         assert!(disk.not_removed_safely);
         assert_eq!(disk.state, DiskState::NoDamageRecorded);
-        let (_, _, r, _) = after(true, Kind::Io);
-        let disk = r.disks().remove(0);
+        let (_, _, mut r, _) = after(true, Kind::Io);
+        let disk = r.look().0.remove(0);
         assert_eq!(disk.access, Access::Gone("failed".into()));
         assert_eq!(disk.state, DiskState::NoDamageRecorded, "not damage");
     }
@@ -1676,7 +1676,7 @@ mod tests {
         let e = r.read(1, 0, 1).unwrap_err();
         assert_eq!(e.kind, Kind::Gone, "{e}");
         // The file was not completely read, and the stick pulled is no damage.
-        assert!(r.disks().is_empty());
+        assert!(r.look().0.is_empty());
         let closed = r.closed().remove(0);
         assert_eq!(closed.access, Access::Closed);
         let counts = closed.listed.unwrap().counts;
@@ -1745,7 +1745,7 @@ mod tests {
         refuse(7, Kind::Timeout);
         let kinds: Vec<Kind> = losses(&r).entries.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::Damaged, Kind::Unverified, Kind::Timeout]);
-        let listed = r.disks().remove(0).listed.unwrap();
+        let listed = r.look().0.remove(0).listed.unwrap();
         assert_eq!(listed.counts, losses(&r).counts);
     }
 

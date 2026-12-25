@@ -656,15 +656,14 @@ impl Volume {
         watch.failed().map_or((0, None), FailedReads::seen)
     }
 
-    /// [`Damage::index`], and what the open met that speaks against every answer. From [`State::Unread`] on
-    /// any folder may miss entries.
-    pub fn index(&self) -> State {
+    /// [`Damage::index`] of @damage, this volume's, and what the open met that speaks against every answer. From
+    /// [`State::Unread`] on any folder may miss entries.
+    pub fn index(&self, damage: &Damage) -> State {
         let whole = self.whole.as_ref().map(|doubt| match doubt.kind {
             DoubtKind::Unread => State::Unread,
             DoubtKind::Unverified | DoubtKind::Damaged => State::Damaged,
         });
-        let index = self.damage().index();
-        index.max(whole.unwrap_or(State::NothingMet))
+        damage.index().max(whole.unwrap_or(State::NothingMet))
     }
 
     fn look(&self) {

@@ -65,12 +65,12 @@ fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
     abfs_android_glue::run(move || {
         REGISTRY.with_borrow_mut(|r| {
             let answer = f(r);
-            let (disks, closed) = (r.disks(), r.closed());
+            let ((disks, worse), closed) = (r.look(), r.closed());
             {
                 let mut shown = shown();
                 (shown.disks, shown.closed) = (disks, closed);
             }
-            if r.got_worse() {
+            if worse {
                 WORSE.tell();
             }
             answer
