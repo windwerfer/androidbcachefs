@@ -1999,52 +1999,79 @@ fn check_data_alone(image: &Path, bytes: &[u8], nodes: &[Node]) {
     }
 }
 
-/// Each entry of the smoke image's root folder in turn made one that the engine's readdir fails at, the
-/// checksum right: its name another, so that it is not at the place of its hash, or its target a subvolume
-/// that is not there. The others are listed, wherever it is in the order of the hashes, the first among them.
-fn check_bad_entry(image: &Path, bytes: &[u8], nodes: &[Node]) {
-    const ROOT: u64 = 4096;
+/// The number of the root folder's inode.
+const ROOT: u64 = 4096;
+
+/// An entry of a folder in an image: its node, the bset, and where the value is.
+type EntryAt<'a> = (&'a Node, (usize, usize), usize);
+
+/// The entries of the folder @dir by their place; that of the newest bset counts.
+fn entries_of<'a>(bytes: &[u8], nodes: &'a [Node], dir: u64) -> BTreeMap<u64, EntryAt<'a>> {
     const TYPE: usize = 2;
-    const DT_SUBVOL: u8 = 16;
-    const NO_SUBVOLUME: u32 = 77;
-    const PARENT: u32 = 1;
-    // An entry's value: the target, the type, the name, zeroes.
-    const TARGET: usize = size_of::<u64>();
-    const NAME: usize = TARGET + 1;
-    let shown = Shown::open(image, Faults::default());
-    let base = shown.list(&shown.top()).unwrap();
-    shown.close();
-    // By place: the node, the bset and where in the image the value is; that of the newest bset counts.
     let mut entries = BTreeMap::new();
     for node in leaves(nodes, Btree::dirents) {
         for bset in &node.bsets {
             for (at, key) in keys(bytes, node, *bset) {
                 let value = usize::from(key.u64s) * size_of::<u64>() - size_of::<Bkey>();
-                if key.p.inode == ROOT && bytes[at.start + TYPE] == BkeyType::dirent.0 as u8 {
+                if key.p.inode == dir && bytes[at.start + TYPE] == BkeyType::dirent.0 as u8 {
                     entries.insert({ key.p.offset }, (node, *bset, at.end - value));
                 }
             }
         }
     }
+    entries
+}
+
+/// How an entry is made bad.
+#[derive(Debug, Clone, Copy)]
+enum Bad {
+    NameAnother,
+    SubvolumeNotThere,
+}
+
+/// An entry's value: the target, the type, the name, zeroes.
+const TARGET: usize = size_of::<u64>();
+const NAME: usize = TARGET + 1;
+
+fn entry_name<'a>(bytes: &'a [u8], (_, (_, to), value): EntryAt<'_>) -> &'a str {
+    let name = bytes[value + NAME..to].split(|b| *b == 0).next().unwrap();
+    std::str::from_utf8(name).unwrap()
+}
+
+/// The entry made @bad, the checksum of its bset right.
+fn bad_entry(bytes: &[u8], (node, (from, to), value): EntryAt<'_>, bad: Bad) -> Patch {
+    const DT_SUBVOL: u8 = 16;
+    const NO_SUBVOLUME: u32 = 77;
+    const PARENT: u32 = 1;
+    let mut bset = bytes[from..to].to_vec();
+    let value = value - from;
+    match bad {
+        Bad::NameAnother => bset[value + NAME] ^= 1,
+        Bad::SubvolumeNotThere => {
+            let none = [NO_SUBVOLUME.to_le_bytes(), PARENT.to_le_bytes()].concat();
+            bset[value..value + TARGET].copy_from_slice(&none);
+            bset[value + TARGET] = DT_SUBVOL;
+        }
+    }
+    let made = summed(&bset, from == node.at, from - node.at).unwrap();
+    (from as u64, made)
+}
+
+/// Each entry of the smoke image's root folder in turn made one that the engine's readdir fails at, the
+/// checksum right: its name another, so that it is not at the place of its hash, or its target a subvolume
+/// that is not there. The others are listed, wherever it is in the order of the hashes, the first among them.
+fn check_bad_entry(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    let shown = Shown::open(image, Faults::default());
+    let base = shown.list(&shown.top()).unwrap();
+    shown.close();
+    let entries = entries_of(bytes, nodes, ROOT);
     assert!(entries.len() >= base.len(), "{} entries", entries.len());
     let (link, target) = (&LINK[1..], &LINKED[1..]);
-    for (nr, (node, (from, to), value)) in entries.values().enumerate() {
-        let name = &bytes[value + NAME..*to];
-        let name = name.split(|b| *b == 0).next().unwrap();
-        let name = std::str::from_utf8(name).unwrap();
-        for what in ["its name another", "its subvolume not there"] {
-            let mut bset = bytes[*from..*to].to_vec();
-            let value = value - from;
-            if what == "its name another" {
-                bset[value + NAME] ^= 1;
-            } else {
-                let none = [NO_SUBVOLUME.to_le_bytes(), PARENT.to_le_bytes()].concat();
-                bset[value..value + TARGET].copy_from_slice(&none);
-                bset[value + TARGET] = DT_SUBVOL;
-            }
-            let made = summed(&bset, *from == node.at, from - node.at).unwrap();
-            let what = format!("entry {nr}, {name}, {what}");
-            let shown = open_own(image, vec![(*from as u64, made)], Vec::new());
+    for (nr, entry) in entries.values().enumerate() {
+        let name = entry_name(bytes, *entry);
+        for bad in [Bad::NameAnother, Bad::SubvolumeNotThere] {
+            let what = format!("entry {nr}, {name}, {bad:?}");
+            let shown = open_own(image, vec![bad_entry(bytes, *entry, bad)], Vec::new());
             let top = shown.top();
             let rows = shown.list(&top).unwrap_or_else(|e| panic!("{what}: {e}"));
             // Without its target the symlink leads nowhere.
@@ -2065,6 +2092,48 @@ fn check_bad_entry(image: &Path, bytes: &[u8], nodes: &[Node]) {
     println!(
         "damage: one bad entry: ok: each of {} in two ways, the others listed",
         entries.len()
+    );
+}
+
+/// The folder with many files of the many image, listed first by an id that was kept, as after a replug: the
+/// symlinks in it lead up through a folder that no listing named, whose entry is found from its inode. With
+/// that entry bad they are left out, and that is told.
+fn check_kept_id(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FOLDER: &str = "many";
+    let shown = Shown::open(image, Faults::default());
+    let id = shown.id(FOLDER);
+    let all = shown.list(&id).unwrap();
+    shown.close();
+    let is_link = |row: &&Row| row.0.starts_with("to-folder-");
+    let links = all.iter().filter(is_link).count();
+    assert_eq!((all.len(), links), (10_016, 16));
+
+    let shown = open_own(image, Vec::new(), Vec::new());
+    assert_eq!(shown.list(&id).unwrap(), all);
+    assert_eq!(shown.warning(&id), None);
+    assert_eq!(shown.doubt(&id), None);
+    assert_eq!(shown.state(), DiskState::NoDamageRecorded);
+    shown.close();
+
+    let entries = entries_of(bytes, nodes, ROOT);
+    let mut entries = entries.values();
+    let entry = entries.find(|entry| entry_name(bytes, **entry) == FOLDER);
+    let entry = *entry.expect("the folder's entry");
+    let files: Vec<&Row> = all.iter().filter(|row| !is_link(row)).collect();
+    for bad in [Bad::NameAnother, Bad::SubvolumeNotThere] {
+        let shown = open_own(image, vec![bad_entry(bytes, entry, bad)], Vec::new());
+        let rows = shown.list(&id).unwrap_or_else(|e| panic!("{bad:?}: {e}"));
+        assert_eq!(rows.iter().collect::<Vec<_>>(), files, "{bad:?}");
+        let left_out = texts::left_out(Some(links as u64), true);
+        let want = format!("{left_out} {}", texts::DISK_DAMAGED);
+        assert_eq!(shown.warning(&id), Some(want), "{bad:?}");
+        assert_eq!(shown.doubt(&id), Some(DoubtKind::Damaged), "{bad:?}");
+        assert_eq!(shown.state(), DiskState::DamageFound, "{bad:?}");
+        shown.close();
+    }
+    println!(
+        "damage: a folder listed first by its id: ok: {} rows, and {links} left out if its entry is bad",
+        all.len()
     );
 }
 
@@ -2444,7 +2513,6 @@ fn check_whose_list(smoke: &Path, bytes: &[u8], other: &Path) {
 fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     const FOLDER: &str = "nested";
     const FILE: &str = "random-1m.bin";
-    const ROOT: u64 = 4096;
     /// No image has as many inodes.
     const MADE_UP: u64 = 1 << 40;
     let shown = Shown::open(image, Faults::default());
@@ -3519,6 +3587,7 @@ fn main() -> ExitCode {
         &small,
     );
     check_folder_link(&many, &many_bytes, &many_nodes);
+    check_kept_id(&many, &many_bytes, &many_nodes);
     check_gap(&many, &many_bytes, &many_nodes);
     check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));

@@ -297,8 +297,14 @@ impl Tree for VolTree<'_> {
         self.vol.root()
     }
 
-    fn parent(&mut self, dir: SubvolInum) -> Option<SubvolInum> {
-        self.known.get(&dir).map(|k| k.latest().dir)
+    fn parent(&mut self, dir: SubvolInum) -> Result<SubvolInum> {
+        if let Some(known) = self.known.get(&dir) {
+            return Ok(known.latest().dir);
+        }
+        let found = self.vol.parent(dir);
+        let (parent, name) = found.map_err(|e| missing(self.vol, AppError::fs(&e, Kind::Io)))?;
+        remember(self.known, dir, name.into_encoded_bytes(), parent);
+        Ok(parent)
     }
 
     fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Ino)>> {

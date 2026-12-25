@@ -23,6 +23,10 @@ moved unchanged.
 - **An id with a subvolume that is not there is `NotFound` and no damage:** the engine counts a subvolume it looks up in vain as an error, also
   for an id that an app kept from before the subvolume was deleted on Linux. So for an id that nothing refers to, the subvolume's key is looked
   for first, without a word to the engine. If that cannot be told, the engine is asked as before.
+- **A folder's parent that no listing named is found from the folder's inode,** which remembers its entry: a symlink with `..` in a folder that is
+  listed first by an id an app kept needs it. The name of that entry is looked up as any other, and must lead back to the folder. If not,
+  the symlink is left out as damaged or unread, and counted. `isChildDocument` still answers from what was listed or resolved, as
+  the contract has it.
 - **Java waits, Rust does not call it** (`UsbVolumes.worse`, one thread of its own): the contract forbids calls into Java, and the news comes
   from whatever app reads. It is told only when a state gets worse than was told, which can happen a few times for each open of a disk.
   What comes while Java is busy is one.

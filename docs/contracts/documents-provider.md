@@ -35,7 +35,8 @@ use with the USB OTG MVP (roadmap goal 5).
   target is relative and resolves below the filesystem's root, through at most 40 symlinks; an
   absolute target (the mount point is unknown), one that leaves the root, a dangling one, a longer
   chain, or one that ends in anything but a regular file or a directory is left out. Device nodes, FIFOs and
-  sockets are left out.
+  sockets are left out. That does not depend on which folder was listed first: a parent that is not known
+  yet is read from the disk, and a symlink whose way cannot be told is an entry left out with a warning.
 - A symlink to a directory is listed under the link's name with `MIME_TYPE_DIR` and the target
   directory's document id, so it opens as that directory: one directory under two names, as a
   regular file with hard links (owner, 2026-12-21, Q2 = a); the id's own row keeps the target's

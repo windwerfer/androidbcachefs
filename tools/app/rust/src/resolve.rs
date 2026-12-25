@@ -15,8 +15,9 @@ pub const MAX_LINKS: u32 = 40;
 /// What resolving needs of a filesystem.
 pub trait Tree {
     fn root(&self) -> SubvolInum;
-    /// The directory that holds @dir, if known; never asked for the root.
-    fn parent(&mut self, dir: SubvolInum) -> Option<SubvolInum>;
+    /// The directory that holds @dir; never asked for the root. An error if it cannot be told: every
+    /// directory but the root has one.
+    fn parent(&mut self, dir: SubvolInum) -> Result<SubvolInum>;
     /// The entry @name of the directory @dir and its kind, or None if there is none.
     fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Kind)>>;
     /// The symlink @link's target.
@@ -54,10 +55,7 @@ pub fn resolve(
                 if dir == tree.root() {
                     return Ok(None);
                 }
-                match tree.parent(dir) {
-                    Some(parent) => at = (parent, Kind::Dir),
-                    None => return Ok(None),
-                }
+                at = (tree.parent(dir)?, Kind::Dir);
             }
             _ => match tree.lookup(dir, &name)? {
                 None => return Ok(None),
@@ -85,6 +83,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::error::{AppError, Kind as ErrorKind};
 
     fn ino(inum: u64) -> SubvolInum {
         SubvolInum { subvol: 1, inum }
@@ -101,8 +100,9 @@ mod tests {
         fn root(&self) -> SubvolInum {
             ino(1)
         }
-        fn parent(&mut self, dir: SubvolInum) -> Option<SubvolInum> {
-            self.parents.get(&dir.inum).copied().map(ino)
+        fn parent(&mut self, dir: SubvolInum) -> Result<SubvolInum> {
+            let parent = self.parents.get(&dir.inum).copied().map(ino);
+            parent.ok_or_else(|| AppError::new(ErrorKind::Damaged, "no parent"))
         }
         fn lookup(&mut self, dir: SubvolInum, name: &[u8]) -> Result<Option<(SubvolInum, Kind)>> {
             Ok(self
@@ -225,6 +225,16 @@ mod tests {
             (vec![(1, 10, "l", "m"), (1, 11, "m", "/top")], 1, 10),
         ] {
             assert_eq!(shown(&links, dir, link), None, "{links:?}");
+        }
+    }
+
+    #[test]
+    fn a_parent_that_cannot_be_told_is_an_error_and_not_a_link_that_leads_nowhere() {
+        let mut tree = tree(&[(4, 10, "l", "../f"), (4, 11, "m", "./../sub/../f")]);
+        tree.parents.remove(&4);
+        for link in [10, 11] {
+            let e = resolve(&mut tree, ino(4), ino(link)).expect_err("no parent");
+            assert_eq!(e.kind, ErrorKind::Damaged);
         }
     }
 

@@ -6,7 +6,7 @@
 //!
 //! [`Damage`]: crate::Damage
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -18,7 +18,7 @@ use bcachefs_kernel::data::extents::{Allocation, BkeyVExtents};
 use bcachefs_kernel::data::ptrs::{BkeyVPtrs, BtreePtrs};
 use bcachefs_kernel::data::reflink::Indirect;
 use bcachefs_kernel::data::reflink_format::ReflinkP;
-use bcachefs_kernel::errcode::BchError;
+use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::{BTREE_MAX_DEPTH, Bpos, Btree, Error as LostData};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::posix::dirent::{self, Dirent, DirentTarget};
@@ -27,6 +27,7 @@ use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::posix::logged_ops_format::{
     LoggedOpFinsert, LoggedOpFinsertState, LoggedOpTruncate, LoggedOpsInum,
 };
+use bcachefs_kernel::posix::namei;
 use bcachefs_kernel::snapshots::format::Subvolume;
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
@@ -192,6 +193,41 @@ pub(crate) fn find_inode(
         let snapshot = subvolume::lookup(t, inum.subvol)?.snapshot();
         inode::find_by_inum_snapshot(t, inum.inum, snapshot, BtreeIterFlags::empty())
     })
+}
+
+/// What @of says of the entry at @at, a directory and an offset in it, as the subvolume @subvol sees it;
+/// None if there is no entry.
+fn entry_at<T>(
+    fs: &Fs,
+    subvol: u32,
+    at: (u64, u64),
+    of: impl Fn(Dirent<'_>) -> T,
+) -> std::result::Result<Option<T>, BchError> {
+    let trans = btree_trans!(fs);
+    trans.lockrestart_do(|t| {
+        let snapshot = subvolume::lookup(t, subvol)?.snapshot();
+        let place = spos(at.0, at.1, snapshot);
+        let mut iter = BtreeIter::new(t, Btree::dirents, place, BtreeIterFlags::empty());
+        let entry = iter.peek_slot(t)?.and_then(Dirent::new);
+        Ok(entry.map(&of))
+    })
+}
+
+/// The directory and the name of the entry that the inode of the directory @dir remembers as its own. Not
+/// checked: whether that entry leads to @dir.
+pub(crate) fn remembered_entry(
+    fs: &Fs,
+    dir: SubvolInum,
+) -> std::result::Result<(SubvolInum, OsString), BchError> {
+    let bi = find_inode(fs, dir)?;
+    if !bi.has_backpointer() {
+        return Err(Errcode::ENOENT_inode_no_backpointer.into());
+    }
+    let parent = namei::parent_inum(dir, &bi);
+    let at = (parent.inum, bi.bi_dir_offset);
+    let name = entry_at(fs, parent.subvol, at, |d| d.name().to_os_string())?;
+    let name = name.ok_or(Errcode::ENOENT_dirent_doesnt_match_inode)?;
+    Ok((parent, name))
 }
 
 /// One question, on its way through the btrees.
@@ -534,17 +570,13 @@ impl Judge<'_> {
         }
         let place = |snapshot| spos(back.0, back.1, snapshot);
         self.nodes(Btree::dirents, place(0), place(u32::MAX))?;
-        let trans = btree_trans!(self.fs);
-        let names = trans.lockrestart_do(|t| {
-            let snapshot = subvolume::lookup(t, inum.subvol)?.snapshot();
-            let mut iter =
-                BtreeIter::new(t, Btree::dirents, place(snapshot), BtreeIterFlags::empty());
-            let entry = iter.peek_slot(t)?.and_then(Dirent::new);
-            Ok(entry.is_some_and(|d| {
-                matches!(d.target(), DirentTarget::Inode { inum: named, .. } if named == inum.inum)
-            }))
-        })?;
-        if !names {
+        let names = entry_at(
+            self.fs,
+            inum.subvol,
+            back,
+            |d| matches!(d.target(), DirentTarget::Inode { inum: named, .. } if named == inum.inum),
+        )?;
+        if names != Some(true) {
             self.add(
                 DoubtKind::Damaged,
                 "the entry leads to what remembers another name, which is not there",

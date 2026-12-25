@@ -887,6 +887,21 @@ impl Volume {
         )
     }
 
+    /// The directory that holds the directory @dir, and @dir's name in it, from what @dir's inode remembers
+    /// of its entry: looked up by that name, the entry must lead to @dir, else it is an error. One step up;
+    /// the root has none.
+    pub fn parent(&self, dir: SubvolInum) -> Result<(SubvolInum, OsString)> {
+        let failed = |e| Error::engine(format!("parent of {}:{}", dir.subvol, dir.inum), e);
+        let begin = self.begin();
+        let remembered = trust::remembered_entry(self.engine(), dir).map_err(failed);
+        let (parent, name) = self.noted(begin, remembered)?;
+        let leads = match self.lookup(parent, &name)? {
+            Some(found) if found == dir => Ok((parent, name)),
+            _ => Err(failed(Errcode::ENOENT_dirent_doesnt_match_inode.into())),
+        };
+        self.noted(begin, leads)
+    }
+
     /// The piece @p of @inum, whose inode is @bi, in the volume's buffer. Data that arrived wrong is read
     /// once more: it is damaged if it is wrong again, else the second answer counts, that the device is
     /// gone among them. How often the engine read it before does not matter.
