@@ -29,6 +29,7 @@ use bcachefs_kernel::posix::logged_ops_format::{
 };
 use bcachefs_kernel::posix::namei;
 use bcachefs_kernel::snapshots::format::Subvolume;
+use bcachefs_kernel::snapshots::snapshot::{SnapshotIdState, is_ancestor};
 use bcachefs_kernel::snapshots::subvolume;
 use bcachefs_kernel::util::errno::Errno;
 
@@ -42,7 +43,7 @@ pub enum DoubtKind {
     /// Neither sound nor damaged as far as is known.
     Unread,
     /// It looks whole, but a btree node on the way to it, or the journal, failed its checksum and
-    /// has no good copy.
+    /// has no good copy; or a key of it is of a snapshot that there is not.
     Unverified,
     /// Something of it is missing or wrong.
     Damaged,
@@ -136,6 +137,34 @@ struct Extents {
     unwritten: bool,
     /// The ranges of the reflink btree it points to.
     shared: Vec<Range<u64>>,
+    /// The inode has one of a snapshot that there is not, whatever is said above.
+    stray: bool,
+}
+
+impl Extents {
+    /// @k counted, an extent of a file whose last block ends at sector @last. The sums and tests are the
+    /// engine's (posix/check_extents.rs, `count_inode_sectors`, `check_extent`).
+    fn count(&mut self, fs: &Fs, last: u64, k: BkeySC<'_>) {
+        if k.is::<Allocation>() {
+            self.sectors += u64::from(k.k.size);
+        }
+        let unwritten = k.extent_is_reservation(fs);
+        self.unwritten |= unwritten && k.k.start_offset() < last;
+        if k.k.p.offset > last && !unwritten {
+            self.past_end = Some(k.k.p.offset);
+        }
+        self.lost |= k.is::<LostData>();
+        if let Some(p) = k.arm::<ReflinkP>() {
+            let from = p.v().idx();
+            self.lost |= p.v().error();
+            self.shared.push(from..from + u64::from(k.k.size));
+        }
+    }
+}
+
+/// Whether there is no snapshot @snapshot, so that no subvolume sees a key of it.
+fn is_stray(fs: &Fs, snapshot: u32) -> bool {
+    fs.snapshots.id_state(snapshot) == SnapshotIdState::SNAPSHOT_ID_empty
 }
 
 /// What size changes that the writer did not finish say of a file (posix/logged_ops.rs): the open
@@ -354,6 +383,14 @@ impl Judge<'_> {
         self.nodes(btree, spos(inum, 0, 0), spos(inum, u64::MAX, u32::MAX))
     }
 
+    /// A key of it in @btree is a stray ([`is_stray`]): perhaps a newer one than what is seen, or one that only
+    /// another subvolume saw.
+    fn add_stray(&mut self, btree: Btree) {
+        let btree = btree_name(btree.0);
+        let why = format!("a key of it in btree {btree} is of a snapshot that there is not");
+        self.add(DoubtKind::Unverified, why);
+    }
+
     /// The data of @bi, the inode @inum, seen in @snapshot.
     fn data(&mut self, inum: SubvolInum, bi: &InodeUnpacked, snapshot: u32) -> Judged<()> {
         let cut_off = self.cut_off(inum)?;
@@ -366,6 +403,10 @@ impl Judge<'_> {
         self.all_of(Btree::extents, bi.bi_inum)?;
         let last = last_sector(bi.bi_size, self.fs.block_bytes());
         let extents = self.extents(bi.bi_inum, snapshot, last)?;
+        if extents.stray {
+            self.vol.watch.borrow_mut().stray();
+            self.add_stray(Btree::extents);
+        }
         if extents.lost {
             self.add_lost_data("its data is marked as lost");
         }
@@ -399,30 +440,40 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// What the extents of @inum say, seen in @snapshot, its last block ending at sector @last. The
-    /// sums and tests are the engine's (posix/check_extents.rs, `count_inode_sectors`, `check_extent`).
+    /// What the extents of @inum say, seen in @snapshot, its last block ending at sector @last. The keys of
+    /// all snapshots are walked, for the strays. If they are of one alone and @snapshot sees that, they
+    /// are what it sees, and are counted at once; or else those it sees are walked for themselves.
     fn extents(&self, inum: u64, snapshot: u32, last: u64) -> Judged<Extents> {
         let trans = btree_trans!(self.fs);
         let mut found = Extents::default();
-        let start = spos(inum, 0, snapshot);
-        let mut iter = BtreeIter::new(&trans, Btree::extents, start, BtreeIterFlags::TRIM);
-        iter.for_each_max(&trans, pos(inum, u64::MAX), |_, _, k| {
-            if k.is::<Allocation>() {
-                found.sectors += u64::from(k.k.size);
+        let (mut one, mut alone, mut stray) = (None, true, false);
+        let start = spos(inum, 0, 0);
+        let every = BtreeIterFlags::ALL_SNAPSHOTS;
+        let mut iter = BtreeIter::new(&trans, Btree::extents, start, every);
+        iter.for_each_max(&trans, spos(inum, u64::MAX, u32::MAX), |t, _, k| {
+            let of = k.k.p.snapshot;
+            if is_stray(self.fs, of) {
+                stray = true;
+                return Ok(ControlFlow::Break(()));
             }
-            let unwritten = k.extent_is_reservation(self.fs);
-            found.unwritten |= unwritten && k.k.start_offset() < last;
-            if k.k.p.offset > last && !unwritten {
-                found.past_end = Some(k.k.p.offset);
+            alone &= *one.get_or_insert(of) == of
+                && is_ancestor(t, snapshot, of)
+                && !k.k.key_type().is_extent_whiteout();
+            if alone {
+                found.count(self.fs, last, k);
             }
-            found.lost |= k.is::<LostData>();
-            if let Some(p) = k.arm::<ReflinkP>() {
-                let from = p.v().idx();
-                found.lost |= p.v().error();
-                found.shared.push(from..from + u64::from(k.k.size));
-            }
-            Ok(ControlFlow::<()>::Continue(()))
+            Ok(ControlFlow::Continue(()))
         })?;
+        if stray || !alone {
+            found = Extents::default();
+            let start = spos(inum, 0, snapshot);
+            let mut iter = BtreeIter::new(&trans, Btree::extents, start, BtreeIterFlags::TRIM);
+            iter.for_each_max(&trans, pos(inum, u64::MAX), |_, _, k| {
+                found.count(self.fs, last, k);
+                Ok(ControlFlow::<()>::Continue(()))
+            })?;
+        }
+        found.stray = stray;
         Ok(found)
     }
 
@@ -513,6 +564,10 @@ impl Judge<'_> {
             Stop::Engine(e) if e.matches(Errno::ENOENT) => Stop::Missing(e),
             stop => stop,
         })?;
+        let at = |snapshot| spos(0, inum.inum, snapshot);
+        if self.vol.has_stray(Btree::inodes, at(0), at(u32::MAX))? {
+            self.add_stray(Btree::inodes);
+        }
         if bi.bi_mode.is_dir() {
             self.all_of(Btree::dirents, inum.inum)
         } else if bi.bi_mode.is_reg() || bi.bi_mode.is_lnk() {
@@ -630,6 +685,34 @@ impl Volume {
             Ok(there)
         });
         matches!(there, Ok(false))
+    }
+
+    /// Whether a key of @btree from @start to @end is a stray ([`is_stray`]); known as damage from then on. Not
+    /// looked for where the journal could not be read whole: the snapshot may be a newer one.
+    pub(crate) fn has_stray(
+        &self,
+        btree: Btree,
+        start: Bpos,
+        end: Bpos,
+    ) -> std::result::Result<bool, BchError> {
+        let older = |doubt: &Doubt| doubt.kind == DoubtKind::Unread;
+        if self.whole.as_ref().is_some_and(older) {
+            return Ok(false);
+        }
+        let fs = self.engine();
+        let trans = btree_trans!(fs);
+        let mut iter = BtreeIter::new(&trans, btree, start, BtreeIterFlags::ALL_SNAPSHOTS);
+        let stray = iter.for_each_max(&trans, end, |_, _, k| {
+            Ok(if is_stray(fs, k.k.p.snapshot) {
+                ControlFlow::Break(true)
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+        if stray {
+            self.watch.borrow_mut().stray();
+        }
+        Ok(stray)
     }
 
     /// The place of the first entry from @from on that the directory @dir lists, whatever is wrong with it.

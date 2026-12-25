@@ -53,6 +53,8 @@ pub enum Sign {
     Refused,
     /// The data of a file is wrong, also when it is read again, or is marked as bad or lost.
     WrongData,
+    /// A key of the index is of a snapshot that there is not.
+    Stray,
 }
 
 impl Sign {
@@ -61,7 +63,7 @@ impl Sign {
     /// ([`Sign::LostBtree`]).
     fn is_of_index(&self) -> bool {
         match self {
-            Sign::LostBtree(_) | Sign::Flag(_) | Sign::Refused => true,
+            Sign::LostBtree(_) | Sign::Flag(_) | Sign::Refused | Sign::Stray => true,
             Sign::Error(name) => !is_data_error(name),
             Sign::ReadFailed | Sign::WrongData => false,
         }
@@ -77,6 +79,7 @@ impl fmt::Display for Sign {
             Sign::ReadFailed => f.write_str("a read failed"),
             Sign::Refused => f.write_str("a file or folder refused as damaged"),
             Sign::WrongData => f.write_str("the data of a file is wrong"),
+            Sign::Stray => f.write_str("a key of a snapshot that there is not"),
         }
     }
 }
@@ -746,6 +749,10 @@ impl Watch {
         self.damage.add(Sign::WrongData, Origin::Found);
     }
 
+    pub(crate) fn stray(&mut self) {
+        self.damage.add(Sign::Stray, Origin::Found);
+    }
+
     pub(crate) fn failed(&self) -> Option<&FailedReads> {
         self.failed.as_deref()
     }
@@ -890,7 +897,13 @@ mod tests {
         };
         let lost = Sign::LostBtree("dirents");
         let unverified = Sign::Error("bset_bad_csum");
-        for sign in [&lost, &unverified, &Sign::Flag("error"), &Sign::Refused] {
+        for sign in [
+            &lost,
+            &unverified,
+            &Sign::Flag("error"),
+            &Sign::Refused,
+            &Sign::Stray,
+        ] {
             let both = (State::Damaged, State::Damaged);
             assert_eq!(of(sign, false), both, "{sign}");
         }

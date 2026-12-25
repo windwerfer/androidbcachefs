@@ -760,10 +760,21 @@ impl Volume {
         Ok(bi)
     }
 
-    /// The attributes of @inum.
+    /// The attributes of @inum. Of a folder they may be old ones if its inode has a key of a snapshot that there
+    /// is not: that is known as damage then. Of a file [`Volume::doubt`] says it.
     pub fn stat(&self, inum: SubvolInum) -> Result<Stat> {
         let begin = self.begin();
-        self.noted(begin, self.inode(inum).map(|bi| self.stat_of(&bi)))
+        let stat = self.inode(inum).and_then(|bi| {
+            let stat = self.stat_of(&bi);
+            if stat.kind == Kind::Dir {
+                let (start, end) = (spos(0, inum.inum, 0), spos(0, inum.inum, u32::MAX));
+                self.has_stray(Btree::inodes, start, end).map_err(|e| {
+                    Error::engine(format!("keys of inode {}:{}", inum.subvol, inum.inum), e)
+                })?;
+            }
+            Ok(stat)
+        });
+        self.noted(begin, stat)
     }
 
     /// The entries of the directory @dir, sorted by name. Each is looked up, not taken from
@@ -847,6 +858,25 @@ impl Volume {
         }
         if names.names.is_empty() && listing.lost.is_empty() && !listing.gaps.is_empty() {
             return Err(listing.gaps.swap_remove(0));
+        }
+        // After a gap it would end at the same node, and the folder is known to miss entries.
+        if listing.gaps.is_empty() {
+            let begin = self.begin();
+            let what = format!("entries of {}:{}", dir.subvol, dir.inum);
+            let (start, end) = (spos(dir.inum, 0, 0), spos(dir.inum, u64::MAX, u32::MAX));
+            let gap = match self.has_stray(Btree::dirents, start, end) {
+                Ok(stray) => stray.then(|| {
+                    let why = format!("{what}: one is of a snapshot that there is not");
+                    Error::new(why).met(true, None)
+                }),
+                Err(e) => Some(self.failed(begin, Error::engine(what, e))),
+            };
+            if let Some(e) = gap {
+                if e.is_of_the_device() {
+                    return Err(e);
+                }
+                listing.gaps.push(e);
+            }
         }
         names.names.sort();
         Ok(names.names)
