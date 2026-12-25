@@ -1985,51 +1985,165 @@ fn check_data_alone(image: &Path, bytes: &[u8], nodes: &[Node]) {
     }
 }
 
-/// A folder of the many image of which one node cannot be read: the entries in its other nodes are listed, also
-/// those behind it, and the words are of what could not be read, never of damage.
+/// Each entry of the smoke image's root folder in turn made one that the engine's readdir fails at, the
+/// checksum right: its name another, so that it is not at the place of its hash, or its target a subvolume
+/// that is not there. The others are listed, wherever it is in the order of the hashes, the first among them.
+fn check_bad_entry(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const ROOT: u64 = 4096;
+    const TYPE: usize = 2;
+    const DT_SUBVOL: u8 = 16;
+    const NO_SUBVOLUME: u32 = 77;
+    const PARENT: u32 = 1;
+    // An entry's value: the target, the type, the name, zeroes.
+    const TARGET: usize = size_of::<u64>();
+    const NAME: usize = TARGET + 1;
+    let shown = Shown::open(image, Faults::default());
+    let base = shown.list(&shown.top()).unwrap();
+    shown.close();
+    // By place: the node, the bset and where in the image the value is; that of the newest bset counts.
+    let mut entries = BTreeMap::new();
+    for node in leaves(nodes, Btree::dirents) {
+        for bset in &node.bsets {
+            for (at, key) in keys(bytes, node, *bset) {
+                let value = usize::from(key.u64s) * size_of::<u64>() - size_of::<Bkey>();
+                if key.p.inode == ROOT && bytes[at.start + TYPE] == BkeyType::dirent.0 as u8 {
+                    entries.insert({ key.p.offset }, (node, *bset, at.end - value));
+                }
+            }
+        }
+    }
+    assert!(entries.len() >= base.len(), "{} entries", entries.len());
+    let (link, target) = (&LINK[1..], &LINKED[1..]);
+    for (nr, (node, (from, to), value)) in entries.values().enumerate() {
+        let name = &bytes[value + NAME..*to];
+        let name = name.split(|b| *b == 0).next().unwrap();
+        let name = std::str::from_utf8(name).unwrap();
+        for what in ["its name another", "its subvolume not there"] {
+            let mut bset = bytes[*from..*to].to_vec();
+            let value = value - from;
+            if what == "its name another" {
+                bset[value + NAME] ^= 1;
+            } else {
+                let none = [NO_SUBVOLUME.to_le_bytes(), PARENT.to_le_bytes()].concat();
+                bset[value..value + TARGET].copy_from_slice(&none);
+                bset[value + TARGET] = DT_SUBVOL;
+            }
+            let made = summed(&bset, *from == node.at, from - node.at).unwrap();
+            let what = format!("entry {nr}, {name}, {what}");
+            let shown = open_own(image, vec![(*from as u64, made)], Vec::new());
+            let top = shown.top();
+            let rows = shown.list(&top).unwrap_or_else(|e| panic!("{what}: {e}"));
+            // Without its target the symlink leads nowhere.
+            let gone = |row: &&Row| row.0 == name || (name == target && row.0 == link);
+            let want: Vec<&Row> = base.iter().filter(|row| !gone(row)).collect();
+            assert_eq!(rows.iter().collect::<Vec<_>>(), want, "{what}");
+            let warning = shown.warning(&top).expect("a warning");
+            if name == target {
+                assert!(warning.ends_with(texts::DISK_DAMAGED), "{what}: {warning}");
+            } else {
+                let of_folder = texts::left_out(Some(1), true);
+                assert_eq!(warning, format!("{of_folder} {}", texts::DISK_DAMAGED));
+            }
+            assert_eq!(shown.doubt(&top), Some(DoubtKind::Damaged), "{what}");
+            shown.close();
+        }
+    }
+    println!(
+        "damage: one bad entry: ok: each of {} in two ways, the others listed",
+        entries.len()
+    );
+}
+
+/// The folder with many files of the many image, one node of its entries unreadable, or two with a sound one
+/// between them: the entries in its other nodes are listed, also those behind, and the words are of what
+/// could not be read, never of damage. And a node that it shares with other folders.
 fn check_gap(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let shown = Shown::open(image, Faults::default());
-    let id = shown.id("many");
     let folder = shown.inum("many");
-    let all = shown.list(&id).unwrap();
-    shown.close();
-    let in_node = |node: &Node| -> Vec<u64> {
-        let of = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
-        of.map(|(_, key)| key.p.inode).collect()
-    };
-    let only_its = |keys: &Vec<u64>| !keys.is_empty() && keys.iter().all(|inum| *inum == folder);
-    let known: BTreeSet<&Row> = all.iter().collect();
-    let of_folder: Vec<(&Node, usize)> = leaves(nodes, Btree::dirents)
-        .map(|node| (node, in_node(node)))
-        .filter(|(_, keys)| only_its(keys))
-        .map(|(node, keys)| (node, keys.len()))
+    let ids = ["many", "nested", "nested/level1"].map(|path| shown.id(path));
+    let folders: Vec<(u64, String, Vec<Row>)> = [shown.top()]
+        .into_iter()
+        .chain(ids)
+        .map(|id| {
+            let inum = id.rsplit(':').next().unwrap().parse().unwrap();
+            let rows = shown.list(&id).unwrap();
+            (inum, id, rows)
+        })
         .collect();
-    assert!(!of_folder.is_empty(), "no node with entries of /many alone");
-    for (node, has) in &of_folder {
-        let shown = open_own(image, Vec::new(), vec![node.at as u64]);
-        assert_eq!(shown.id("many"), id);
-        let rows = shown
-            .list(&id)
-            .unwrap_or_else(|e| panic!("{}: {e}", node.at));
-        assert!(rows.len() < all.len(), "{}: nothing missing", node.at);
-        assert!(rows.iter().all(|row| known.contains(row)), "{}", node.at);
-        // One more may have its place at the node's end.
+    shown.close();
+    // Where each leaf begins, and how many keys each folder has in it.
+    let mut in_leaf: Vec<((u64, u64), &Node, BTreeMap<u64, usize>)> = Vec::new();
+    for node in leaves(nodes, Btree::dirents) {
+        let mut of = BTreeMap::new();
+        let mut first = (u64::MAX, u64::MAX);
+        for (_, key) in node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset)) {
+            *of.entry({ key.p.inode }).or_insert(0) += 1;
+            first = first.min((key.p.inode, key.p.offset));
+        }
+        in_leaf.push((first, node, of));
+    }
+    in_leaf.sort_by_key(|(first, ..)| *first);
+    let is_shared = |of: &BTreeMap<u64, usize>| of.contains_key(&folder) && of.len() > 1;
+    let own: Vec<_> = in_leaf
+        .iter()
+        .filter(|(_, _, of)| of.contains_key(&folder) && of.len() == 1)
+        .collect();
+    let shared: Vec<_> = in_leaf.iter().filter(|(_, _, of)| is_shared(of)).collect();
+    assert!(own.len() >= 3, "{} nodes of /many alone", own.len());
+    assert!(!shared.is_empty(), "no node of /many and another folder");
+
+    let (_, id, all) = &folders[1];
+    let known: BTreeSet<&Row> = all.iter().collect();
+    let mut cases: Vec<Vec<_>> = own.iter().map(|leaf| vec![*leaf]).collect();
+    cases.push(vec![own[0], own[2]]);
+    for case in &cases {
+        let bad: Vec<u64> = case.iter().map(|(_, node, _)| node.at as u64).collect();
+        let has: usize = case.iter().map(|(_, _, of)| of[&folder]).sum();
+        let shown = open_own(image, Vec::new(), bad.clone());
+        let rows = shown.list(id).unwrap_or_else(|e| panic!("{bad:?}: {e}"));
+        assert!(rows.len() < all.len(), "{bad:?}: nothing missing");
+        assert!(rows.iter().all(|row| known.contains(row)), "{bad:?}");
+        // One more may have its place at each node's end.
         assert!(
-            rows.len() + has + 1 >= all.len(),
-            "{}: {} of {} entries, {has} keys in the node",
-            node.at,
+            rows.len() + has + bad.len() >= all.len(),
+            "{bad:?}: {} of {} entries, {has} keys in the nodes",
             rows.len(),
             all.len()
         );
         let want = format!("{} {}", texts::left_out(None, false), texts::DISK_UNREAD);
-        assert_eq!(shown.warning(&id), Some(want));
-        assert_eq!(shown.doubt(&id), Some(DoubtKind::Unread));
-        assert_eq!(shown.state(), DiskState::Unread);
+        assert_eq!(shown.warning(id), Some(want), "{bad:?}");
+        assert_eq!(shown.doubt(id), Some(DoubtKind::Unread), "{bad:?}");
+        assert_eq!(shown.state(), DiskState::Unread, "{bad:?}");
+        shown.close();
+    }
+
+    for (_, node, of) in &shared {
+        let shown = open_own(image, Vec::new(), vec![node.at as u64]);
+        for (inum, id, all) in folders.iter().filter(|(inum, ..)| of.contains_key(inum)) {
+            let what = format!("{} shared, folder {inum}", node.at);
+            let elsewhere = in_leaf
+                .iter()
+                .any(|(_, other, of)| other.at != node.at && of.contains_key(inum));
+            match shown.list(id) {
+                Ok(rows) => {
+                    assert!(elsewhere, "{what}: listed, and every entry was in it");
+                    assert!(rows.len() < all.len(), "{what}: nothing missing");
+                    let warning = shown.warning(id).expect("a warning");
+                    assert!(warning.starts_with(&texts::left_out(None, false)), "{what}");
+                }
+                Err(e) => {
+                    assert!(!elsewhere, "{what}: {e}");
+                    assert_ne!(e.kind, Kind::Damaged, "{what}: {e}");
+                }
+            }
+        }
+        assert_eq!(shown.state(), DiskState::Unread, "{}", node.at);
         shown.close();
     }
     println!(
-        "damage: a folder with an unreadable node: ok: {} nodes, the entries in the others listed",
-        of_folder.len()
+        "damage: a folder with unreadable nodes: ok: {} of its own, two at once, {} shared",
+        own.len(),
+        shared.len()
     );
 }
 
@@ -3328,6 +3442,7 @@ fn main() -> ExitCode {
     check_relabelled(&smoke, &smoke_bytes);
     check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
     check_data_alone(&smoke, &smoke_bytes, &smoke_nodes);
+    check_bad_entry(&smoke, &smoke_bytes, &smoke_nodes);
     check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
     check_missing(&smoke, &smoke_bytes, &smoke_nodes);
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);

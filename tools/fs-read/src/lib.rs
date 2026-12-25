@@ -497,7 +497,7 @@ pub struct DirEntry {
 #[derive(Debug, Default)]
 pub struct Listing {
     pub entries: Vec<DirEntry>,
-    /// Why entries are missing whose names were read: one each.
+    /// Why entries are missing that are there: one each.
     pub lost: Vec<Error>,
     /// Why parts of it are missing, of which nobody knows how many entries they have, if any.
     pub gaps: Vec<Error>,
@@ -783,12 +783,9 @@ impl Volume {
     pub fn list_dir(&self, dir: SubvolInum) -> Result<Listing> {
         let begin = self.begin();
         let mut hash = self.noted(begin, self.dir_hash(dir))?;
-        let (names, gaps) = self.names(dir, &mut hash)?;
-        let mut listing = Listing {
-            entries: Vec::with_capacity(names.len()),
-            lost: Vec::new(),
-            gaps,
-        };
+        let mut listing = Listing::default();
+        let names = self.names(dir, &mut hash, &mut listing)?;
+        listing.entries.reserve_exact(names.len());
         for name in names {
             let name = OsString::from_vec(name);
             let begin = self.begin();
@@ -807,18 +804,19 @@ impl Volume {
         Ok(listing)
     }
 
-    /// The names in the directory @dir, whose hash info is @hash, sorted; and why parts of it are missing.
-    /// After a node that cannot be read it goes on behind it. An error as in [`Volume::list_dir`].
+    /// The names in the directory @dir, whose hash info is @hash, sorted; and in @listing why others are
+    /// missing. The engine's readdir ends at the first entry or node it fails at, so it is asked again from
+    /// behind that. An error as in [`Volume::list_dir`].
     fn names(
         &self,
         dir: SubvolInum,
         hash: &mut str_hash::HashInfo<'_>,
-    ) -> Result<(Vec<Vec<u8>>, Vec<Error>)> {
+        listing: &mut Listing,
+    ) -> Result<Vec<Vec<u8>>> {
         let mut names = Names {
             names: Vec::new(),
             pos: 0,
         };
-        let mut gaps = Vec::new();
         loop {
             let begin = self.begin();
             let Err(e) = dirent::readdir(self.engine(), dir, hash, &mut names) else {
@@ -829,24 +827,42 @@ impl Volume {
             if failed.is_of_the_device() {
                 return Err(failed);
             }
-            gaps.push(failed);
-            if !says_node_unreadable(e) || self.lost_root(Btree::dirents) {
-                break;
-            }
-            // The names whose place is the node's last one, in a newer snapshot, are left out with it.
-            match self.first_unreadable(Btree::dirents, spos(dir.inum, names.pos, 0)) {
-                Ok(Some((end, _))) if end.inode == dir.inum && end.offset < u64::MAX => {
-                    names.pos = names.pos.max(end.offset) + 1;
+            // Every entry before @names.pos was given: the next one is what it failed at, if it is there.
+            let behind = match self.next_entry(dir, names.pos) {
+                Ok(Some(at)) => {
+                    listing.lost.push(failed);
+                    Some(at)
                 }
-                // It was the last one, or where it ends is not known: the gap is told either way.
-                Ok(_) | Err(_) => break,
+                next => {
+                    listing.gaps.push(failed);
+                    match next {
+                        Err(e) if says_node_unreadable(e) => self.end_of_gap(dir, names.pos),
+                        _ => None,
+                    }
+                }
+            };
+            match behind.and_then(|at| at.max(names.pos).checked_add(1)) {
+                Some(pos) => names.pos = pos,
+                None => break,
             }
         }
-        if names.names.is_empty() && !gaps.is_empty() {
-            return Err(gaps.swap_remove(0));
+        if names.names.is_empty() && listing.lost.is_empty() && !listing.gaps.is_empty() {
+            return Err(listing.gaps.swap_remove(0));
         }
         names.names.sort();
-        Ok((names.names, gaps))
+        Ok(names.names)
+    }
+
+    /// Where the node of the directory @dir's entries ends that cannot be read, the first from @from on; None
+    /// if the directory ends in it, or if that is not known. An entry at that very place, but in the next
+    /// node as it is of another snapshot, is left out with it.
+    fn end_of_gap(&self, dir: SubvolInum, from: u64) -> Option<u64> {
+        if self.lost_root(Btree::dirents) {
+            return None;
+        }
+        let first = self.first_unreadable(Btree::dirents, spos(dir.inum, from, 0));
+        let (end, _) = first.ok().flatten()?;
+        (end.inode == dir.inum).then_some(end.offset)
     }
 
     /// The hash info of the directory @dir, which its entries are found by.

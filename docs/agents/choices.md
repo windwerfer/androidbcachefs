@@ -10,7 +10,9 @@ moved unchanged.
 - **Damage of the index and damage of a file's data are kept apart** (`Damage::index`, `Sign::WrongData`), as the plan gives folders a line only
   for the first. An extent that is not there is damage of the index; one that a writer marked as lost is damage of that file: the index says
   so and is right. A failed read alone counts for no folder: a node that could not be read leaves a sign of its own.
-- **A folder is listed as far as it can be read** (`Volume::list_dir`): past a name whose lookup fails, and on behind a node that cannot be read.
+- **A folder is listed as far as it can be read** (`Volume::list_dir`): past an entry that cannot be read, and on behind a node that cannot be read.
+  After a failure it asks the btree whether an entry is next: if so, that one is left out and counted, whatever failed about it, also if it was
+  a node of another btree. Only if the btree itself cannot say, a part of the folder is missing.
   `Volume::read_dir` stays strict, for the callers that compare trees.
 - **A folder that misses entries says that first, then what is known of the disk.** The number is told only if each missing one was met.
 - **The damage comes before the device in the summary,** as the end of that line may be cut off.

@@ -390,8 +390,8 @@ Withdrawn: it concerned tooling outside this repository.
 ## G35: one damaged directory entry fails its whole listing
 - **Status:** closed 2026-12-25 (session damage-d5; the owner decided on 2026-12-22 that a damaged folder opens); not compiled or
   run when this was written.
-- `Volume::list_dir` (`tools/fs-read/src/lib.rs`) leaves out a name whose lookup fails, goes on behind a node of the folder that
-  cannot be read, and says what is missing; the app marks the folder and warns above its entries. It is an error only if nothing of
+- `Volume::list_dir` (`tools/fs-read/src/lib.rs`) leaves out an entry that cannot be read or whose lookup fails, goes on behind it
+  and behind a node of the folder that cannot be read, and says what is missing; the app marks the folder and warns above its entries. It is an error only if nothing of
   the folder can be read or the device fails as a whole. `Volume::read_dir` gives all entries or an error, as before.
 
 ## G36: `known` map in `registry.rs` grows unbounded while a volume stays open
@@ -491,7 +491,9 @@ Withdrawn: it concerned tooling outside this repository.
 - **Not used as a sign:** the device's checksum counter, as the torn journal entry of a normal unplug adds to it.
 - **"Found" can also be an inconsistency that harmed no answer:** in the test many cases have the damage known and every
   answer right.
-- **Not tested:** the kinds of damage G14 lists, and a filesystem over several devices (G32).
+- **Not tested:** the kinds of damage G14 lists, a filesystem over several devices (G32), and of a folder listed in part: a node of its
+  entries between root and leaves (the largest image has none), a subvolume whose own node cannot be read, and entries of other snapshots
+  at the end of an unreadable node (no image has several nodes of subvolumes, or snapshots). What is left out there is said without a number.
 
 ## G39: the `errors` option of a disk
 - **Status:** closed 2026-12-24 (session d3-fix): the open sets `errors=fix_safe` in `open_devs` (`tools/fs-read`), so every disk is

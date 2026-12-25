@@ -582,6 +582,32 @@ impl Volume {
             .expect("the failure just added")
     }
 
+    /// The place of the first entry from @from on that the directory @dir lists, whatever is wrong with it.
+    pub(crate) fn next_entry(
+        &self,
+        dir: SubvolInum,
+        from: u64,
+    ) -> std::result::Result<Option<u64>, BchError> {
+        let trans = btree_trans!(self.engine());
+        let snapshot =
+            trans.lockrestart_do(|t| subvolume::lookup(t, dir.subvol).map(|s| s.snapshot()))?;
+        let mut next = None;
+        let start = spos(dir.inum, from, snapshot);
+        let mut iter = BtreeIter::new(&trans, Btree::dirents, start, BtreeIterFlags::empty());
+        iter.for_each_max(&trans, pos(dir.inum, u64::MAX), |_, _, k| {
+            // A subvolume's entry is listed in one subvolume only.
+            let elsewhere = |d: Dirent<'_>| {
+                matches!(d.target(), DirentTarget::Subvol { parent, .. } if parent != dir.subvol)
+            };
+            if Dirent::new(k).is_none_or(elsewhere) {
+                return Ok(ControlFlow::Continue(()));
+            }
+            next = Some(k.k.p.offset);
+            Ok(ControlFlow::Break(()))
+        })?;
+        Ok(next)
+    }
+
     /// Whether the btree @btree is without the root it had.
     pub(crate) fn lost_root(&self, btree: Btree) -> bool {
         let error = self.engine().btree.cache.roots.error(btree.0).is_some();
