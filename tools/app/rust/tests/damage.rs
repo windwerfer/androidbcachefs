@@ -3564,10 +3564,10 @@ fn warned(refused: impl FnOnce()) -> Vec<String> {
     frame.controls.into_iter().map(|c| c.name).collect()
 }
 
-/// The texts of the notifications that are due.
+/// All that the notifications that are due say, as Java gets it.
 fn notified() -> Vec<String> {
     let due = std::iter::from_fn(|| api::wait_for_notice(Some(Duration::ZERO)));
-    due.filter_map(|notice| Some(notice.note?.text)).collect()
+    due.flat_map(|notice| notice.to_java()).collect()
 }
 
 /// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
@@ -3575,7 +3575,12 @@ fn notified() -> Vec<String> {
 fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     const SWITCHES: usize = 200;
     const OPENS: usize = 20;
+    // One that is held back comes within ten seconds; without that, when the limit is over.
+    const LIMIT: Duration = Duration::from_secs(60);
+    const IN_TIME: Duration = Duration::from_secs(30);
     let shown = marks.open(image, Vec::new(), Vec::new());
+    // So that the file's path is known.
+    shown.list(&shown.top()).unwrap();
     let open = || api::open(id.to_string(), "r");
     let option = UnverifiedToo::on();
     let handle = open().unwrap().handle;
@@ -3587,18 +3592,35 @@ fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     assert!(e.msg.ends_with(texts::APP_TELLS_MORE), "{e}");
     // Seen in the app, so that only what comes now has a notification.
     api::front(true);
-    notified();
+    let mut said = notified();
     api::front(false);
     let buttons = warned(|| drop(open().unwrap_err()));
     assert_eq!(buttons, [texts::OPEN_ANYWAY, texts::CANCEL]);
     let refused = texts::NOTICE_UNVERIFIED_IS.to_string();
-    assert!(notified().contains(&refused));
+    let first = notified();
+    assert!(first.contains(&refused), "{first:?}");
     // Another one so soon after it is held back, and told later though nothing else happens.
     drop(open().unwrap_err());
-    assert!(!notified().contains(&refused));
-    let later = api::wait_for_notice(Some(Duration::from_secs(60)));
-    let later = later.and_then(|notice| notice.note);
-    assert_eq!(later.map(|note| note.text), Some(refused));
+    let soon = notified();
+    assert!(!soon.contains(&refused), "{soon:?}");
+    let asked = Instant::now();
+    let later = api::wait_for_notice(Some(LIMIT)).expect("the one held back");
+    let waited = asked.elapsed();
+    assert!(waited < IN_TIME, "told only after {waited:?}");
+    let later = later.to_java();
+    assert!(later.contains(&refused), "{later:?}");
+    // The disk's was given with the file in its count. A locked device may show them: no file is named.
+    let list = listed_of(api::snapshot().disks[0].listed);
+    let [(What::File, Kind::Unverified, Some(path))] = &list[..] else {
+        panic!("{list:?}");
+    };
+    let name = path.rsplit('/').next().unwrap();
+    said.extend(first.into_iter().chain(soon).chain(later));
+    assert!(
+        said.iter().any(|text| text.contains(texts::SO_FAR)),
+        "{said:?}"
+    );
+    assert!(!said.iter().any(|text| text.contains(name)), "{said:?}");
     read.extend(api::read(handle, half as u64, want.len()).unwrap());
     assert!(read == want, "read on after the option was switched off");
     api::release(handle).unwrap();
