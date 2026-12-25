@@ -5,6 +5,16 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d9 (after the review of the notifications)
+
+- **Whether our app is in front is told from the main thread,** the one call into Rust that is: it takes two short locks and waits for nothing. On the
+  worker thread it waited for a slow disk's open, and what was refused meanwhile counted as seen. Before the library is loaded the notifications' own thread tells it.
+- **Android is asked whether the service has its place** (`getForegroundServiceType`), in place of a flag of ours: with the battery use "Restricted" it ignores the start silently.
+- **A refusal held back for the ten seconds is told when they are over,** without waiting for other news.
+- **The question for the permission counts as asked once there is an answer, or after the second time** (`asked for notifications: no`, `once`, `yes` in the settings file). The second
+  time is the next start or return of the app, not at once: something else took the screen, perhaps Android's question about a stick.
+- **The plain text has a line for each kind of refused file,** the ones of the first screen; not the report, which has the log.
+
 ## 2026-12-25: taken by session damage-d9 (the notifications)
 
 - **No file is named in a notification,** as a locked device may show it to others; the decisions do not ask for a name. The one of the disk has the

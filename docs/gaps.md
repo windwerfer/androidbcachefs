@@ -342,7 +342,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **Status:** open: a service is written, never run (plan-damage D9; owner decision 2026-12-22, Q6).
 - Android may kill a background process that no client holds; an open volume and its root go with
   it. Not measured. `DiskService` (`connectedDevice`) is there to prevent it while a disk is open. Not if Android refuses it, as when the user left
-  our app before the disk was open: then all is as before until our screen is opened again (plan-damage section 11).
+  our app before the disk was open, or set its battery use to "Restricted": then all is as before until our screen is opened again (plan-damage section 11).
 - To see on the tablet: that the service starts with a stick, also one allowed without a question, and that it ends with the unplug.
 
 ## G30: Android may offer to format an unsupported USB disk
@@ -523,7 +523,7 @@ Withdrawn: it concerned tooling outside this repository.
 - **The warning about a refused file waits in our app:** the message of the failed open names the app, and a notification leads there (plan-damage
   D9). Without the permission for notifications only the message does, and the other app may not show it. A file that is open from before the option has to be opened again; the other app gets only an error number for a
   failed read, so the sentence that says so is in the log alone. A refusal is forgotten when Android ends the process (G29). The warning does not name the file. The plain text
-  that replaces the screens if they cannot be drawn has neither the warning nor the settings.
+  that replaces the screens if they cannot be drawn has one line of the warning, and no settings.
 - **The rescue of damaged files on our screens** (plan-damage D8), never seen on a device: whether the Files app opens at the place, and
   whether it has it in its side menu at once after the press. The warnings about a refused file do not say which file it is, and offer the rescue of its
   disk alone; of two files of one kind refused one after the other only the newer one's waits behind the line on the first screen. A damaged
@@ -535,11 +535,13 @@ Withdrawn: it concerned tooling outside this repository.
   - **a stick that we cannot read has none**, though the decision (2026-12-22, Q6) wants its file system named there: nothing of it is held open,
     so the service would keep the app running for nothing. Our screen names it;
   - the one of a refused file makes no sound and does not pop up. It does not say which file or disk, nor that several were refused. One about an unverified file goes only with
-    the last disk, as the refusal does not carry its own. Another refusal within ten seconds does not bring it back if it was swiped away;
-  - whether our app is in front is told on the thread that also opens disks: while a slow one is being opened, a file refused on another disk may bring the notification
-    over our own screen, until the open ends;
+    the last disk, as the refusal does not carry its own. Swiped away, it is back for another refusal, ten seconds after it was shown at the earliest;
+  - if the user left our app with the warning before a rescue open, the tap leads to that one; the one about the refused file waits behind its line on the first screen;
+  - turned off by the user during a copy, or swiped away (Android 14 allows that for the one of the disk): whether the service goes on is not tried. With the battery use
+    "Restricted" Android gives us no service; the app sees that and asks for it again when it comes to the front;
   - the damage of a disk that was pulled out is on our screen only, not in a notification;
-  - if the drawing of the screens failed, the question for the permission does not come, and the tap leads to the plain text without the warning.
+  - if the drawing of the screens failed, the question for the permission does not come, and the tap leads to the plain text: a line says that a file was refused, not how to
+    open it. The line stays until the process ends. The question comes a second time if it was closed without an answer, not a third.
 - **Settings:** a version of the app that has others does not read the file of the one before and begins with the defaults. If the process
   ends in the moment between a press and the end of the write, the earlier settings or the defaults are back; the option for unverified
   files stays on only if it ends before the old file is removed, the first thing done after the press.
