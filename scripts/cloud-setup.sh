@@ -89,7 +89,7 @@ export ROOT=$REPO
 # shellcheck source=/dev/null
 . scripts/lib.sh
 # shellcheck source=/dev/null
-(. scripts/android-toolchain.sh; "$JAVA_HOME/bin/java" -version 2>&1 | head -n 1; "$GRADLE" --version | grep '^Gradle')
+(. scripts/android-toolchain.sh; "$JAVA_HOME/bin/java" -version 2>&1 | sed -n 1p; "$GRADLE" --version | grep '^Gradle')
 scripts/android-deps.sh
 for d in bcachefs-tools tools; do (cd "$d" && cargo fetch --locked --quiet); done
 
