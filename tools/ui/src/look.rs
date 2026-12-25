@@ -12,6 +12,10 @@ use egui::{
 pub(crate) const TOUCH: f32 = 48.0;
 /// The most width of the column of text on a wide screen, for text of the usual size.
 const COLUMN: f32 = 640.0;
+/// How far a finger may move, in points, and how many seconds it may rest for a tap to press. Android's
+/// own buttons allow 8 dp and any time; egui's 6 points and 0.8 s are a mouse's.
+const TAP_MOVES: f32 = 8.0;
+const TAP_RESTS: f64 = 10.0;
 /// The space between the parts of a screen, and inside a card.
 pub(crate) const GAP: f32 = 12.0;
 
@@ -50,6 +54,10 @@ fn factor(scale: f32) -> f32 {
 pub(crate) fn apply(ctx: &Context, scale: f32, appearance: ThemePreference) {
     let factor = factor(scale);
     ctx.set_theme(appearance);
+    ctx.options_mut(|options| {
+        options.input_options.max_click_dist = TAP_MOVES;
+        options.input_options.max_click_duration = TAP_RESTS;
+    });
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, SMALL),
