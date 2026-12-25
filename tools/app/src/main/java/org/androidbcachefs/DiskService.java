@@ -121,7 +121,7 @@ public final class DiskService extends Service {
                 .setOngoing(disks)
                 .setAutoCancel(!disks);
         for (int i = 4; i + 1 < notice.length; i += 2) {
-            PendingIntent files = opens(app, MainActivity.files(notice[i + 1]));
+            PendingIntent files = opens(app, MainActivity.files(app, notice[i + 1]));
             builder.addAction(new Notification.Action.Builder(null, notice[i], files).build());
         }
         return builder.build();
