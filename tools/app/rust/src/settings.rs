@@ -230,7 +230,13 @@ impl Keeper {
         // Maybe newer: the last to write has the newest.
         let (_, now) = self.dir_and_now();
         match write_new(&dir, now).and_then(|()| self.place(&dir, now)) {
-            Ok(true) => locked(&self.state).unsaved = false,
+            Ok(true) => {
+                let mut state = locked(&self.state);
+                // A newer change may have found nobody to write it.
+                if state.now == now {
+                    state.unsaved = false;
+                }
+            }
             Ok(false) => {}
             Err(e) => {
                 let left = self.remove(&dir).err();
