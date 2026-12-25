@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use abfs_app::api;
-use abfs_app::settings::{Asked, FILE, Settings};
+use abfs_app::settings::{self, Asked, FILE, Settings};
 use abfs_ui::egui::ThemePreference;
 
 /// Waits until the file in @dir ends with @text: another thread writes it.
@@ -48,6 +48,11 @@ fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     api::notices_asked();
     let asked = "\nopen unverified files too: off\nappearance: light\n";
     wait_for(&dir, &format!("notifications: once{asked}"));
+    api::notices_answered();
+    wait_for(&dir, &format!("notifications: yes{asked}"));
+    // An answer to the first question is one too: there is no second.
+    settings::change(|settings| settings.notices_asked = Asked::No);
+    wait_for(&dir, &format!("notifications: no{asked}"));
     api::notices_answered();
     wait_for(&dir, &format!("notifications: yes{asked}"));
     // Many in a row: the last one stays.
