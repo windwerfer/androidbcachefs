@@ -1300,7 +1300,11 @@ fn a_later_warning_has_to_be_looked_at_as_the_first_one() {
     let guarded = |test: &mut Test, button: &str, does: &Action, at: &str| {
         assert_eq!(test.press(button), [], "{at}: at once");
         test.wait(1.0);
-        assert_eq!(test.press(button), [does.clone()], "{at}: after a second");
+        assert_eq!(
+            test.press(button),
+            std::slice::from_ref(does),
+            "{at}: after a second"
+        );
     };
     for (i, (first, leave)) in firsts.iter().enumerate() {
         for (second, button, does) in &seconds {
