@@ -160,6 +160,8 @@ fn check_refused() {
     // After the lines of the disks closed before.
     let shown = api::status();
     let (_, shown) = shown.rsplit_once("cannot be opened: ").expect("refused");
+    // The files refused before are told below it.
+    let shown = shown.replace(texts::REFUSED_NOT_WHOLE, "");
     assert!(!shown.contains("amage"), "{shown}");
     println!("state: refused: ok: {e}");
 }
@@ -243,8 +245,9 @@ fn each_disk_has_its_state() {
         false,
         nothing,
     );
+    // First, as the app keeps what the others find on the same image.
+    check_notices();
     check_reads();
     check_refused();
-    check_notices();
     println!("state: passed");
 }
