@@ -2,8 +2,8 @@
 //! What several screens are made of. Marks and icons are painted, as a device's font may lack them.
 
 use egui::{
-    Align, Button, Color32, Frame, Label, Layout, Pos2, Rect, Response, RichText, Role, Sense,
-    Shape, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    Align, AsIdSalt, Button, Color32, Frame, Label, Layout, Pos2, Rect, Response, RichText, Role,
+    Sense, Shape, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 
 use crate::look::{self, GAP, TOUCH};
@@ -45,9 +45,22 @@ pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// A button as wide as the column, its text on as many lines as it needs; whether it was pressed.
-pub(crate) fn button(ui: &mut Ui, text: &str) -> bool {
-    let row = ui.vertical_centered_justified(|ui| ui.add(Button::new(text).wrap()));
-    row.inner.clicked()
+/// @key is what it does and to what, unlike that of any other button. egui itself tells widgets
+/// apart by their number on the screen (also in `push_id`), so a press held while something appears
+/// above would end on another button. One that moved away from the finger is not pressed either.
+pub(crate) fn button(ui: &mut Ui, key: impl AsIdSalt, text: &str) -> bool {
+    let id = ui.scope_id().with(key);
+    let scope = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
+        let row = ui.vertical_centered_justified(|ui| ui.add(Button::new(text).wrap()));
+        row.inner
+    });
+    let button = scope.inner;
+    let near = button.rect.expand(ui.style().interaction.interact_radius);
+    // Without a pointer it was pressed by a key.
+    let is_there = button
+        .interact_pointer_pos()
+        .is_none_or(|at| near.contains(at));
+    button.clicked() && is_there
 }
 
 /// @line behind the mark of its weight.

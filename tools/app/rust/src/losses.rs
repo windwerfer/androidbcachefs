@@ -127,6 +127,13 @@ impl Counts {
             .any(Count::any)
     }
 
+    /// Whether there were others, not counted and not in the list.
+    pub fn more(&self) -> bool {
+        [self.damaged, self.unverified, self.unread, self.folders]
+            .into_iter()
+            .any(|count| count.more)
+    }
+
     fn of(&mut self, entry: &Entry) -> &mut Count {
         match (entry.what, entry.doubt()) {
             (What::Folder, _) => &mut self.folders,
@@ -162,8 +169,21 @@ pub struct Listed {
     /// Names the list in this process, for [`crate::api::losses`].
     pub list: u64,
     pub counts: Counts,
+    /// Another number whenever anything in the list is another, its counts or an entry.
+    pub changed: u64,
     /// The damage known of the same disk when it was closed before.
     pub earlier: Option<DiskState>,
+}
+
+/// A part of a list, in the order of [`Losses::entries`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Part {
+    pub counts: Counts,
+    /// How many entries the whole list has.
+    pub total: usize,
+    /// The place of the first of these in it.
+    pub first: usize,
+    pub entries: Vec<Entry>,
 }
 
 /// A copy of a list.
@@ -211,6 +231,8 @@ struct List {
     /// Each with its number in the order they were met.
     entries: HashMap<SubvolInum, (u64, Entry)>,
     counts: Counts,
+    /// How often it changed.
+    changed: u64,
     path_bytes: usize,
 }
 
@@ -238,7 +260,9 @@ impl List {
                 found.serious(),
             )
         {
-            self.counts.of(&found).more = true;
+            let more = &mut self.counts.of(&found).more;
+            self.changed += u64::from(!*more);
+            *more = true;
             return;
         }
         let mut met = self.entries.len() as u64;
@@ -267,6 +291,9 @@ impl List {
         };
         self.path_bytes += found.path_len();
         self.counts.of(&found).met += 1;
+        let old = self.entries.get(&found.inum);
+        let same = old.is_some_and(|(_, old)| *old == found);
+        self.changed += u64::from(!same);
         self.entries.insert(found.inum, (met, found));
     }
 
@@ -274,13 +301,42 @@ impl List {
         Listed {
             list: self.id,
             counts: self.counts,
+            changed: self.changed,
             earlier: self.earlier,
+        }
+    }
+
+    /// What the entries are ordered by.
+    fn place((met, entry): &&(u64, Entry)) -> (What, Reverse<DoubtKind>, u64) {
+        (entry.what, Reverse(entry.doubt()), *met)
+    }
+
+    /// At most @most entries from @first on, or from the start if there is none at @first. Only these are
+    /// sorted and copied.
+    fn part(&self, first: usize, most: usize) -> Part {
+        let mut entries: Vec<&(u64, Entry)> = self.entries.values().collect();
+        let total = entries.len();
+        let first = if first < total { first } else { 0 };
+        if first > 0 {
+            entries.select_nth_unstable_by_key(first, Self::place);
+        }
+        let mut entries = entries.split_off(first);
+        if most < entries.len() {
+            entries.select_nth_unstable_by_key(most, Self::place);
+            entries.truncate(most);
+        }
+        entries.sort_unstable_by_key(Self::place);
+        Part {
+            counts: self.counts,
+            total,
+            first,
+            entries: entries.into_iter().map(|(_, e)| e.clone()).collect(),
         }
     }
 
     fn copy(&self) -> Losses {
         let mut entries: Vec<&(u64, Entry)> = self.entries.values().collect();
-        entries.sort_unstable_by_key(|(met, e)| (e.what, Reverse(e.doubt()), *met));
+        entries.sort_unstable_by_key(Self::place);
         Losses {
             counts: self.counts,
             entries: entries.into_iter().map(|(_, e)| e.clone()).collect(),
@@ -319,6 +375,7 @@ impl Lists {
             earlier: None,
             entries: HashMap::new(),
             counts: Counts::default(),
+            changed: 0,
             path_bytes: 0,
         });
         self.last_id
@@ -355,6 +412,10 @@ impl Lists {
 
     pub(crate) fn losses(&self, id: u64) -> Option<Losses> {
         self.get(id).map(List::copy)
+    }
+
+    pub(crate) fn part(&self, id: u64, first: usize, most: usize) -> Option<Part> {
+        self.get(id).map(|list| list.part(first, most))
     }
 
     /// The disk of the list @id closed, @disk being the last known of it.
@@ -507,6 +568,62 @@ mod tests {
         let entries = lists.losses(id).unwrap().entries;
         let order: Vec<u64> = entries.iter().map(|e| e.inum.inum).collect();
         assert_eq!(order, [6, 4, 3, 5, 2, 1]);
+    }
+
+    #[test]
+    fn a_part_is_the_same_piece_of_the_whole_list() {
+        let (mut lists, id) = one();
+        let empty = lists.part(id, 7, 10).unwrap();
+        assert_eq!((empty.total, empty.first, empty.entries.len()), (0, 0, 0));
+        for inum in 1..=100 {
+            let kind = [Kind::Io, Kind::Unverified, Kind::Damaged][inum as usize % 3];
+            lists.add(id, entry(inum, kind));
+            lists.add(id, folder(1000 + inum, kind));
+        }
+        let whole = lists.losses(id).unwrap();
+        for (first, most) in [(0, 10), (10, 10), (195, 10), (0, 500), (199, 1), (50, 150)] {
+            let part = lists.part(id, first, most).unwrap();
+            assert_eq!((part.counts, part.total), (whole.counts, 200));
+            assert_eq!(part.first, first);
+            let end = (first + most).min(200);
+            assert_eq!(part.entries, whole.entries[first..end], "{first}, {most}");
+        }
+        let beyond = lists.part(id, 200, 10).unwrap();
+        assert_eq!(
+            (beyond.first, &beyond.entries[..]),
+            (0, &whole.entries[..10])
+        );
+        assert_eq!(lists.part(id + 1, 0, 10), None);
+    }
+
+    #[test]
+    fn the_number_of_changes_grows_with_every_change_and_with_nothing_else() {
+        let (mut lists, id) = one();
+        let without_path = Entry {
+            path: None,
+            ..entry(1, Kind::Unverified)
+        };
+        let unchecked = Entry {
+            unchecked: true,
+            ..entry(1, Kind::Unverified)
+        };
+        for (found, changes) in [
+            (without_path.clone(), true),
+            (without_path.clone(), false),
+            // The counts stay as they are: its path becomes known, and that it was not all checked.
+            (entry(1, Kind::Unverified), true),
+            (without_path, false),
+            (unchecked, true),
+            (entry(1, Kind::Damaged), true),
+            (entry(1, Kind::Damaged), false),
+            (entry(2, Kind::Damaged), true),
+        ] {
+            let before = lists.listed(id).unwrap().changed;
+            let what = format!("{found:?}");
+            lists.add(id, found);
+            let after = lists.listed(id).unwrap().changed;
+            assert_eq!(after, before + u64::from(changes), "{what}");
+        }
     }
 
     #[test]

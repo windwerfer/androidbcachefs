@@ -15,7 +15,7 @@ mod warning;
 pub use egui;
 use egui::{CentralPanel, Context, FullOutput, Panel, RawInput, ScrollArea, Ui};
 
-pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Shown, Weight};
+pub use model::{Action, Disk, Entry, Failure, Form, Line, List, Shown, Warning, Weight};
 
 /// The most entries of a [`List`] on one page of it.
 pub const PAGE: usize = 50;
@@ -34,7 +34,7 @@ enum Page {
 pub struct Screens {
     page: Page,
     form: Form,
-    warning: bool,
+    warning: Option<Warning>,
     /// How many screens were opened, and how many warnings: egui keeps the place of what scrolls by
     /// name, and with a number in it nothing begins where an earlier one was left.
     opened: u64,
@@ -44,11 +44,11 @@ pub struct Screens {
 }
 
 impl Screens {
-    /// The warning about a file that cannot be verified over any screen, until one of its buttons
-    /// is pressed.
-    pub fn warn_unverified(&mut self) {
-        if !self.warning {
-            self.warning = true;
+    /// The warning @which about a file that cannot be verified over any screen, until one of its
+    /// buttons is pressed or another warning takes its place.
+    pub fn warn_unverified(&mut self, which: Warning) {
+        if self.warning != Some(which) {
+            self.warning = Some(which);
             self.warnings += 1;
         }
     }
@@ -105,14 +105,22 @@ impl Screens {
                 ui.ctx().request_repaint();
             }
             action = action.take().or(asked);
+            if let Some(after) = shown.again_in {
+                ui.ctx().request_repaint_after(after);
+            }
         });
         (output, action)
     }
 
     fn draw(&mut self, ui: &mut Ui, shown: &Shown) -> Option<Action> {
-        if self.warning {
-            let action = page(ui, ("warning", self.warnings), warning::draw);
-            self.warning = action.is_none();
+        if let Some(which) = self.warning {
+            let number = self.warnings;
+            let action = page(ui, ("warning", number), |ui| {
+                warning::draw(ui, which, number)
+            });
+            if action.is_some() {
+                self.warning = None;
+            }
             return action;
         }
         match self.page {
@@ -142,7 +150,7 @@ impl Screens {
                     self.page = Page::Status;
                 }
                 let turned = page(ui, ("list", self.opened), |ui| {
-                    list::draw(ui, shown.list.as_ref())
+                    list::draw(ui, list, shown.list.as_ref())
                 });
                 if let Some(first) = turned {
                     self.open(Page::List(list, first));

@@ -66,7 +66,7 @@ fn report(ui: &mut Ui, form: &mut Form) -> Option<Action> {
             },
         ),
     }
-    button(ui, texts::SHARE).then_some(Action::Share(*form))
+    button(ui, texts::SHARE, texts::SHARE).then_some(Action::Share(*form))
 }
 
 fn about(ui: &mut Ui, versions: &[String]) {

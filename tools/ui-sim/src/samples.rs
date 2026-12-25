@@ -16,6 +16,7 @@ fn line(weight: Weight, text: &str) -> Line {
 /// An open disk of which nothing bad is known.
 pub fn disk(name: &str) -> Disk {
     Disk {
+        key: (name.into(), None),
         name: name.into(),
         place: texts::place(UUID, DEVICE),
         access: texts::OPEN.into(),
@@ -192,6 +193,7 @@ pub fn with_list(shown: Shown, first: usize, total: usize) -> Shown {
         folder: (i % 7 != 6).then(|| texts::in_folder("/Pictures/2026/Somewhere far away")),
         wrong: match i % 3 {
             0 => line(Weight::Damage, &texts::missing(texts::IS_DAMAGED, 4096)),
+            1 if i.is_multiple_of(2) => line(Weight::Attention, texts::IS_UNCHECKED),
             1 => line(Weight::Attention, texts::IS_UNVERIFIED),
             _ => line(Weight::Attention, texts::IS_NOT_READ),
         },
@@ -199,6 +201,9 @@ pub fn with_list(shown: Shown, first: usize, total: usize) -> Shown {
     Shown {
         list: Some(List {
             of: "Backup".into(),
+            place: texts::place(UUID, DEVICE),
+            access: texts::OPEN.into(),
+            more: true,
             counts: damaged("").counts,
             total,
             first,

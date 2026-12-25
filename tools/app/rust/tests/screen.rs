@@ -2,8 +2,9 @@
 //! From a snapshot to the screen (`screen`), drawn and pressed without a graphics chip
 //! (tools/ui-sim). No engine runs.
 
+use abfs_app::api;
 use abfs_app::error::Kind;
-use abfs_app::losses::{Count, Counts, Entry, Listed, Losses, What};
+use abfs_app::losses::{Count, Counts, Entry, Listed, Part, What};
 use abfs_app::screen::Screen;
 use abfs_app::state::{Access, Disk, DiskState, Failure, Snapshot};
 use abfs_fs_read::{Cause, SubvolInum};
@@ -15,7 +16,8 @@ struct Test {
     device: Device,
     screen: Screen,
     snapshot: Snapshot,
-    losses: Option<Losses>,
+    /// The whole list.
+    losses: Option<Part>,
     /// How often the list was copied.
     copies: usize,
 }
@@ -37,10 +39,18 @@ impl Test {
         let (screen, snapshot) = (&mut self.screen, &self.snapshot);
         let (losses, copies) = (&self.losses, &mut self.copies);
         let mut draw = |ctx: &Context, input: RawInput| {
-            screen.frame(ctx, input, 1.0, snapshot, |list| {
-                assert_eq!(list, 5);
+            screen.frame(ctx, input, 1.0, snapshot, |list, first, most| {
+                assert_eq!((list, most), (5, PAGE));
                 *copies += 1;
-                losses.clone()
+                losses.as_ref().map(|whole| {
+                    let first = if first < whole.total { first } else { 0 };
+                    let entries = whole.entries.iter().skip(first).take(most);
+                    Part {
+                        first,
+                        entries: entries.cloned().collect(),
+                        ..whole.clone()
+                    }
+                })
             })
         };
         f(&mut self.device, &mut draw)
@@ -48,6 +58,10 @@ impl Test {
 
     fn settle(&mut self) -> Frame {
         self.with(|device, draw| device.settle(draw))
+    }
+
+    fn wait(&mut self, seconds: f64) -> Frame {
+        self.with(|device, draw| device.wait(seconds, draw))
     }
 
     fn press(&mut self, name: &str) -> Vec<Action> {
@@ -80,6 +94,8 @@ fn listed(counts: Counts) -> Option<Listed> {
     Some(Listed {
         list: 5,
         counts,
+        // As good as a number of changes for lists that only these tests make.
+        changed: counts.damaged.met,
         earlier: None,
     })
 }
@@ -91,8 +107,18 @@ fn entry(inum: u64, what: What, kind: Kind, path: Option<&str>) -> Entry {
         path: path.map(String::from),
         kind,
         cause: Cause::Other,
+        unchecked: false,
         missing: None,
     }
+}
+
+fn whole(counts: Counts, entries: Vec<Entry>) -> Option<Part> {
+    Some(Part {
+        counts,
+        total: entries.len(),
+        first: 0,
+        entries,
+    })
 }
 
 fn open_with(counts: Counts) -> Snapshot {
@@ -194,17 +220,20 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     let mut test = Test::new(open_with(counts(1, 1)));
     let mut torn = entry(2, What::File, Kind::Damaged, Some("/a/b/torn\n.jpg"));
     torn.missing = Some(512);
-    test.losses = Some(Losses {
-        counts: counts(1, 1),
-        entries: vec![
-            entry(1, What::Folder, Kind::Damaged, Some("/")),
-            torn,
-            entry(3, What::File, Kind::Unverified, Some("/top.txt")),
-            entry(4, What::File, Kind::Io, Some("somewhere/x")),
-            entry(5, What::File, Kind::Unverified, Some("alone")),
-            entry(6, What::File, Kind::Damaged, None),
-        ],
-    });
+    let mut unchecked = entry(7, What::File, Kind::Unverified, Some("/holes"));
+    unchecked.unchecked = true;
+    let mut met = counts(1, 1);
+    met.unread.more = true;
+    let entries = vec![
+        entry(1, What::Folder, Kind::Damaged, Some("/")),
+        torn,
+        entry(3, What::File, Kind::Unverified, Some("/top.txt")),
+        entry(4, What::File, Kind::Io, Some("somewhere/x")),
+        entry(5, What::File, Kind::Unverified, Some("alone")),
+        entry(6, What::File, Kind::Damaged, None),
+        unchecked,
+    ];
+    test.losses = whole(met, entries);
     assert_eq!(test.press(texts::SHOW_LIST), []);
     let frame = test.settle();
     let missing = texts::missing(texts::IS_DAMAGED, 512);
@@ -225,34 +254,40 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
         "alone",
         &unnamed,
         texts::IS_DAMAGED,
+        "holes",
+        texts::IS_UNCHECKED,
+        texts::LIST_FULL,
+        "id on usb:1",
+        texts::OPEN,
     ] {
         assert!(frame.has_text(text), "{text}: {}", frame.text());
     }
 }
 
+/// A list of @files damaged files.
+fn list_of(files: usize) -> Option<Part> {
+    let file = |i| entry(i as u64, What::File, Kind::Damaged, Some("/f"));
+    whole(counts(files as u64, 0), (0..files).map(file).collect())
+}
+
 #[test]
-fn a_list_is_copied_when_it_is_opened_and_when_it_grew() {
-    let list = |files: u64| Losses {
-        counts: counts(files, 0),
-        entries: (0..files)
-            .map(|i| entry(i, What::File, Kind::Damaged, Some("/f")))
-            .collect(),
-    };
-    let more = PAGE as u64 + 1;
-    let mut test = Test::new(open_with(counts(more, 0)));
-    test.losses = Some(list(more));
+fn a_page_is_copied_when_it_is_opened_and_when_the_list_changed() {
+    let mut test = Test::new(open_with(counts(PAGE as u64 + 1, 0)));
+    test.losses = list_of(PAGE + 1);
     test.settle();
     assert_eq!(test.copies, 0, "no list is open");
     test.press(texts::SHOW_LIST);
     test.press(texts::LATER);
     let frame = test.settle();
-    assert_eq!(test.copies, 1);
+    assert_eq!(test.copies, 2, "one for each page");
     assert!(frame.has_text(&texts::part_of(PAGE + 1, PAGE + 1, PAGE + 1)));
+    test.wait(3.0);
+    assert_eq!(test.copies, 2, "nothing changed");
 
     test.snapshot = open_with(counts(2, 0));
-    test.losses = Some(list(2));
+    test.losses = list_of(2);
     let frame = test.settle();
-    assert_eq!(test.copies, 2);
+    assert_eq!(test.copies, 3);
     assert!(frame.has_text(&texts::part_of(1, 2, 2)), "{}", frame.text());
 
     // Its disk is told of no more.
@@ -261,33 +296,191 @@ fn a_list_is_copied_when_it_is_opened_and_when_it_grew() {
 }
 
 #[test]
-fn a_setting_stays_as_the_user_set_it() {
+fn a_list_that_changes_all_the_time_is_copied_once_a_second() {
+    let mut test = Test::new(open_with(counts(1, 0)));
+    test.losses = list_of(1);
+    test.press(texts::SHOW_LIST);
+    test.wait(2.0);
+    assert_eq!(test.copies, 1);
+    // For ten seconds, another change in each frame.
+    for files in 2..=200 {
+        test.snapshot = open_with(counts(files, 0));
+        test.losses = list_of(files as usize);
+        test.with(|device, draw| device.frame(Vec::new(), draw));
+    }
+    assert!((9..=12).contains(&test.copies), "{}", test.copies);
+    // And the last one is shown without another change.
+    let frame = test.wait(1.5);
+    assert!(
+        frame.has_text(&texts::part_of(1, PAGE, 200)),
+        "{}",
+        frame.text()
+    );
+}
+
+#[test]
+fn a_list_that_is_not_the_newest_asks_for_another_frame() {
+    let mut test = Test::new(open_with(counts(1, 0)));
+    test.losses = list_of(1);
+    test.press(texts::SHOW_LIST);
+    test.wait(2.0);
+    // Two changes: the first is copied at once, the second later.
+    for files in [2, 3] {
+        test.snapshot = open_with(counts(files, 0));
+        test.losses = list_of(files as usize);
+        test.with(|device, draw| device.frame(Vec::new(), draw));
+    }
+    let input = RawInput::default();
+    let (snapshot, whole) = (&test.snapshot, &test.losses);
+    let losses = |_, _, _| whole.clone();
+    let ctx = &test.device.ctx;
+    let (output, _) = test.screen.frame(ctx, input, 1.0, snapshot, losses);
+    let delay = output
+        .viewport_output
+        .values()
+        .map(|v| v.repaint_delay)
+        .min();
+    output.drop_without_applying_deltas();
+    let second = std::time::Duration::from_secs(1);
+    assert!(delay.is_some_and(|delay| delay <= second), "{delay:?}");
+}
+
+/// The setting is the app's own ([`api::set_unverified_too`]), so one test has all that changes it.
+#[test]
+fn the_setting_is_the_one_of_the_app() {
+    let mut test = Test::new(api::snapshot());
+    test.press(texts::SETTINGS);
+    let press = |test: &mut Test, name: &str| {
+        let asked = test.press(name);
+        test.snapshot = api::snapshot();
+        asked
+    };
+    let on = |test: &mut Test| {
+        let shown = test
+            .settle()
+            .control(texts::UNVERIFIED_TOO)
+            .and_then(|c| c.on);
+        assert_eq!(shown, Some(api::snapshot().unverified_too));
+        api::snapshot().unverified_too
+    };
+    assert!(!on(&mut test), "off at first");
+    let asked = press(&mut test, texts::UNVERIFIED_TOO);
+    assert_eq!(asked, [Action::SetUnverifiedToo(true)]);
+    assert!(on(&mut test));
+    press(&mut test, texts::UNVERIFIED_TOO);
+    assert!(!on(&mut test));
+
+    test.screen.warn_unverified(false);
+    assert_eq!(press(&mut test, texts::CANCEL), [Action::CloseWarning]);
+    assert!(!on(&mut test));
+    test.screen.warn_unverified(true);
+    assert!(test.settle().control(texts::OPEN_ANYWAY).is_none());
+    assert_eq!(press(&mut test, texts::CLOSE), [Action::CloseWarning]);
+    assert!(!on(&mut test));
+    test.screen.warn_unverified(false);
+    let asked = press(&mut test, texts::OPEN_ANYWAY);
+    assert_eq!(asked, [Action::SetUnverifiedToo(true)]);
+    assert!(on(&mut test));
+    // Set by somebody else.
+    api::set_unverified_too(false);
+    test.snapshot = api::snapshot();
+    assert!(!on(&mut test));
+}
+
+#[test]
+fn the_appearance_stays_as_the_user_set_it() {
     let mut test = Test::new(Snapshot::default());
     test.press(texts::SETTINGS);
-    let on = |test: &mut Test, name: &str| test.settle().control(name).and_then(|c| c.on);
-    assert_eq!(
-        on(&mut test, texts::UNVERIFIED_TOO),
-        Some(false),
-        "off at first"
-    );
-    assert_eq!(
-        test.press(texts::UNVERIFIED_TOO),
-        [Action::SetUnverifiedToo(true)]
-    );
-    assert_eq!(on(&mut test, texts::UNVERIFIED_TOO), Some(true));
-    test.press(texts::UNVERIFIED_TOO);
     test.press(texts::DARK);
-    assert_eq!(on(&mut test, texts::DARK), Some(true));
+    let dark = test.settle().control(texts::DARK).and_then(|c| c.on);
+    assert_eq!(dark, Some(true));
+}
 
-    test.screen.warn_unverified();
-    assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
-    assert_eq!(on(&mut test, texts::UNVERIFIED_TOO), Some(false));
-    test.screen.warn_unverified();
-    assert_eq!(
-        test.press(texts::OPEN_ANYWAY),
-        [Action::SetUnverifiedToo(true)]
-    );
-    assert_eq!(on(&mut test, texts::UNVERIFIED_TOO), Some(true));
+#[test]
+fn an_earlier_state_of_a_disk_is_told_beside_the_disk() {
+    let mut earlier = disk(Access::Superseded, DiskState::DamageFound);
+    earlier.not_removed_safely = true;
+    earlier.listed = listed(counts(1, 0));
+    let mut now = disk(Access::Open, DiskState::NoDamageRecorded);
+    now.listed = Some(Listed {
+        list: 6,
+        counts: Counts::default(),
+        changed: 0,
+        earlier: None,
+    });
+    let mut test = Test::new(Snapshot {
+        disks: vec![now],
+        closed: vec![earlier],
+        ..Snapshot::default()
+    });
+    test.losses = list_of(1);
+    let frame = test.settle();
+    for text in [texts::SUPERSEDED, texts::DAMAGE_THEN, texts::OPEN] {
+        assert!(frame.has_text(text), "{text}: {}", frame.text());
+    }
+    for text in [texts::DAMAGE_FOUND, texts::NOT_REMOVED_SAFELY] {
+        assert!(!frame.has_text(text), "{text}: {}", frame.text());
+    }
+    // The one button of each: the disk's files, and the list of its earlier state.
+    let opened = [Action::OpenFiles("id".into())];
+    assert_eq!(test.press(texts::OPEN_FILES), opened);
+    assert_eq!(test.press(texts::SHOW_LIST), []);
+    assert!(test.settle().has_text(texts::SUPERSEDED));
+}
+
+#[test]
+fn a_disk_that_does_not_open_again_is_told_once_with_its_list() {
+    let mut refused = disk(Access::CannotOpen("why".into()), DiskState::DamageFound);
+    refused.listed = listed(counts(1, 0));
+    let mut closed = disk(Access::Closed, DiskState::DamageFound);
+    // It has grown since.
+    closed.listed = listed(counts(2, 0));
+    let mut test = Test::new(Snapshot {
+        closed: vec![closed],
+        failure: Some(Failure::Disk(refused)),
+        ..Snapshot::default()
+    });
+    test.losses = list_of(2);
+    let frame = test.settle();
+    let names = frame.texts.iter().filter(|t| t.text == "Backup").count();
+    assert_eq!(names, 1, "{}", frame.text());
+    assert!(frame.has_text("2 files damaged"), "{}", frame.text());
+    assert!(!frame.has_text(texts::CLOSED), "{}", frame.text());
+    test.press(texts::SHOW_LIST);
+    let frame = test.settle();
+    for text in ["cannot be opened: why", &texts::part_of(1, 2, 2)] {
+        assert!(frame.has_text(text), "{text}: {}", frame.text());
+    }
+}
+
+#[test]
+fn a_disk_that_goes_while_the_warning_is_shown_changes_the_screen_behind_it() {
+    let mut test = Test::new(open_with(counts(1, 0)));
+    test.losses = list_of(1);
+    test.press(texts::SHOW_LIST);
+    for (snapshot, shows) in [
+        (
+            Snapshot {
+                disks: vec![Disk {
+                    listed: listed(counts(1, 0)),
+                    ..disk(Access::Gone("why".into()), DiskState::DamageFound)
+                }],
+                ..Snapshot::default()
+            },
+            texts::gone("why"),
+        ),
+        (Snapshot::default(), texts::LIST_GONE.to_string()),
+    ] {
+        test.screen.warn_unverified(false);
+        test.settle();
+        test.snapshot = snapshot;
+        let frame = test.settle();
+        assert!(frame.has_text(texts::WARNING), "{}", frame.text());
+        assert!(!frame.has_text(&shows), "{}", frame.text());
+        assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        let frame = test.settle();
+        assert!(frame.has_text(&shows), "{shows}: {}", frame.text());
+    }
 }
 
 #[test]

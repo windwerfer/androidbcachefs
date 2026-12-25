@@ -9,19 +9,25 @@ use crate::parts::{button, line, small, text, title};
 use crate::status::counts;
 use crate::{List, PAGE, texts};
 
-/// The first entry of the page that a button asks for.
-pub(crate) fn draw(ui: &mut Ui, list: Option<&List>) -> Option<usize> {
+/// @list, the one with this @number; the first entry of the page that a button asks for.
+pub(crate) fn draw(ui: &mut Ui, number: u64, list: Option<&List>) -> Option<usize> {
     let Some(list) = list else {
         text(ui, texts::LIST_GONE);
         return None;
     };
     title(ui, &list.of);
+    small(ui, &list.place);
+    small(ui, &list.access);
+    ui.add_space(GAP / 2.0);
     small(ui, texts::LIST_IS);
     if list.entries.is_empty() {
         text(ui, texts::LIST_EMPTY);
         return None;
     }
     counts(ui, &list.counts);
+    if list.more {
+        text(ui, texts::LIST_FULL);
+    }
     ui.add_space(GAP);
     let end = list.first + list.entries.len();
     small(ui, &texts::part_of(list.first + 1, end, list.total));
@@ -35,10 +41,11 @@ pub(crate) fn draw(ui: &mut Ui, list: Option<&List>) -> Option<usize> {
     }
     ui.separator();
     let mut turned = None;
-    if end < list.total && button(ui, texts::LATER) {
+    let mut pressed = |name: &str| button(ui, (name, number, list.first), name);
+    if end < list.total && pressed(texts::LATER) {
         turned = Some(end);
     }
-    if list.first > 0 && button(ui, texts::EARLIER) {
+    if list.first > 0 && pressed(texts::EARLIER) {
         turned = Some(list.first.saturating_sub(PAGE));
     }
     turned

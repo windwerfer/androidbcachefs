@@ -4,10 +4,10 @@
 
 use abfs_ui::egui::accesskit::Role;
 use abfs_ui::egui::{
-    Context, MissingGlyphPolicy, Pos2, RawInput, Theme, ThemePreference, Vec2, vec2,
+    Context, Event, MissingGlyphPolicy, Pos2, RawInput, Theme, ThemePreference, Vec2, vec2,
 };
-use abfs_ui::{Action, Form, PAGE, Screens, Shown, look, texts};
-use abfs_ui_sim::{Control, Device, Frame, samples};
+use abfs_ui::{Action, Form, PAGE, Screens, Shown, Warning, look, texts};
+use abfs_ui_sim::{Control, Device, Frame, finger, samples};
 
 const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
 const SMALL: Vec2 = vec2(320.0, 480.0);
@@ -43,6 +43,12 @@ impl Test {
         let (screens, shown) = (&mut self.screens, &self.shown);
         let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
         self.device.scroll_to(name, &mut draw)
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Frame {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.frame(events, &mut draw)
     }
 
     fn press(&mut self, name: &str) -> Vec<Action> {
@@ -330,7 +336,7 @@ fn the_warning_has_the_approved_words_and_two_buttons() {
         test.device
             .ctx
             .set_missing_glyph_policy(MissingGlyphPolicy::Panic);
-        test.screens.warn_unverified();
+        test.screens.warn_unverified(Warning::Unverified);
         let frame = test.settle();
         check_layout(&frame, test.device.ctx.content_rect().width(), at);
         assert!(
@@ -349,7 +355,7 @@ fn the_warning_is_answered_once_and_gives_the_screen_back() {
     ] {
         on_every_device(&state("damage-found"), false, |mut test, at| {
             test.press(texts::SETTINGS);
-            test.screens.warn_unverified();
+            test.screens.warn_unverified(Warning::Unverified);
             assert_eq!(test.press(button), std::slice::from_ref(&answer), "{at}");
             let frame = test.settle();
             assert!(
@@ -418,7 +424,7 @@ fn each_warning_begins_at_its_top_and_the_screen_behind_it_keeps_its_place() {
     test.press(texts::SETTINGS);
     let place = test.scroll_to(texts::SHARE);
     for _ in 0..2 {
-        test.screens.warn_unverified();
+        test.screens.warn_unverified(Warning::Unverified);
         let frame = test.settle();
         assert!(begins_with(&frame, texts::WARNING), "{}", frame.text());
         test.scroll_to(texts::CANCEL);
@@ -499,6 +505,9 @@ fn a_list_is_drawn_whole_on_every_device() {
         test.press(texts::SHOW_LIST);
         let frame = test.settle();
         check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        for text in [texts::LIST_IS, texts::LIST_FULL, texts::OPEN] {
+            assert!(frame.has_text(text), "{at}: not {text:?}");
+        }
         let list = shown.list.as_ref().expect("a list");
         for entry in &list.entries {
             for text in [
@@ -531,23 +540,173 @@ fn a_press_that_moves_away_asks_for_nothing() {
     assert_eq!(button.role, Role::Button);
     let at = button.rect.center();
     let away = vec2(at.x, 5.0).to_pos2();
-    let (screens, shown) = (&mut test.screens, &test.shown);
-    let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
-    use abfs_ui::egui::{Event, Modifiers, PointerButton};
-    let button = |pos, pressed| Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
     for events in [
-        vec![Event::PointerMoved(at), button(at, true)],
+        vec![Event::PointerMoved(at), finger(at, true)],
         vec![Event::PointerMoved(away)],
-        vec![button(away, false)],
+        vec![finger(away, false)],
     ] {
-        assert_eq!(test.device.frame(events, &mut draw).action, None);
+        assert_eq!(test.frame(events).action, None);
     }
     test.settle();
+}
+
+/// The button number @nth of those with @name pressed, and let go once the app shows @after: in the
+/// frame that shows it first if @at_once, else later. What was asked for, and what is below the
+/// finger at last.
+fn hold(
+    test: &mut Test,
+    (name, nth): (&str, usize),
+    after: &Shown,
+    at_once: bool,
+) -> (Vec<Action>, Option<String>) {
+    let frame = test.settle();
+    let mut buttons = frame.controls.iter().filter(|c| c.name == name);
+    let at = buttons.nth(nth).expect("the button").rect.center();
+    let down = test.frame(vec![Event::PointerMoved(at), finger(at, true)]);
+    assert_eq!(down.action, None);
+    test.shown = after.clone();
+    if !at_once {
+        test.settle();
+    }
+    let up = test.frame(vec![finger(at, false)]);
+    let rest = [(); 3].map(|()| test.frame(Vec::new()).action);
+    let actions = [up.action].into_iter().chain(rest).flatten().collect();
+    let below = test.settle();
+    let below = below.controls.iter().find(|c| c.rect.contains(at));
+    (actions, below.map(|c| c.name.clone()))
+}
+
+fn on_a_high_screen(shown: &Shown) -> Test {
+    Test::new(vec2(PHONE.x, HIGH), Theme::Light, shown.clone())
+}
+
+#[test]
+fn a_button_held_while_the_disks_change_is_not_another_disks() {
+    let of = |names: &[&str], opening: &[&str]| Shown {
+        disks: names.iter().map(|name| samples::damaged(name)).collect(),
+        opening: opening.iter().map(|device| (*device).to_string()).collect(),
+        ..Shown::default()
+    };
+    let three = of(&["X", "A", "B"], &[]);
+    for name in [texts::OPEN_FILES, texts::SHOW_LIST] {
+        for at_once in [true, false] {
+            for (what, before, after, nth) in [
+                ("one opens", of(&["A", "B"], &["usb:3"]), three.clone(), 0),
+                ("one above goes", three.clone(), of(&["A", "B"], &[]), 1),
+                ("it goes itself", three.clone(), of(&["X", "B"], &[]), 1),
+                ("all go", three.clone(), of(&[], &[]), 1),
+            ] {
+                let mut test = on_a_high_screen(&before);
+                let (asked, below) = hold(&mut test, (name, nth), &after, at_once);
+                let what = format!("{what}, {name}, at once {at_once}");
+                assert_eq!(asked, [], "{what}");
+                assert_eq!(test.screens.wanted(), None, "{what}");
+                if nth == 1 && !after.disks.is_empty() {
+                    assert_eq!(below.as_deref(), Some(name), "{what}: B's is there");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_button_held_while_its_own_disk_gets_a_list_is_not_the_one_of_the_list() {
+    for at_once in [true, false] {
+        let after = Shown {
+            disks: vec![samples::damaged("A")],
+            ..Shown::default()
+        };
+        let before = Shown {
+            disks: vec![samples::disk("A")],
+            ..Shown::default()
+        };
+        let mut test = on_a_high_screen(&before);
+        let (asked, _) = hold(&mut test, (texts::OPEN_FILES, 0), &after, at_once);
+        assert_eq!((asked, test.screens.wanted()), (vec![], None));
+    }
+}
+
+#[test]
+fn a_button_held_while_the_list_grows_is_not_the_other_one() {
+    for at_once in [true, false] {
+        let list = |total| samples::with_list(state("damage-found"), PAGE, total);
+        let mut test = on_a_high_screen(&list(2 * PAGE));
+        test.press(texts::SHOW_LIST);
+        test.shown = samples::with_list(state("damage-found"), 0, 2 * PAGE);
+        test.press(texts::LATER);
+        test.shown = list(2 * PAGE);
+        let wanted = test.screens.wanted();
+        assert!(wanted.is_some_and(|(_, first)| first == PAGE));
+        let grown = list(2 * PAGE + 5);
+        let (asked, below) = hold(&mut test, (texts::EARLIER, 0), &grown, at_once);
+        assert_eq!(below.as_deref(), Some(texts::LATER), "where it was");
+        assert_eq!((asked, test.screens.wanted()), (vec![], wanted));
+    }
+}
+
+#[test]
+fn a_button_held_that_stays_at_its_place_is_pressed() {
+    let shown = state("damage-found");
+    let mut changed = shown.clone();
+    changed.disks.push(samples::disk("below it"));
+    for at_once in [true, false] {
+        let mut test = on_a_high_screen(&shown);
+        let (asked, _) = hold(&mut test, (texts::OPEN_FILES, 0), &changed, at_once);
+        let root = shown.disks[0].root.clone().expect("a root");
+        assert_eq!(asked, [Action::OpenFiles(root)]);
+    }
+}
+
+#[test]
+fn a_file_that_never_opens_has_a_warning_with_one_button() {
+    // With the title, to the letter as it was written with the owner's warning (plan-damage D12).
+    const WRITTEN: &str = "This file could not be fully verified. Part of the disk's index is \
+        damaged or could not be read. Parts of this file may be missing, and bcachefs can't tell whether \
+        they are. That is why it does not open, even if files that can't be verified are allowed.";
+    let whole = format!("{} {}", texts::WARNING, texts::UNCHECKED_IS);
+    assert_eq!(whole, WRITTEN);
+    on_every_device(&state("damage-found"), true, |mut test, at| {
+        test.screens.warn_unverified(Warning::Unchecked);
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        assert!(
+            frame.has_text(texts::UNCHECKED_IS),
+            "{at}: {}",
+            frame.text()
+        );
+        assert_eq!(names(&frame), [texts::CLOSE], "{at}");
+        assert_eq!(test.press(texts::CLOSE), [Action::CloseWarning], "{at}");
+        assert!(test.settle().control(texts::CLOSE).is_none(), "{at}");
+    });
+}
+
+#[test]
+fn a_warning_that_takes_the_place_of_another_is_not_answered_by_a_press_on_that() {
+    let mut test = on_a_high_screen(&state("open"));
+    test.screens.warn_unverified(Warning::Unchecked);
+    let at = test.scroll_to(texts::CLOSE);
+    test.frame(vec![Event::PointerMoved(at), finger(at, true)]);
+    test.screens.warn_unverified(Warning::Unverified);
+    assert_eq!(test.frame(vec![finger(at, false)]).action, None);
+    let frame = test.settle();
+    assert_eq!(names(&frame), [texts::OPEN_ANYWAY, texts::CANCEL]);
+}
+
+#[test]
+fn the_option_is_explained_without_a_promise_or_a_number() {
+    let text = texts::ABOUT_UNVERIFIED_TOO;
+    for part in [
+        "index",
+        "probably fine",
+        "a few may be wrong",
+        "damaged still",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains(|c: char| c.is_ascii_digit()), "{text}");
+    for text in [text, texts::WARNING_IS, texts::UNCHECKED_IS] {
+        assert!(!text.contains("  ") && !text.contains('\n'), "{text}");
+    }
 }
 
 #[test]

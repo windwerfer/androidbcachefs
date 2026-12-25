@@ -204,6 +204,7 @@ mod tests {
                         damaged,
                         ..Counts::default()
                     },
+                    changed: 0,
                     earlier: None,
                 }),
             }],

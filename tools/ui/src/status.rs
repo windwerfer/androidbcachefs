@@ -57,12 +57,12 @@ fn disk(ui: &mut Ui, disk: &Disk) -> Option<Pressed> {
     }
     let mut pressed = None;
     if let Some(list) = disk.list
-        && button(ui, texts::SHOW_LIST)
+        && button(ui, (texts::SHOW_LIST, &disk.key), texts::SHOW_LIST)
     {
         pressed = Some(Pressed::List(list));
     }
     if let Some(root) = &disk.root
-        && button(ui, texts::OPEN_FILES)
+        && button(ui, (texts::OPEN_FILES, &disk.key), texts::OPEN_FILES)
     {
         pressed = Some(Pressed::Files(root.clone()));
     }

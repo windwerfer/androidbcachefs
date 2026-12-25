@@ -3,6 +3,8 @@
 //! disk has a part in comes without control and bidirectional characters; who makes it sees to
 //! that.
 
+use std::time::Duration;
+
 use egui::ThemePreference;
 
 /// What the app knows, for one frame.
@@ -21,6 +23,9 @@ pub struct Shown {
     pub failure: Option<Failure>,
     /// The page of the list that [`crate::Screens::wanted`] names; None if it is no longer kept.
     pub list: Option<List>,
+    /// After which time to draw again though nothing else changes, as what is shown is not the
+    /// newest.
+    pub again_in: Option<Duration>,
     pub unverified_too: bool,
     pub appearance: ThemePreference,
     /// The system's factor for the size of text; 0 is taken for 1.
@@ -53,6 +58,9 @@ pub struct Line {
 /// A disk with bcachefs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disk {
+    /// Its root's id and the number of its list, if it has one: no other of [`Shown::disks`] has
+    /// both, though an earlier state of a disk has the same id.
+    pub key: (String, Option<u64>),
     pub name: String,
     /// Its UUID and the device it is on.
     pub place: String,
@@ -71,9 +79,13 @@ pub struct Disk {
 /// A part of the list of files and folders that were refused or not completely read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct List {
-    /// The disk's name.
+    /// The disk's name, place and access, as in [`Disk`].
     pub of: String,
+    pub place: String,
+    pub access: String,
     pub counts: Vec<String>,
+    /// More were met than the list has room for.
+    pub more: bool,
     /// How many entries the whole list has.
     pub total: usize,
     /// The place of the first of [`List::entries`] in it: a multiple of [`crate::PAGE`].
@@ -98,6 +110,15 @@ pub enum Form {
     Default,
     /// With them.
     Full,
+}
+
+/// Which warning about a file that did not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warning {
+    /// It cannot be verified, and opens if the user allows such files.
+    Unverified,
+    /// Not all of it could be checked, so that it does not open then either.
+    Unchecked,
 }
 
 /// What the user asked for.

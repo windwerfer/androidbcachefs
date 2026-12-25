@@ -3,14 +3,16 @@
 //! settings until they are stored (plan-goal6 S6). Makes no call of the engine; nothing is locked
 //! while it draws.
 
+use std::time::Duration;
+
 use abfs_android_glue::one_line;
 use abfs_fs_read::DoubtKind;
 use abfs_ui::egui::{Context, FullOutput, RawInput, ThemePreference};
-use abfs_ui::{Action, Line, PAGE, Screens, Shown, Weight, texts};
+use abfs_ui::{Action, Line, PAGE, Screens, Shown, Warning, Weight, texts};
 
-use crate::losses::{Counts, Entry, Losses, What};
-use crate::report;
+use crate::losses::{Entry, Listed, Part, What};
 use crate::state::{Access, Disk, DiskState, Snapshot};
+use crate::{api, report};
 
 impl From<abfs_ui::Form> for report::Form {
     fn from(form: abfs_ui::Form) -> report::Form {
@@ -21,45 +23,64 @@ impl From<abfs_ui::Form> for report::Form {
     }
 }
 
+/// The least time in seconds between two copies of the same page of a list: it can change with
+/// every call of another app, and a copy looks at all its entries.
+const COPY_EVERY: f64 = 1.0;
+
+/// A page of a list.
+struct Page {
+    list: u64,
+    /// The first entry that was asked for.
+    asked: usize,
+    /// [`Listed::changed`] as it was then.
+    changed: u64,
+    /// When it was copied, on egui's clock.
+    at: f64,
+    part: Part,
+}
+
 /// The app's screen, from one frame to the next.
 pub struct Screen {
     screens: Screens,
-    /// The option "Open unverified files too".
-    unverified_too: bool,
     appearance: ThemePreference,
     versions: Vec<String>,
-    /// The list that is open, as it was when its counts were these.
-    list: Option<(u64, Counts, Losses)>,
+    /// The page of a list that is open.
+    page: Option<Page>,
 }
 
 impl Default for Screen {
     fn default() -> Screen {
         Screen {
             screens: Screens::default(),
-            unverified_too: false,
             appearance: ThemePreference::default(),
             versions: report::versions(),
-            list: None,
+            page: None,
         }
     }
 }
 
 impl Screen {
-    /// The warning about a file that cannot be verified, until the user answers it.
-    pub fn warn_unverified(&mut self) {
-        self.screens.warn_unverified();
+    /// The warning about a file that cannot be verified, until the user answers it; @unchecked as
+    /// the file's refusal has it ([`crate::error::AppError::unchecked`]).
+    pub fn warn_unverified(&mut self, unchecked: bool) {
+        self.screens.warn_unverified(if unchecked {
+            Warning::Unchecked
+        } else {
+            Warning::Unverified
+        });
     }
 
     /// One frame of @snapshot with text of the size @text_scale, and what the user asked for with
-    /// it; a setting is changed already then. @losses copies a list ([`crate::api::losses`]): asked
-    /// for when one is opened, and again when its counts changed.
+    /// it; a setting is changed already then. @losses copies a part of a list
+    /// ([`crate::api::losses_part`]): asked for when a page of one is opened, and again when the
+    /// list changed, at most once in [`COPY_EVERY`].
     pub fn frame(
         &mut self,
         ctx: &Context,
         input: RawInput,
         text_scale: f32,
         snapshot: &Snapshot,
-        losses: impl FnOnce(u64) -> Option<Losses>,
+        losses: impl FnOnce(u64, usize, usize) -> Option<Part>,
     ) -> (FullOutput, Option<Action>) {
         let disks: Vec<Disk> = snapshot
             .disks
@@ -67,6 +88,8 @@ impl Screen {
             .cloned()
             .chain(snapshot.others())
             .collect();
+        let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
+        let (list, again_in) = self.list(&disks, snapshot.stopped.is_some(), now, losses);
         let shown = Shown {
             stopped: snapshot.stopped.as_deref().map(one_line),
             opening: snapshot.opening.iter().map(|d| one_line(d)).collect(),
@@ -77,54 +100,87 @@ impl Screen {
                     why: one_line(why),
                     device: one_line(device),
                 }),
-            list: self.page(&disks, losses),
+            list,
+            again_in,
             disks: disks
                 .iter()
                 .map(|disk| shown_disk(disk, snapshot.stopped.is_some()))
                 .collect(),
-            unverified_too: self.unverified_too,
+            unverified_too: snapshot.unverified_too,
             appearance: self.appearance,
             text_scale,
             versions: self.versions.clone(),
         };
         let (output, action) = self.screens.frame(ctx, input, &shown);
         match action {
-            Some(Action::SetUnverifiedToo(on)) => self.unverified_too = on,
+            Some(Action::SetUnverifiedToo(on)) => api::set_unverified_too(on),
             Some(Action::SetAppearance(appearance)) => self.appearance = appearance,
             Some(Action::OpenFiles(_) | Action::Share(_) | Action::CloseWarning) | None => {}
         }
         (output, action)
     }
 
-    /// The part of the list that the screen wants, of one of @disks.
-    fn page(
+    /// The page of the list of one of @disks that the screen wants, and in which time it is to be
+    /// copied again.
+    fn list(
         &mut self,
         disks: &[Disk],
-        losses: impl FnOnce(u64) -> Option<Losses>,
-    ) -> Option<abfs_ui::List> {
-        let Some((wanted, first)) = self.screens.wanted() else {
-            self.list = None;
-            return None;
+        stopped: bool,
+        now: f64,
+        losses: impl FnOnce(u64, usize, usize) -> Option<Part>,
+    ) -> (Option<abfs_ui::List>, Option<Duration>) {
+        let wanted = self.screens.wanted().and_then(|(list, first)| {
+            let of = |disk: &Disk| disk.listed.filter(|l| l.list == list);
+            let found = disks.iter().find_map(|disk| Some((disk, of(disk)?)));
+            found.map(|(disk, listed)| (disk, listed, first))
+        });
+        let Some((disk, listed, first)) = wanted else {
+            self.page = None;
+            return (None, None);
         };
-        let of = |disk: &&Disk| disk.listed.is_some_and(|l| l.list == wanted);
-        let disk = disks.iter().find(of)?;
-        let counts = disk.listed?.counts;
-        let is_kept = |(id, then, _): &(u64, Counts, Losses)| *id == wanted && *then == counts;
-        if !self.list.as_ref().is_some_and(is_kept) {
-            self.list = losses(wanted).map(|losses| (wanted, counts, losses));
+        let left = self
+            .page
+            .as_ref()
+            .and_then(|page| page.stays(&listed, first, now));
+        if left.is_none() {
+            let part = losses(listed.list, first, PAGE);
+            self.page = part.map(|part| Page {
+                list: listed.list,
+                asked: first,
+                changed: listed.changed,
+                at: now,
+                part,
+            });
         }
-        let (_, _, losses) = self.list.as_ref()?;
-        let total = losses.entries.len();
-        // The list of a disk that was opened anew can be shorter than the place on the screen.
-        let first = if first < total { first } else { 0 };
-        let entries = losses.entries.iter().skip(first).take(PAGE);
-        Some(abfs_ui::List {
+        let list = self.page.as_ref().map(|page| abfs_ui::List {
             of: one_line(&disk.title),
-            counts: losses.counts.parts(),
-            total,
-            first,
-            entries: entries.map(shown_entry).collect(),
-        })
+            place: place(disk),
+            access: one_line(&disk.access_text(stopped)),
+            counts: page.part.counts.parts(),
+            more: page.part.counts.more(),
+            total: page.part.total,
+            first: page.part.first,
+            entries: page.part.entries.iter().map(shown_entry).collect(),
+        });
+        (list, left.filter(|left| !left.is_zero()))
+    }
+}
+
+impl Page {
+    /// Whether it is still to be shown for the entries of @listed from @first on: None if not, else
+    /// in which time it is to be copied again, zero if it is the newest.
+    fn stays(&self, listed: &Listed, first: usize, now: f64) -> Option<Duration> {
+        // The part begins elsewhere if the list became shorter: the screen follows it.
+        let is_it = self.list == listed.list && [self.asked, self.part.first].contains(&first);
+        if !is_it {
+            return None;
+        }
+        if self.changed == listed.changed {
+            return Some(Duration::ZERO);
+        }
+        let left = self.at + COPY_EVERY - now;
+        // More than that is a clock that went back.
+        (left > 0.0 && left <= COPY_EVERY).then(|| Duration::from_secs_f64(left))
     }
 }
 
@@ -134,6 +190,10 @@ fn weight(state: DiskState) -> Weight {
         DiskState::CheckDue | DiskState::Unread => Weight::Attention,
         DiskState::DamageRecorded | DiskState::DamageFound => Weight::Damage,
     }
+}
+
+fn place(disk: &Disk) -> String {
+    one_line(&texts::place(&disk.root_id, &disk.device))
 }
 
 /// @disk for the screen; @stopped: no call to the engine can open it any more.
@@ -148,8 +208,9 @@ fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
     });
     let listed = disk.listed.filter(|l| l.counts.any());
     abfs_ui::Disk {
+        key: (disk.root_id.clone(), disk.listed.map(|l| l.list)),
         name: one_line(&disk.title),
-        place: one_line(&texts::place(&disk.root_id, &disk.device)),
+        place: place(disk),
         access: one_line(&disk.access_text(stopped)),
         lines: state.into_iter().chain(note).collect(),
         counts: listed.map(|l| l.counts.parts()).unwrap_or_default(),
@@ -164,6 +225,9 @@ fn shown_entry(entry: &Entry) -> abfs_ui::Entry {
     let (what, unnamed) = match (entry.what, entry.doubt()) {
         (What::Folder, _) => (texts::MAY_MISS_ENTRIES, texts::FOLDER),
         (What::File, DoubtKind::Damaged) => (texts::IS_DAMAGED, texts::FILE),
+        (What::File, DoubtKind::Unverified) if entry.unchecked => {
+            (texts::IS_UNCHECKED, texts::FILE)
+        }
         (What::File, DoubtKind::Unverified) => (texts::IS_UNVERIFIED, texts::FILE),
         (What::File, DoubtKind::Unread) => (texts::IS_NOT_READ, texts::FILE),
     };

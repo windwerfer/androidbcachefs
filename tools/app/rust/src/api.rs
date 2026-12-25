@@ -15,7 +15,7 @@ use abfs_block_source::{FileSource, OpenError as FileOpenError};
 use abfs_fs_read::{Damage, Doubt, NamedSource};
 
 use crate::error::{AppError, Kind, Result};
-use crate::losses::{Lists, Losses, locked};
+use crate::losses::{Lists, Losses, Part, locked};
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
@@ -264,7 +264,7 @@ pub fn check_mode(mode: &str) -> Result<()> {
 /// the engine thread, and its handle stays with that until its release, also if its file becomes doubtful only
 /// after the option was switched off. Waits for no engine call; any thread may call it. For Rust only, as
 /// [`damage`]; its text is
-/// [`ABOUT_UNVERIFIED_TOO`](crate::state::ABOUT_UNVERIFIED_TOO).
+/// [`ABOUT_UNVERIFIED_TOO`](abfs_ui::texts::ABOUT_UNVERIFIED_TOO).
 pub fn set_unverified_too(on: bool) {
     if UNVERIFIED_TOO.swap(on, Ordering::SeqCst) != on {
         let is = if on { "on" } else { "off" };
@@ -310,6 +310,11 @@ pub fn snapshot() -> Snapshot {
 /// list is no longer kept. Waits for no engine call, as [`snapshot`].
 pub fn losses(list: u64) -> Option<Losses> {
     locked(&LISTS).losses(list)
+}
+
+/// At most @most entries of it from @first on, for a screen that shows a page: see [`losses`].
+pub fn losses_part(list: u64, first: usize, most: usize) -> Option<Part> {
+    locked(&LISTS).part(list, first, most)
 }
 
 /// The text for the app's screen: every disk and its state, and the last failure to open one.

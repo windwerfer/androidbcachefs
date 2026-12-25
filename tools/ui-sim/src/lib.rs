@@ -27,6 +27,16 @@ const FRAMES_MAX: usize = 2000;
 /// What draws a frame and answers what was asked for with it.
 pub type Draw<'a> = dyn FnMut(&Context, RawInput) -> (FullOutput, Option<Action>) + 'a;
 
+/// The finger put down at @at, or taken off there.
+pub fn finger(at: Pos2, down: bool) -> Event {
+    Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed: down,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 /// A device with a screen, on which something draws.
 pub struct Device {
     pub ctx: Context,
@@ -174,19 +184,22 @@ impl Device {
         panic!("the screen does not come to rest");
     }
 
+    /// Frames without input for @seconds; the last one.
+    pub fn wait(&mut self, seconds: f64, draw: &mut Draw<'_>) -> Frame {
+        let end = self.time + seconds;
+        while self.time < end {
+            self.frame(Vec::new(), draw);
+        }
+        self.settle(draw)
+    }
+
     /// The control @name pressed at its place, after scrolling to it as far as it needs; what the
     /// frames of the press and some after it answered.
     pub fn press(&mut self, name: &str, draw: &mut Draw<'_>) -> Vec<Action> {
         let at = self.scroll_to(name, draw);
-        let button = |pressed| Event::PointerButton {
-            pos: at,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
         let steps = [
-            vec![Event::PointerMoved(at), button(true)],
-            vec![button(false)],
+            vec![Event::PointerMoved(at), finger(at, true)],
+            vec![finger(at, false)],
             vec![Event::PointerGone],
             Vec::new(),
         ];
@@ -210,8 +223,8 @@ impl Device {
             if in_bar.contains(&name) || rect.top() >= top && rect.bottom() <= self.size.y {
                 return rect.center();
             }
-            // At once and with an end: egui spreads the turn of a wheel over several frames, and what is
-            // left of it at the end of a page would move the next one.
+            // At once and with an end: egui spreads the turn of a wheel over several frames, and
+            // what is left of it at the end of a page would move the next one.
             let wheel = |phase, y| Event::MouseWheel {
                 unit: MouseWheelUnit::Point,
                 delta: vec2(0.0, y),

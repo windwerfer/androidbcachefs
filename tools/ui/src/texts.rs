@@ -69,8 +69,8 @@ pub const OPEN_FILES: &str = "Open in the file browser";
 pub const SHOW_LIST: &str = "Show these files and folders";
 
 pub const LIST: &str = "Files and folders";
-pub const LIST_IS: &str =
-    "What was refused or not completely read so far. What no app asked for is not in it.";
+pub const LIST_IS: &str = "What was found damaged, not verified or not completely read so far. What no app asked for is not in it.";
+pub const LIST_FULL: &str = "Some are missing here: there were more than this list can hold.";
 pub const LIST_GONE: &str = "This list is no longer kept.";
 pub const LIST_EMPTY: &str = "Nothing so far.";
 pub const NAME_NOT_KNOWN: &str = "Name not known";
@@ -100,6 +100,8 @@ pub const FOLDER: &str = "folder";
 /// What is wrong with one file or folder.
 pub const IS_DAMAGED: &str = "damaged";
 pub const IS_UNVERIFIED: &str = "cannot be verified";
+/// Of a file that the setting [`UNVERIFIED_TOO`] does not open.
+pub const IS_UNCHECKED: &str = "cannot be verified, parts may be missing: it never opens";
 pub const IS_NOT_READ: &str = "not completely read";
 pub const MAY_MISS_ENTRIES: &str = "may miss entries";
 
@@ -157,3 +159,10 @@ pub const WARNING_IS: &str = "Part of the disk's index is damaged, so bcachefs c
     don't check file contents and would usually open it without telling you.";
 pub const OPEN_ANYWAY: &str = "Open such files anyway";
 pub const CANCEL: &str = "Cancel";
+
+/// After [`WARNING`], of a file that does not open with the setting either, so with [`CLOSE`]
+/// alone.
+pub const UNCHECKED_IS: &str = "Part of the disk's index is damaged or could not be read. Parts of this file may be \
+    missing, and bcachefs can't tell whether they are. That is why it does not open, even if files that can't be \
+    verified are allowed.";
+pub const CLOSE: &str = "Close";

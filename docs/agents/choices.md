@@ -20,6 +20,14 @@ moved unchanged.
   without bcachefs begins with what it looks like. Once the engine stopped, an open disk "cannot be read until the app starts again".
 - **Contrast:** text has at least 4.5:1 to what is behind it, the outline of a control and a mark at least 3:1 (the numbers of WCAG 2.2, AA), in both
   looks; a test computes it from the style. egui's own light look has empty boxes nearly without an outline.
+- **Every button has a name of its own for egui,** made of what it does and to which disk, list or warning. egui numbers widgets in the order
+  they are drawn, inside `push_id` too, so a press held while a disk comes or goes would end on another disk's button. A button that moved away
+  from under the finger is not pressed at all.
+- **A list is copied a page at a time,** and copied again at most once a second while it changes; `Listed::changed` counts the changes, as an
+  entry can change and the counts not. The second is chosen, not measured.
+- **The setting for unverified files is only in the app's core** (`api::set_unverified_too`); the screen shows what the snapshot has. The texts that
+  session damage-d12 put into `state.rs` are in `tools/ui/src/texts.rs` now, unchanged; the title and the rest of a warning are two pieces.
+- **A file of which not all could be checked** has the warning without the button that allows it, and says so in the list.
 - **Marks and icons are painted,** as a font may lack them, and damage differs from attention by its shape too, not by colour alone.
 - **Appearance** (as the system, light, dark) is on the settings screen, as the owner chose for goal 6 (Q8). The log's own page is not.
 - **The font of tests and pictures** is Ubuntu Light from the crate `epaint_default_fonts`, a development dependency only: it is

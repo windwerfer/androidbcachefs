@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use abfs_ui::egui::{Context, RawInput, Theme, Vec2, vec2};
-use abfs_ui::{Screens, Shown, texts};
+use abfs_ui::{Screens, Shown, Warning, texts};
 use abfs_ui_sim::{Device, samples};
 
 /// Of a phone and a tablet, in points.
@@ -18,7 +18,7 @@ const DENSITY: f32 = 1.5;
 #[derive(Clone, Copy)]
 enum Way {
     Press(&'static [&'static str]),
-    Warn,
+    Warn(Warning),
 }
 
 /// A name, what is shown and the way to it.
@@ -39,7 +39,7 @@ fn main() -> std::io::Result<()> {
         .collect();
     let list = samples::with_list(damaged.clone(), 0, 120);
     // One of each kind, for the other looks and sizes.
-    let each: [Screen; 5] = [
+    let each: [Screen; 6] = [
         ("damaged-disk", damaged.clone(), first),
         ("list", list, Way::Press(&[texts::SHOW_LIST])),
         ("settings", damaged.clone(), Way::Press(&[texts::SETTINGS])),
@@ -48,7 +48,8 @@ fn main() -> std::io::Result<()> {
             damaged.clone(),
             Way::Press(&[texts::SETTINGS, texts::REPORT_FULL]),
         ),
-        ("warning", damaged, Way::Warn),
+        ("warning", damaged.clone(), Way::Warn(Warning::Unverified)),
+        ("warning-unchecked", damaged, Way::Warn(Warning::Unchecked)),
     ];
     for (of, screens, size, theme, text_scale) in [
         ("phone-light", &states[..], PHONE, Theme::Light, 1.0),
@@ -75,8 +76,8 @@ fn picture(shown: &Shown, way: Way, size: Vec2, theme: Theme) -> Vec<u8> {
     let font = epaint_default_fonts::UBUNTU_LIGHT;
     let mut device = Device::new(font, size, DENSITY, theme);
     let mut screens = Screens::default();
-    if matches!(way, Way::Warn) {
-        screens.warn_unverified();
+    if let Way::Warn(which) = way {
+        screens.warn_unverified(which);
     }
     let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
     if let Way::Press(names) = way {
