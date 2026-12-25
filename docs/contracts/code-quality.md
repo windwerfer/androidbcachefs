@@ -69,8 +69,7 @@ service (owner, 2026-12-22, Q6). The app's logic is Rust; its real UI will be eg
    result files live in Rust. Java turns calls from Android into calls across the
    [boundary](jni-boundary.md) and back.
 9. **Never block the main thread.** Every call into Rust runs off the main thread (a worker
-   thread, or the binder thread the provider is called on), but for the one that waits for nothing
-   ([boundary](jni-boundary.md), *Threading*).
+   thread, or the binder thread the provider is called on).
 10. **Nulls are checked where they enter.** A value from the Android API that may be null is checked
     where it enters our code, not passed on.
 11. **Resources are closed.** File descriptors, `UsbDeviceConnection`s and cursors are closed with
