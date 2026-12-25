@@ -16,20 +16,21 @@ Look at GitHub's own checks and SonarCloud for the newest push.
   script (corrected), one because Android asked which app opens a disk (corrected), one because the tablet stayed locked. D5 and D8 in the Files app
   have not been looked at on a device. What the app cannot notice is in G38, the screens' limits in G40.
 - **D9** has not run on a device. Java: 842 lines before it, 1059 now.
-- **Check A, being built by the second cloud computer** on f611fc5: a key that names a snapshot which does not exist makes a folder damaged and a
-  file unverified. Its first try: 353 of 390 changed folder entries were wrong and silent, 0 with it; no false alarm. The patches come through
-  the exchange artifact. The first cloud computer: 5 rounds of the damage test on f611fc5.
+- **Check A** (a key that names a snapshot which does not exist makes a folder damaged and a file unverified): branch `check-a`, worktree
+  `/var/tmp/abfs/wt-check-a`. All 9 gates passed at bd3b744, but the review found that it reads one node too far and so holds back sound files
+  next to a bad node. A worker cures that, with a test.
+- The first cloud computer measures which parts of the damage test find a fault that no other finds, for a short set (main 8d029ef).
 - **Two cloud computers** (cloud-jobs.md) compile and test. The queue of heavy jobs here is mostly taken by other projects.
 - **No app of ours is on the tablet:** the script removed it.
 
 ## Exact next step
-1. Check A: read the report and the patches, a separate review worker, all gates, `main`.
+1. Check A: the worker's cure, a short second review of it, all gates, `main`, push.
 2. The tablet again: tell the owner, `scripts/ui-smoke.sh` (tablet unlocked, no stick; it has to be unlocked once near the end). Then with the owner: D5, D8 and
    D9 in the Files app with a damaged image or a stick, light and dark (G38).
 3. Small, open: the engine's own messages with file paths may reach logcat in release
    builds; whether a btree node that arrives wrong once is read again (end of G38); `report.txt` on the tablet; jni-boundary.md says an
    `Internal` error is logged with its message, a release build leaves out a panic's text; the gate row of `ui-smoke.sh` for AGENTS.md.
-4. Later, a cloud job: which cases of the damage test find a fault that no other finds, for a short set at every change and the full one before a release.
+4. The short set of the damage test: decide by the cloud computer's report.
 
 ## Questions to the owner
 1. The name: "bcachefs reader" (the icon) or "androidbcachefs" (the screens)? Recommended: "bcachefs reader" everywhere.
