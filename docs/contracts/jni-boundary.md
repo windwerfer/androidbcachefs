@@ -48,7 +48,7 @@ change to this contract.
 | `UsbVolumes.close(rootId)` | close it, remove its root | `IOException` |
 | `UsbVolumes.notOpened(device, allowed)` | why a plugged-in device is not open | nothing |
 | `MainActivity.status()` | the plain text: shown if the screens cannot be drawn, and the view's description | nothing |
-| `UiView.created()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; what Android says of the window; one touch | nothing |
+| `UiView.created()`, `resumed()`, `window(...)`, `touch(action, pointer, x, y)` | a new OpenGL context; the app is on the screen again; what Android says of the window; one touch | nothing |
 | `UiView.goBack()` | Back; false: leave the app | nothing |
 | `UiView.draw(width, height)`, `due()` | one frame; whether one is due. Both answer when to draw next | nothing |
 | `UiView.action()` | what waits for Java, once, or null | nothing |

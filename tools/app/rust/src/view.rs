@@ -139,8 +139,9 @@ impl View {
     }
 
     /// Everything of the OpenGL context before is gone; @painter is for the new one, which belongs
-    /// to this thread. A touch that no frame has seen yet stays.
+    /// to this thread. A touch that no frame has seen yet stays, unless a warning comes first.
     fn created(&mut self, painter: Box<dyn Paint>, font: Vec<u8>) {
+        self.screen.not_seen();
         let ctx = context(&font, self.canvas.as_ref().map(|canvas| &canvas.ctx));
         self.canvas = Some(Canvas {
             ctx,
@@ -199,14 +200,24 @@ impl View {
         };
         input.viewports.insert(ViewportId::ROOT, root);
         let text_scale = self.window.text_scale;
+        let warned = self.screen.warned_since();
         let (output, action) = self
             .screen
             .frame(&canvas.ctx, input, text_scale, &snapshot, losses);
         if let Some(action) = action.and_then(|action| for_java(action, &snapshot)) {
             self.waiting = Some(action);
         }
+        let warned_now = self.screen.warned_since();
+        if warned_now.is_some() && warned_now != warned {
+            // A warning takes the place of what the finger was meant for.
+            self.events = self.finger.cancel();
+        }
         canvas.shown = Some(snapshot);
         canvas.paint(now, size, output)?;
+        if canvas.fresh {
+            // It could not be painted.
+            self.screen.not_seen();
+        }
         if !self.events.is_empty() {
             return Ok(Next::Draw);
         }
@@ -333,6 +344,14 @@ impl Ui {
         self.with(|view| {
             let font = font::load().ok_or("no font was found on this device")?;
             view.created(Box::new(painter()?), font);
+            Ok(())
+        });
+    }
+
+    /// The app was started, or came back to the screen; before the first frame after it.
+    pub fn resumed(&self) {
+        self.with(|view| {
+            view.screen.resumed();
             Ok(())
         });
     }

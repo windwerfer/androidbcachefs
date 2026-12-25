@@ -373,11 +373,14 @@ fn the_setting_is_the_one_of_the_app() {
     test.screen.warn_unverified(false);
     assert_eq!(press(&mut test, texts::CANCEL), [Action::CloseWarning]);
     assert!(!on(&mut test));
+    test.screen.resumed();
     test.screen.warn_unverified(true);
     assert!(test.settle().control(texts::OPEN_ANYWAY).is_none());
     assert_eq!(press(&mut test, texts::CLOSE), [Action::CloseWarning]);
     assert!(!on(&mut test));
+    test.screen.resumed();
     test.screen.warn_unverified(false);
+    test.wait(1.0);
     let asked = press(&mut test, texts::OPEN_ANYWAY);
     assert_eq!(asked, [Action::SetUnverifiedToo(true)]);
     assert!(on(&mut test));
@@ -449,21 +452,38 @@ fn a_refused_open_brings_its_own_warning() {
 }
 
 #[test]
-fn a_warning_comes_once_for_what_was_refused_and_again_for_the_next() {
-    let mut test = Test::new(Snapshot::default());
+fn refusals_that_go_on_bring_no_second_warning_until_the_user_is_back() {
+    let mut test = Test::new(Snapshot {
+        disks: vec![disk(Access::Open, DiskState::DamageFound)],
+        ..Snapshot::default()
+    });
     let e = refusal(DoubtKind::Unverified, false);
-    for _ in 0..2 {
+    let warned = |test: &mut Test| test.settle().has_text(texts::WARNING);
+    // Unplugged and plugged in again, or the app left and opened again.
+    for replugged in [false, true] {
         // Also what is refused while the warning is open.
         test.snapshot.refused.count(&e);
-        test.settle();
+        assert!(warned(&mut test));
         test.snapshot.refused.count(&e);
         assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
-        assert!(!test.settle().has_text(texts::WARNING));
+        for _ in 0..20 {
+            test.snapshot.refused.count(&e);
+            assert!(!warned(&mut test), "another app tries again");
+        }
+        assert!(test.settle().has_text(texts::REFUSED));
+        if replugged {
+            let disks = std::mem::take(&mut test.snapshot.disks);
+            assert!(!warned(&mut test));
+            test.snapshot.disks = disks;
+        } else {
+            test.screen.resumed();
+        }
+        assert!(!warned(&mut test), "nothing new was refused");
     }
-    // Allowed in the settings before he saw it.
+    // Allowed in the settings before the user saw it.
     test.snapshot.refused.count(&e);
     test.snapshot.settings.unverified_too = true;
-    assert!(!test.settle().has_text(texts::WARNING));
+    assert!(!warned(&mut test));
 }
 
 #[test]
@@ -549,6 +569,7 @@ fn a_disk_that_goes_while_the_warning_is_shown_changes_the_screen_behind_it() {
         ),
         (Snapshot::default(), texts::LIST_GONE.to_string()),
     ] {
+        test.screen.resumed();
         test.screen.warn_unverified(false);
         test.settle();
         test.snapshot = snapshot;

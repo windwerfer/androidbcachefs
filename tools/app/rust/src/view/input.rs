@@ -158,7 +158,7 @@ impl Finger {
     }
 
     /// The finger taken off so that nothing is pressed.
-    fn cancel(&mut self) -> Vec<Event> {
+    pub(super) fn cancel(&mut self) -> Vec<Event> {
         let Some((id, at)) = self.down.take() else {
             return Vec::new();
         };

@@ -30,11 +30,17 @@ enum Page {
 }
 
 /// Which screen is open, and what was chosen on it but not told to the app yet.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Screens {
     page: Page,
     form: Form,
     warning: Option<Warning>,
+    /// Since when it is drawn, on egui's clock; None if it was not on the screen yet.
+    since: Option<f64>,
+    /// The user has closed a warning: another one waits behind a button on the first screen.
+    quiet: bool,
+    /// The warning behind that button.
+    later: Option<Warning>,
     /// How many screens were opened, and how many warnings: egui keeps the place of what scrolls by
     /// name, and with a number in it nothing begins where an earlier one was left.
     opened: u64,
@@ -46,18 +52,66 @@ pub struct Screens {
 impl Screens {
     /// The warning @which about a file that cannot be verified over any screen, until one of its
     /// buttons is pressed. The one that allows such files takes the place of the other, never the
-    /// other way round: it has something to decide.
+    /// other way round: it has something to decide. Once the user has closed one, only a line on
+    /// the first screen leads to it, until [`Self::resumed`] or [`Self::disk_opened`]: another app
+    /// may try such files again and again.
     pub fn warn_unverified(&mut self, which: Warning) {
-        if self.warning != Some(which) && self.warning != Some(Warning::Unverified) {
-            self.warning = Some(which);
-            self.warnings += 1;
+        if self.quiet {
+            self.keep(which);
+        } else if self.warning != Some(which) && self.warning != Some(Warning::Unverified) {
+            self.show(which);
         }
+    }
+
+    fn show(&mut self, which: Warning) {
+        self.warning = Some(which);
+        self.warnings += 1;
+        self.since = None;
+    }
+
+    /// @which behind the button on the first screen, unless the other one there has more to decide.
+    fn keep(&mut self, which: Warning) {
+        if self.later != Some(Warning::Unverified) {
+            self.later = Some(which);
+        }
+    }
+
+    /// The warning closed with nothing changed; whether there was one.
+    fn close(&mut self) -> bool {
+        let Some(which) = self.warning.take() else {
+            return false;
+        };
+        self.quiet = true;
+        self.keep(which);
+        true
+    }
+
+    /// The user is back in the app: the next warning comes over the screen again.
+    pub fn resumed(&mut self) {
+        self.quiet = false;
+        self.not_seen();
+    }
+
+    /// A disk was opened anew, so that earlier warnings are no more of interest.
+    pub fn disk_opened(&mut self) {
+        self.quiet = false;
+        self.later = None;
+    }
+
+    /// What was drawn is not on the screen, or no more: a warning begins again to be seen.
+    pub fn not_seen(&mut self) {
+        self.since = None;
+    }
+
+    /// Since when a warning is on the screen, on egui's clock.
+    pub fn warned_since(&self) -> Option<f64> {
+        self.warning.and(self.since)
     }
 
     /// The system's Back: the warning closed with nothing changed, else the first screen shown.
     /// Whether there was anything to go back from.
     pub fn back(&mut self) -> bool {
-        self.warning.take().is_some() || std::mem::take(&mut self.page) != Page::Status
+        self.close() || std::mem::take(&mut self.page) != Page::Status
     }
 
     /// @page from its top on; only the first screen keeps its place.
@@ -122,20 +176,36 @@ impl Screens {
     fn draw(&mut self, ui: &mut Ui, shown: &Shown) -> Option<Action> {
         if let Some(which) = self.warning {
             let number = self.warnings;
+            let now = ui.input(|i| i.time);
+            let since = *self.since.get_or_insert(now);
             let action = page(ui, ("warning", number), |ui| {
-                warning::draw(ui, which, number)
+                warning::draw(ui, which, number, now - since)
             });
-            if action.is_some() {
-                self.warning = None;
+            match action {
+                Some(Action::CloseWarning) => {
+                    self.close();
+                }
+                Some(_) => self.warning = None,
+                None => {}
             }
             return action;
+        }
+        if shown.unverified_too && self.later == Some(Warning::Unverified) {
+            // Nothing is left to allow.
+            self.later = None;
         }
         match self.page {
             Page::Status => {
                 if parts::gear_bar(ui, texts::APP) {
                     self.open(Page::Settings);
                 }
-                page(ui, "status", |ui| status::draw(ui, shown)).and_then(|pressed| match pressed {
+                let later = self.later;
+                let pressed = page(ui, "status", |ui| status::draw(ui, shown, later));
+                pressed.and_then(|pressed| match pressed {
+                    status::Pressed::Warning(which) => {
+                        self.show(which);
+                        None
+                    }
                     status::Pressed::Files(root) => Some(Action::OpenFiles(root)),
                     status::Pressed::List(list) => {
                         self.open(Page::List(list, 0));

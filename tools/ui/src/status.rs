@@ -5,7 +5,7 @@ use egui::Ui;
 
 use crate::look::GAP;
 use crate::parts::{button, card, line, small, text, title, unsaved};
-use crate::{Disk, Shown, texts};
+use crate::{Disk, Line, Shown, Warning, Weight, texts};
 
 /// What was pressed here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,14 +14,18 @@ pub(crate) enum Pressed {
     Files(String),
     /// The button to the list with this number.
     List(u64),
+    /// The button to this warning.
+    Warning(Warning),
 }
 
-pub(crate) fn draw(ui: &mut Ui, shown: &Shown) -> Option<Pressed> {
+/// @later: a warning that waits.
+pub(crate) fn draw(ui: &mut Ui, shown: &Shown, later: Option<Warning>) -> Option<Pressed> {
     if let Some(why) = &shown.stopped {
         card(ui, |ui| text(ui, why.as_str()));
         ui.add_space(GAP);
     }
     unsaved(ui, shown.unsaved);
+    let mut pressed = later.filter(|_| refused(ui)).map(Pressed::Warning);
     for device in &shown.opening {
         card(ui, |ui| text(ui, texts::opening(device)));
         ui.add_space(GAP);
@@ -30,7 +34,6 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown) -> Option<Pressed> {
         card(ui, |ui| text(ui, texts::NO_DISK));
         ui.add_space(GAP);
     }
-    let mut pressed = None;
     for one in &shown.disks {
         pressed = pressed.or(card(ui, |ui| disk(ui, one)));
         ui.add_space(GAP);
@@ -42,6 +45,20 @@ pub(crate) fn draw(ui: &mut Ui, shown: &Shown) -> Option<Pressed> {
             small(ui, &failure.device);
         });
     }
+    pressed
+}
+
+/// That a file was refused, with a button to the warning; whether it was pressed.
+fn refused(ui: &mut Ui) -> bool {
+    let told = Line {
+        weight: Weight::Attention,
+        text: texts::REFUSED.into(),
+    };
+    let pressed = card(ui, |ui| {
+        line(ui, &told);
+        button(ui, texts::ABOUT_REFUSED, texts::ABOUT_REFUSED)
+    });
+    ui.add_space(GAP);
     pressed
 }
 

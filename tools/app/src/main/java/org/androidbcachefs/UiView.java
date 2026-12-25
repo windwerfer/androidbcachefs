@@ -21,6 +21,9 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     /** There is a new OpenGL context; whatever lived in an earlier one is gone. */
     private static native void created();
 
+    /** The app was started, or came back to the screen. */
+    private static native void resumed();
+
     /** The screen's density, the user's size of text, dark or not, and what the bars cover. */
     private static native void window(float density, float fontScale, boolean night,
             int left, int top, int right, int bottom);
@@ -138,6 +141,8 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     @Override
     public void onResume() {
+        // Before the render thread goes on, so that no frame comes first.
+        queueEvent(UiView::resumed);
         super.onResume();
         started = true;
         // GLSurfaceView may find only after the first frame that the OpenGL context was lost, and

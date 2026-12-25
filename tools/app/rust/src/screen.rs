@@ -43,6 +43,8 @@ pub struct Screen {
     screens: Screens,
     /// The refused files that the user was told of, or is just now.
     told: Refusals,
+    /// The roots of the disks that were open then.
+    open: Vec<String>,
     versions: Vec<String>,
     /// The page of a list that is open.
     page: Option<Page>,
@@ -53,6 +55,7 @@ impl Default for Screen {
         Screen {
             screens: Screens::default(),
             told: Refusals::default(),
+            open: Vec::new(),
             versions: report::versions(),
             page: None,
         }
@@ -70,8 +73,29 @@ impl Screen {
         });
     }
 
-    /// The warning, if a file was refused since the frame before.
+    /// The user is back in the app ([`Screens::resumed`]).
+    pub fn resumed(&mut self) {
+        self.screens.resumed();
+    }
+
+    /// The frame before is not on the screen, or no more ([`Screens::not_seen`]).
+    pub fn not_seen(&mut self) {
+        self.screens.not_seen();
+    }
+
+    /// Since when a warning is on the screen ([`Screens::warned_since`]).
+    pub fn warned_since(&self) -> Option<f64> {
+        self.screens.warned_since()
+    }
+
+    /// The warning, if a file was refused since the frame before; a disk opened since then comes first.
     fn tell(&mut self, snapshot: &Snapshot) {
+        let open = snapshot.disks.iter().filter(|d| d.access == Access::Open);
+        let open: Vec<String> = open.map(|disk| disk.root_id.clone()).collect();
+        if open.iter().any(|root| !self.open.contains(root)) {
+            self.screens.disk_opened();
+        }
+        self.open = open;
         let now = snapshot.refused;
         let told = std::mem::replace(&mut self.told, now);
         // Once the option is on there is nothing left to allow.

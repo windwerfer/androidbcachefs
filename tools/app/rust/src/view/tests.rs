@@ -574,6 +574,70 @@ fn a_file_refused_while_the_screen_rests_brings_the_warning() {
     assert!(!test.view.screen.back(), "and comes once");
 }
 
+/// Where the warning has the button that allows such files.
+fn open_anyway() -> Pos2 {
+    let mut seen = Seen::new("no-disk");
+    seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+    seen.place(texts::OPEN_ANYWAY).center()
+}
+
+/// Whether a warning is open.
+fn is_warned(test: &Test) -> bool {
+    test.view.screen.warned_since().is_some()
+}
+
+#[test]
+fn a_tap_right_after_the_warning_came_does_not_answer_it() {
+    let at = open_anyway();
+    // Drawn on, on a new context, or on one whose first frame fails.
+    for (new_context, fails) in [(false, 0), (true, 0), (true, 1)] {
+        let mut test = Test::new();
+        test.settle();
+        test.snapshot.refused.unverified = 1;
+        if new_context {
+            test.view
+                .created(Box::new(Fake(Arc::clone(&test.told))), FONT.to_vec());
+            test.told.fail.store(fails, Ordering::SeqCst);
+        }
+        // Made before the warning is on the screen.
+        test.touch(DOWN, at);
+        test.touch(UP, at);
+        test.touch(DOWN, at);
+        test.draw().expect("drawn");
+        test.settle();
+        test.touch(UP, at);
+        test.settle();
+        assert!(is_warned(&test), "{new_context} {fails}");
+        assert!(test.view.events.is_empty());
+        // Too early.
+        test.tap(at);
+        assert!(is_warned(&test), "{new_context} {fails}");
+    }
+}
+
+#[test]
+fn touches_that_waited_for_a_new_context_do_not_answer_a_warning_that_comes_with_it() {
+    let mut seen = Seen::new("no-disk");
+    seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+    let cancel = seen.place(texts::CANCEL).center();
+    let mut test = Test::new();
+    test.settle();
+    // New, then one that was open for long before the context was lost.
+    test.snapshot.refused.unverified = 1;
+    for _ in 0..2 {
+        test.view
+            .created(Box::new(Fake(Arc::clone(&test.told))), FONT.to_vec());
+        test.touch(DOWN, cancel);
+        test.touch(UP, cancel);
+        test.settle();
+        assert!(is_warned(&test));
+        test.now += 5.0;
+        test.settle();
+    }
+    test.tap(cancel);
+    assert!(!is_warned(&test), "a tap on what is seen does");
+}
+
 #[test]
 fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
     let ui = Ui::new();
@@ -583,6 +647,7 @@ fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
     for next in [ui.due(), ui.draw(5, 5)] {
         assert_eq!(next, Next::Text);
     }
+    ui.resumed();
     ui.window(Window::default());
     ui.touch(DOWN, 0, 1.0, 1.0);
     assert!(!ui.back());

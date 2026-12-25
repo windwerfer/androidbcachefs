@@ -121,6 +121,11 @@ pub const NOT_SHARED: &str = "No app took the report.";
 pub const NOT_SAVED: &str = "The settings could not be saved. They last until the app ends; look at them again \
     after that.";
 
+/// On the first screen once the user has closed a warning about files that cannot be verified, and the
+/// button to that warning.
+pub const REFUSED: &str = "A file that cannot be verified was not opened, or not read to its end.";
+pub const ABOUT_REFUSED: &str = "What this means";
+
 /// After why a file was refused, if this app has a warning about it, for the app that asked for it. The name is the one under
 /// the app's icon (`app_name` in its strings.xml).
 pub const APP_TELLS_MORE: &str = "The app \"bcachefs reader\" tells more.";

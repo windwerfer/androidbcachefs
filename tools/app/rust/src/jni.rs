@@ -460,6 +460,19 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_created(
     UI.created(|| unsafe { Gl::new() });
 }
 
+/// `UiView.resumed()`: the app was started, or came back to the screen; before its next frame.
+///
+/// # Safety
+/// Called by the JVM only.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_resumed(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    abfs_android_glue::start(TAG);
+    UI.resumed();
+}
+
 /// `UiView.window(float density, float fontScale, boolean night, int left, int top, int right,
 /// int bottom)`: what Android says of the window; the last four are the pixels that the system's
 /// bars and a cut-out cover.

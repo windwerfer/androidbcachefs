@@ -49,9 +49,15 @@ pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// apart by their number on the screen (also in `push_id`), so a press held while something appears
 /// above would end on another button. One that moved away from the finger is not pressed either.
 pub(crate) fn button(ui: &mut Ui, key: impl AsIdSalt, text: &str) -> bool {
+    button_if(ui, true, key, text)
+}
+
+/// As [`button`]; unless it is @enabled it looks so and takes no press.
+pub(crate) fn button_if(ui: &mut Ui, enabled: bool, key: impl AsIdSalt, text: &str) -> bool {
     let id = ui.scope_id().with(key);
     let scope = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
-        let row = ui.vertical_centered_justified(|ui| ui.add(Button::new(text).wrap()));
+        let row =
+            ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, Button::new(text).wrap()));
         row.inner
     });
     let button = scope.inner;
@@ -60,7 +66,7 @@ pub(crate) fn button(ui: &mut Ui, key: impl AsIdSalt, text: &str) -> bool {
     let is_there = button
         .interact_pointer_pos()
         .is_none_or(|at| near.contains(at));
-    button.clicked() && is_there
+    enabled && button.clicked() && is_there
 }
 
 /// @line behind the mark of its weight.

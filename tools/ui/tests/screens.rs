@@ -52,6 +52,13 @@ impl Test {
         self.device.frame(events, &mut draw)
     }
 
+    /// Frames for @seconds.
+    fn wait(&mut self, seconds: f64) -> Frame {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        self.device.wait(seconds, &mut draw)
+    }
+
     fn press(&mut self, name: &str) -> Vec<Action> {
         let (screens, shown) = (&mut self.screens, &self.shown);
         let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
@@ -231,6 +238,9 @@ fn back_closes_what_is_over_the_first_screen_and_no_more() {
     assert!(test.screens.back(), "the warning");
     assert!(test.settle().has_text(texts::APPEARANCE), "behind it");
     assert!(test.screens.back(), "the settings");
+    let frame = test.settle();
+    assert!(names(&frame).contains(&texts::ABOUT_REFUSED));
+    test.screens.disk_opened();
     assert_eq!(names(&test.settle()).join(", "), first);
     assert!(!test.screens.back());
 }
@@ -373,6 +383,7 @@ fn the_warning_is_answered_once_and_gives_the_screen_back() {
         on_every_device(&state("damage-found"), false, |mut test, at| {
             test.press(texts::SETTINGS);
             test.screens.warn_unverified(Warning::Unverified);
+            test.wait(1.0);
             assert_eq!(test.press(button), std::slice::from_ref(&answer), "{at}");
             let frame = test.settle();
             assert!(
@@ -441,6 +452,7 @@ fn each_warning_begins_at_its_top_and_the_screen_behind_it_keeps_its_place() {
     test.press(texts::SETTINGS);
     let place = test.scroll_to(texts::SHARE);
     for _ in 0..2 {
+        test.screens.resumed();
         test.screens.warn_unverified(Warning::Unverified);
         let frame = test.settle();
         assert!(begins_with(&frame, texts::WARNING), "{}", frame.text());
@@ -815,6 +827,104 @@ fn the_warning_with_the_button_stays_when_the_other_one_comes() {
     assert_eq!(names(&frame), [texts::OPEN_ANYWAY, texts::CANCEL]);
     assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
     assert!(test.settle().control(texts::CLOSE).is_none());
+}
+
+#[test]
+fn what_allows_such_files_cannot_be_pressed_before_the_warning_was_there_for_a_second() {
+    let mut test = Test::new(PHONE, Theme::Light, state("open"));
+    test.screens.warn_unverified(Warning::Unverified);
+    assert_eq!(test.press(texts::OPEN_ANYWAY), [], "at once");
+    // A finger put down too early and lifted late.
+    let at = test.scroll_to(texts::OPEN_ANYWAY);
+    test.frame(vec![Event::PointerMoved(at), finger(at, true)]);
+    test.wait(1.0);
+    assert_eq!(test.frame(vec![finger(at, false)]).action, None);
+    test.frame(vec![Event::PointerGone]);
+    // It is not on the screen any more, and then it is again.
+    test.screens.not_seen();
+    assert_eq!(test.press(texts::OPEN_ANYWAY), [], "seen anew");
+    test.wait(1.0);
+    let asked = test.press(texts::OPEN_ANYWAY);
+    assert_eq!(asked, [Action::SetUnverifiedToo(true)]);
+    // What changes nothing can be pressed at once.
+    test.screens.warn_unverified(Warning::Unverified);
+    assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+}
+
+#[test]
+fn a_frame_comes_when_the_warning_can_be_answered() {
+    let ctx = Context::default();
+    look::set_font(&ctx, FONT.to_vec());
+    let mut screens = Screens::default();
+    screens.warn_unverified(Warning::Unverified);
+    let mut after = |time: f64| {
+        let input = RawInput {
+            time: Some(time),
+            ..RawInput::default()
+        };
+        let (output, _) = screens.frame(&ctx, input, &Shown::default());
+        let delays = output.viewport_output.values().map(|v| v.repaint_delay);
+        let delay = delays.min().expect("a window");
+        output.drop_without_applying_deltas();
+        delay.as_secs_f64()
+    };
+    // egui draws the first ones one after the other.
+    for i in 0..5 {
+        after(f64::from(i) / 100.0);
+    }
+    assert!(after(0.5) <= 0.5);
+    after(1.0);
+    after(1.01);
+    assert!(after(1.02) > 1.0, "at rest");
+}
+
+#[test]
+fn once_a_warning_was_closed_a_line_leads_to_the_next() {
+    for by_button in [true, false] {
+        let mut test = Test::new(PHONE, Theme::Light, state("open"));
+        test.screens.warn_unverified(Warning::Unverified);
+        if by_button {
+            assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        } else {
+            test.settle();
+            assert!(test.screens.back());
+        }
+        for which in [Warning::Unverified, Warning::Unchecked] {
+            test.screens.warn_unverified(which);
+            let frame = test.settle();
+            assert!(!frame.has_text(texts::WARNING), "{}", frame.text());
+            assert!(frame.has_text(texts::REFUSED), "{}", frame.text());
+            assert!(frame.control(texts::OPEN_ANYWAY).is_none());
+        }
+        // To the warning, not to what it allows, and that has to be looked at again.
+        assert_eq!(test.press(texts::ABOUT_REFUSED), []);
+        assert!(test.settle().has_text(texts::WARNING_IS));
+        assert_eq!(test.press(texts::OPEN_ANYWAY), []);
+        assert_eq!(test.press(texts::CANCEL), [Action::CloseWarning]);
+        assert!(test.settle().has_text(texts::REFUSED));
+        // The line goes once such files open.
+        test.shown.unverified_too = true;
+        assert!(!test.settle().has_text(texts::REFUSED));
+        test.shown.unverified_too = false;
+        for anew in [Screens::resumed, Screens::disk_opened] {
+            anew(&mut test.screens);
+            test.screens.warn_unverified(Warning::Unchecked);
+            assert!(test.settle().has_text(texts::UNCHECKED_IS));
+            assert_eq!(test.press(texts::CLOSE), [Action::CloseWarning]);
+        }
+    }
+}
+
+#[test]
+fn the_line_that_leads_to_a_warning_is_drawn_whole_on_every_device() {
+    on_every_device(&state("damage-found"), true, |mut test, at| {
+        test.screens.warn_unverified(Warning::Unverified);
+        assert!(test.screens.back());
+        let frame = test.settle();
+        check_layout(&frame, test.device.ctx.content_rect().width(), at);
+        assert!(frame.has_text(texts::REFUSED), "{at}");
+        assert!(frame.control(texts::ABOUT_REFUSED).is_some(), "{at}");
+    });
 }
 
 #[test]
