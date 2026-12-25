@@ -17,12 +17,19 @@ pub const NO_DAMAGE_RECORDED: &str = "No damage recorded. The app does not check
 pub const CHECK_DUE: &str = "A check is due. Run a check on a Linux computer.";
 pub const UNREAD: &str =
     "Something could not be read: the cable, the connection or a bad place on the disk.";
-pub const DAMAGE_RECORDED: &str = "Damage recorded on the disk. Copy your files first.";
-pub const DAMAGE_FOUND: &str = "Damage found while reading. Copy your files first.";
+pub const DAMAGE_RECORDED: &str = "Damage recorded on the disk.";
+pub const DAMAGE_FOUND: &str = "Damage found while reading.";
+/// The owner's words (decision of 2026-12-25).
+pub const COPY_FIRST: &str = "Copy your files to another disk before you try to repair this one.";
 /// Of an earlier state of a disk: what to do about damage is said of the disk as it is now.
 pub const DAMAGE_THEN: &str = "It was known to be damaged then.";
 /// A note beside any state, no error, in the owner's words (decision of 2026-12-23).
 pub const NOT_REMOVED_SAFELY: &str = "This stick was not removed safely.";
+
+/// @damage of a disk whose files may still be copied, with that advice.
+pub fn copy_first(damage: &str) -> String {
+    format!("{damage} {COPY_FIRST}")
+}
 
 /// Whether a disk's files can be reached.
 pub const OPEN: &str = "open, read-only";

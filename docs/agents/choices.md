@@ -5,6 +5,12 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session report-page (the report on a page, the advice on a damaged disk)
+
+- **The advice is a sentence of its own** (`texts::COPY_FIRST`), put behind the damage of every disk but one that cannot be opened: there
+  the damage is said alone. A locked disk keeps it, as its files can be copied where the key is known; so does one that is unplugged or
+  closed.
+
 ## 2026-12-25: taken by session damage-d5 (what other apps are told of damage)
 
 - **Damage of the index and damage of a file's data are kept apart** (`Damage::index`, `Sign::WrongData`), as the plan gives folders a line only

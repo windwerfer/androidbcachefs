@@ -121,15 +121,17 @@ impl Disk {
     }
 
     /// What is said of its state. Of a disk that cannot be reached that no damage is known, or that
-    /// reads failed, says nothing more.
-    pub(crate) fn state_text(&self) -> Option<&'static str> {
+    /// reads failed, says nothing more. Of one that does not open no file can be copied.
+    pub(crate) fn state_text(&self) -> Option<String> {
         let state = self.known();
         let reached = matches!(self.access, Access::Open | Access::Locked);
         if self.access == Access::Superseded {
-            state.is_damage().then_some(texts::DAMAGE_THEN)
+            state.is_damage().then(|| texts::DAMAGE_THEN.to_string())
+        } else if state.is_damage() && !matches!(self.access, Access::CannotOpen(_)) {
+            Some(texts::copy_first(state.text()))
         } else {
             let more = !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread);
-            (reached || more).then(|| state.text())
+            (reached || more).then(|| state.text().to_string())
         }
     }
 
@@ -151,7 +153,7 @@ impl Disk {
             self.device,
             self.access_text(stopped)
         )];
-        lines.extend(self.state_text().map(String::from));
+        lines.extend(self.state_text());
         lines.extend(self.listed.and_then(|l| l.counts.line()));
         lines.extend(self.note().map(String::from));
         lines
@@ -356,24 +358,36 @@ mod tests {
         }
     }
 
+    /// What is said of a disk in @state that may still be copied.
+    fn said(state: DiskState) -> String {
+        const ADVICE: &str = "Copy your files to another disk before you try to repair this one.";
+        if state.is_damage() {
+            format!("{} {ADVICE}", state.text())
+        } else {
+            state.text().to_string()
+        }
+    }
+
     #[test]
     fn a_disks_lines_are_its_access_its_state_and_the_note() {
         let unsafely = "This stick was not removed safely.";
         for state in STATES {
             for access in [Access::Open, Access::Locked] {
                 let lines = disk(access.clone(), state, false).lines(false);
-                assert_eq!(lines[1..], [state.text()], "{access:?}");
+                assert_eq!(lines[1..], [said(state)], "{access:?}");
                 let lines = disk(access, state, true).lines(false);
-                assert_eq!(lines[1..], [state.text(), unsafely]);
+                assert_eq!(lines[1..], [said(state), unsafely.to_string()]);
             }
             // Gone or refused: only what is more than that.
             let more = !matches!(state, DiskState::NoDamageRecorded | DiskState::Unread);
-            let want: Vec<&str> = more.then_some(state.text()).into_iter().collect();
+            let want: Vec<String> = more.then(|| said(state)).into_iter().collect();
             let gone = disk(Access::Gone("why".into()), state, true).lines(false);
             assert_eq!(gone[0], "t (id) on d: gone: why");
             assert_eq!(gone[1..], want);
             let refused = disk(Access::CannotOpen("why".into()), state, false).lines(false);
             assert_eq!(refused[0], "t (id) on d: cannot be opened: why");
+            // None of its files can be copied.
+            let want: Vec<&str> = more.then_some(state.text()).into_iter().collect();
             assert_eq!(refused[1..], want);
         }
     }
@@ -400,7 +414,7 @@ mod tests {
         let counts = "So far: 2 files damaged, 30000 files cannot be verified.";
         assert_eq!(
             is.lines(false)[1..],
-            [DiskState::DamageFound.text(), counts]
+            [said(DiskState::DamageFound), counts.to_string()]
         );
         is.listed = listed(0, 0, None);
         assert_eq!(is.lines(false).len(), 2, "an empty list says nothing");
@@ -413,7 +427,10 @@ mod tests {
         assert_eq!(is.known(), DiskState::DamageFound);
         assert_eq!(
             is.lines(false)[1..],
-            [DiskState::DamageFound.text(), "So far: 1 file damaged."]
+            [
+                said(DiskState::DamageFound),
+                "So far: 1 file damaged.".to_string()
+            ]
         );
     }
 
@@ -442,7 +459,7 @@ mod tests {
             text(closed(DiskState::DamageFound, listed(0, 0, None))),
             format!(
                 "{none}\nt (id) on d: closed\n{}",
-                DiskState::DamageFound.text()
+                said(DiskState::DamageFound)
             )
         );
     }
@@ -483,7 +500,8 @@ mod tests {
         // Another disk, with a list of its own or none.
         failed.listed = None;
         let closed = "t (id) on d: closed";
-        assert_eq!(text(&failed), [closed, found, counted, refused]);
+        let advised = said(DiskState::DamageFound);
+        assert_eq!(text(&failed), [closed, &advised, counted, refused]);
     }
 
     #[test]

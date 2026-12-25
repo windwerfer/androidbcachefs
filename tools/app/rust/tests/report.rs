@@ -21,7 +21,8 @@ use acting::{Act, Acting, every, find};
 use disks::{images, named};
 
 const FILE: &str = "large-5m.bin";
-const FOUND: &str = "Damage found while reading. Copy your files first.";
+const FOUND: &str = "Damage found while reading. Copy your files to another disk before you try to repair \
+    this one.";
 const COUNTED: &str = "So far: 1 file damaged.";
 
 /// The default report now: every line below its log is one of the log, and no file is named.

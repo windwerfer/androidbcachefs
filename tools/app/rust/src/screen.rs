@@ -244,7 +244,7 @@ fn place(disk: &Disk) -> String {
 fn shown_disk(disk: &Disk, stopped: bool) -> abfs_ui::Disk {
     let state = disk.state_text().map(|text| Line {
         weight: weight(disk.known()),
-        text: text.into(),
+        text,
     });
     let note = disk.note().map(|text| Line {
         weight: Weight::Attention,

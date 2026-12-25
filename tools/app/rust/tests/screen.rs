@@ -201,6 +201,11 @@ fn what_is_known_beside_the_open_disks_is_told() {
         !frame.has_text(texts::NO_DAMAGE_RECORDED),
         "of a closed disk"
     );
+    assert!(
+        !frame.text().contains(texts::COPY_FIRST),
+        "none of its files can be copied: {}",
+        frame.text()
+    );
 
     let mut test = Test::new(Snapshot {
         failure: Some(Failure::Other {
@@ -218,6 +223,12 @@ fn what_is_known_beside_the_open_disks_is_told() {
     ] {
         assert!(frame.has_text(text), "{text}: {}", frame.text());
     }
+
+    let mut test = Test::new(open_with(counts(1, 0)));
+    let frame = test.settle();
+    let advised = "Damage found while reading. Copy your files to another disk before you try to \
+                   repair this one.";
+    assert!(frame.has_text(advised), "{}", frame.text());
 }
 
 #[test]
@@ -557,7 +568,7 @@ fn an_earlier_state_of_a_disk_is_told_beside_the_disk() {
         assert!(frame.has_text(text), "{text}: {}", frame.text());
     }
     for text in [texts::DAMAGE_FOUND, texts::NOT_REMOVED_SAFELY] {
-        assert!(!frame.has_text(text), "{text}: {}", frame.text());
+        assert!(!frame.text().contains(text), "{text}: {}", frame.text());
     }
     // The one button of each: the disk's files, and the list of its earlier state.
     let opened = [Action::OpenFiles("id".into())];
