@@ -5,7 +5,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use abfs_ui::egui::{Pos2, Rect, TextureId, Vec2, pos2, vec2};
+use abfs_ui::egui::epaint::Primitive;
+use abfs_ui::egui::{Color32, Pos2, Rect, TextureId, Vec2, pos2, vec2};
 use abfs_ui::{Screens, Shown, texts};
 use abfs_ui_sim::{Device, Frame, samples};
 
@@ -24,6 +25,9 @@ const CANCEL: i32 = 3;
 const SECOND_DOWN: i32 = 5;
 const SECOND_UP: i32 = 6;
 
+/// The longest side of a picture that a [`Fake`] takes: less than egui's own guess, 2048.
+const SIDE: usize = 1024;
+
 /// What a [`Fake`] was told.
 #[derive(Default)]
 struct Told {
@@ -32,6 +36,43 @@ struct Told {
     letters: AtomicUsize,
     /// So many frames from now on fail.
     fail: AtomicU32,
+    /// Of the last frame.
+    painted: Mutex<Option<Painted>>,
+}
+
+impl Told {
+    fn painted(&self) -> Painted {
+        let painted = self.painted.lock().expect("no frame panicked");
+        painted.expect("a frame")
+    }
+}
+
+/// What a frame puts on the surface.
+#[derive(Debug, Clone, Copy)]
+struct Painted {
+    /// The part of the surface it changes, in points.
+    bounds: Rect,
+    /// The colour behind everything.
+    behind: Color32,
+}
+
+impl Painted {
+    fn of(primitives: &[ClippedPrimitive]) -> Painted {
+        let mut bounds = Rect::NOTHING;
+        let mut behind = None;
+        for one in primitives {
+            let Primitive::Mesh(mesh) = &one.primitive else {
+                panic!("not a mesh");
+            };
+            bounds = bounds.union(mesh.calc_bounds().intersect(one.clip_rect));
+            let mut colors = mesh.vertices.iter().map(|vertex| vertex.color);
+            behind = behind.or_else(|| colors.find(|color| color.is_opaque()));
+        }
+        Painted {
+            bounds,
+            behind: behind.expect("a colour that hides what was there"),
+        }
+    }
 }
 
 /// Paints nothing.
@@ -39,7 +80,7 @@ struct Fake(Arc<Told>);
 
 impl Paint for Fake {
     fn max_texture_side(&self) -> usize {
-        4096
+        SIDE
     }
 
     fn paint(
@@ -51,6 +92,11 @@ impl Paint for Fake {
     ) -> Result<(), String> {
         assert_eq!((size, scale), ([720, 1480], DENSITY));
         assert!(!primitives.is_empty(), "an empty screen");
+        for sent in textures.set.values().flatten() {
+            let (width, height) = (sent.image.width(), sent.image.height());
+            assert!(width <= SIDE && height <= SIDE, "{width} x {height}");
+        }
+        *self.0.painted.lock().expect("no frame panicked") = Some(Painted::of(primitives));
         self.0.frames.fetch_add(1, Ordering::SeqCst);
         let letters = textures.set.get(&TextureId::default());
         if letters.is_some_and(|sent| sent.iter().any(|one| one.pos.is_none())) {
@@ -129,6 +175,23 @@ impl Test {
     }
 }
 
+/// The app's screen, drawn by @view.
+fn ui_of(view: View) -> Ui {
+    Ui(Mutex::new(State::Drawing(Box::new(view))))
+}
+
+/// A place on a button that opens a disk's files. Where one is depends on the texts above it: a tap
+/// at each place.
+fn files_button(test: &mut Test) -> Pos2 {
+    let mut places = (1..20).map(|y| pos2(180.0, 37.0 * y as f32));
+    let at = places.find(|at| {
+        test.view.screen.back();
+        test.tap(*at);
+        test.view.waiting.take().is_some()
+    });
+    at.expect("a button")
+}
+
 fn open_disk() -> Snapshot {
     Snapshot {
         disks: vec![Disk {
@@ -192,6 +255,14 @@ impl Seen {
         self.device.settle(&mut draw)
     }
 
+    /// The pixels of the screen after a second without a touch of its own.
+    fn picture(&mut self) -> Vec<Color32> {
+        let (screens, shown) = (&mut self.screens, &self.shown);
+        let mut draw = |ctx: &Context, input: RawInput| screens.frame(ctx, input, shown);
+        let frame = self.device.wait(1.0, &mut draw);
+        self.device.picture(frame).pixels
+    }
+
     fn place(&mut self, name: &str) -> Rect {
         let frame = self.settle();
         let control = frame.control(name);
@@ -220,6 +291,8 @@ fn the_window_is_what_the_bars_leave_of_it() {
 fn a_density_no_screen_has_is_not_used() {
     for (given, is) in [
         (2.75, 2.75),
+        // The most that Android itself has.
+        (4.0, 4.0),
         (0.0, 1.0),
         (-2.0, 1.0),
         (1e9, 1.0),
@@ -229,6 +302,49 @@ fn a_density_no_screen_has_is_not_used() {
         let window = Window::new(given, 1.0, false, [0; 4]);
         assert_eq!(window.density, is, "{given}");
     }
+}
+
+#[test]
+fn what_android_says_of_the_window_is_in_the_next_frame() {
+    let Test { view, told, .. } = Test::new();
+    let ui = ui_of(view);
+    let whole = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let between_bars = Rect::from_min_max(pos2(5.0, 24.0), pos2(350.0, 692.0));
+    for (night, insets, area) in [
+        (false, [0; 4], whole),
+        (true, [10, 48, 20, 96], between_bars),
+        (false, [10, 48, 20, 96], between_bars),
+    ] {
+        ui.window(Window::new(DENSITY, 1.0, night, insets));
+        assert_ne!(ui.draw(PIXELS[0], PIXELS[1]), Next::Text);
+        let Painted { bounds, behind } = told.painted();
+        // An edge is soft.
+        assert!(area.expand(1.0).contains_rect(bounds), "{bounds:?}");
+        assert!(bounds.expand(1.0).contains_rect(area), "{bounds:?}");
+        assert_eq!(behind.r() < 128, night, "{behind:?}");
+    }
+}
+
+#[test]
+fn the_text_is_as_large_as_the_system_has_it() {
+    let cancel = |text_scale| {
+        let mut seen = Seen::new("no-disk");
+        seen.shown.text_scale = text_scale;
+        seen.screens.warn_unverified(abfs_ui::Warning::Unverified);
+        seen.place(texts::CANCEL)
+    };
+    let (usual, large) = (cancel(1.0), cancel(1.5));
+    let at = large.center();
+    assert!(usual.bottom() + 10.0 < at.y, "{usual:?} {large:?}");
+    assert!(at.y < SIZE.y, "{large:?}");
+    let mut test = Test::new();
+    test.view.window = Window::new(DENSITY, 1.5, false, [0; 4]);
+    test.settle();
+    test.snapshot.refused.unverified = 1;
+    test.settle();
+    assert!(is_warned(&test));
+    test.tap(at);
+    assert!(!is_warned(&test), "the button is where large text puts it");
 }
 
 #[test]
@@ -255,9 +371,14 @@ fn a_tap_presses_and_only_the_first_finger_counts() {
     // Down and up before the next frame.
     let action = seen.frame(&[(DOWN, at), (UP, at)]).action;
     assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+    // Lifted while a second finger is down.
+    let other = pos2(1.0, 1.0);
+    seen.frame(&[(DOWN, at)]);
+    assert_eq!(seen.finger.event(SECOND_DOWN, 1, other), []);
+    let action = seen.frame(&[(SECOND_UP, at)]).action;
+    assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
 
     let mut finger = Finger::default();
-    let other = pos2(1.0, 1.0);
     assert!(!finger.event(DOWN, 0, at).is_empty());
     for action in [SECOND_DOWN, MOVE, SECOND_UP] {
         assert_eq!(finger.event(action, 1, other), [], "{action}");
@@ -291,6 +412,32 @@ fn a_cancelled_touch_presses_nothing_and_the_next_one_does() {
     seen.frame(&[(DOWN, at)]);
     assert_eq!(seen.frame(&[(DOWN, at)]).action, None);
     assert!(seen.frame(&[(UP, at)]).action.is_some());
+}
+
+#[test]
+fn a_finger_never_lifted_does_not_take_the_next_tap() {
+    let mut seen = Seen::new("damage-found");
+    let lost = seen.place(texts::SHOW_LIST).center();
+    let at = seen.place(texts::OPEN_FILES).center();
+    assert_eq!(seen.frame(&[(DOWN, lost)]).action, None);
+    assert_eq!(seen.frame(&[(DOWN, at)]).action, None);
+    let action = seen.frame(&[(UP, at)]).action;
+    assert!(matches!(action, Some(Action::OpenFiles(_))), "{action:?}");
+}
+
+#[test]
+fn a_button_looks_touched_only_while_a_finger_is_on_it() {
+    let mut seen = Seen::new("open");
+    let at = seen.place(texts::OPEN_FILES).center();
+    seen.touch_screen();
+    let at_rest = seen.picture();
+    for off in [UP, SECOND_UP, CANCEL] {
+        seen.frame(&[(DOWN, at)]);
+        seen.frame(&[(off, at)]);
+        assert!(seen.picture() == at_rest, "after the action {off}");
+    }
+    seen.frame(&[(DOWN, at)]);
+    assert!(seen.picture() != at_rest, "while it is held");
 }
 
 #[test]
@@ -442,13 +589,7 @@ fn a_touch_that_came_before_the_new_context_is_not_lost() {
     let mut test = Test::new();
     test.snapshot = open_disk();
     test.settle();
-    let mut places = (1..20).map(|y| pos2(180.0, 37.0 * y as f32));
-    let at = places.find(|at| {
-        test.view.screen.back();
-        test.tap(*at);
-        test.view.waiting.take().is_some()
-    });
-    let at = at.expect("a button");
+    let at = files_button(&mut test);
     // Down, or down and up, when the surface is made anew.
     for up_before in [false, true] {
         test.touch(DOWN, at);
@@ -475,6 +616,43 @@ fn a_touch_that_came_before_the_new_context_is_not_lost() {
     assert_eq!(test.view.waiting.take(), None);
     test.tap(at);
     assert!(test.view.waiting.take().is_some());
+}
+
+#[test]
+fn a_new_context_keeps_the_place_of_what_scrolls() {
+    let disk = |i: i32| Disk {
+        root_id: format!("id{i}"),
+        ..open_disk().disks.remove(0)
+    };
+    let mut test = Test::new();
+    test.snapshot.disks = (10..40).map(disk).collect();
+    let mut top = Test::new();
+    top.snapshot = test.snapshot.clone();
+    top.settle();
+    test.settle();
+    let mut finger = pos2(180.0, 700.0);
+    test.touch(DOWN, finger);
+    for _ in 0..20 {
+        test.draw().expect("drawn");
+        finger.y -= 25.0;
+        test.touch(MOVE, finger);
+    }
+    test.draw().expect("drawn");
+    test.touch(UP, finger);
+    test.settle();
+    // Which disk a tap at the same place opens.
+    let at = files_button(&mut test);
+    let opened = |test: &mut Test| {
+        test.tap(at);
+        test.view.waiting.take().map(|[_, _, root]| root)
+    };
+    let root = opened(&mut test);
+    assert!(root.is_some());
+    assert_ne!(opened(&mut top), root, "it scrolled");
+    test.view
+        .created(Box::new(Fake(Arc::clone(&test.told))), FONT.to_vec());
+    test.settle();
+    assert_eq!(opened(&mut test), root);
 }
 
 #[test]
@@ -533,6 +711,18 @@ fn a_pressed_button_is_told_to_java_once() {
     assert_eq!(test.view.waiting.take(), Some(files));
     test.settle();
     assert_eq!(test.view.waiting, None, "once");
+}
+
+#[test]
+fn java_fetches_an_action_once() {
+    let mut test = Test::new();
+    test.snapshot = open_disk();
+    test.settle();
+    let at = files_button(&mut test);
+    test.tap(at);
+    let ui = ui_of(test.view);
+    assert!(ui.action().is_some_and(|asked| asked[0] == "files"));
+    assert_eq!(ui.action(), None, "it would open the file browser again");
 }
 
 #[test]
@@ -643,7 +833,14 @@ fn once_drawing_failed_the_text_is_shown_and_the_engine_goes_on() {
     let ui = Ui::new();
     assert!(!ui.back(), "the first screen");
     assert_eq!(ui.due(), Next::Ask(LOOK_EVERY), "no surface yet");
-    assert_eq!(ui.with::<()>(|_| panic!("in a frame")), None);
+    assert_eq!(ui.with::<()>(|_| panic!("drawing holiday.jpg")), None);
+    // The log that is in every report says where, and no name of a file.
+    let log = abfs_android_glue::kept();
+    let lines = log.of(abfs_android_glue::Source::App);
+    let lines: Vec<String> = lines.map(ToString::to_string).collect();
+    let is_told = |l: &String| l.contains("cannot be drawn") && l.contains("view/tests.rs:");
+    assert!(lines.iter().any(is_told), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("holiday.jpg")));
     for next in [ui.due(), ui.draw(5, 5)] {
         assert_eq!(next, Next::Text);
     }
