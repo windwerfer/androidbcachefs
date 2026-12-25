@@ -29,8 +29,8 @@ import java.util.function.Supplier;
  * mass-storage device the user allows is opened ({@code UsbManager.openDevice}), its connection's
  * descriptor handed to the native library, which finds the interface, reads the disk and registers
  * its filesystem as a root; when the device is detached, the root is closed, then the connection.
- * Every native call of the app's own runs on one worker thread, in order (gaps.md G21: one owner of
- * the work, outliving any activity); the provider's run on the binder threads that call it.
+ * Every native call of the app's own that uses a disk runs on one worker thread, in order (gaps.md
+ * G21: one owner of the work, outliving any activity); the provider's run on the binder threads that call it.
  */
 final class UsbVolumes {
     /** The USB device open on fd, named device, opened and registered; its root id. */
@@ -50,9 +50,13 @@ final class UsbVolumes {
 
     private static final String ACTION_PERMISSION = "org.androidbcachefs.USB_PERMISSION";
 
-    /** The one thread for every native call but the provider's. */
+    /** The one thread for every native call that opens, reads or closes, but the provider's. */
     private static final ExecutorService WORK =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "abfs-work"));
+
+    /** Tells in order whether the activity is on the screen, while {@link #WORK} opens a slow disk. */
+    private static final ExecutorService FRONT =
+            Executors.newSingleThreadExecutor(r -> new Thread(r, "abfs-front"));
 
     /** An open device: its connection, closed after its root. */
     private static final class Opened {
@@ -85,7 +89,7 @@ final class UsbVolumes {
     /** Held while the library is loaded; never on the main thread. */
     private static final Object LOADING = new Object();
 
-    private static volatile boolean loaded;
+    private static boolean loaded;
 
     private UsbVolumes() {}
 
@@ -117,21 +121,10 @@ final class UsbVolumes {
      */
     static void watch(Runnable now) {
         watcher = now;
-        tellFront();
-    }
-
-    /**
-     * Tells the library whether the activity is on the screen: from the main thread too, as that
-     * waits for nothing, where {@link #WORK} may be opening a slow disk. Before the library is
-     * loaded nothing; the thread of {@link DiskService} calls this once it is.
-     */
-    static void tellFront() {
-        // The last one to call it has the last word.
-        synchronized (DiskService.class) {
-            if (loaded) {
-                DiskService.front(watcher != null);
-            }
-        }
+        FRONT.execute(() -> {
+            load();
+            DiskService.front(now != null);
+        });
     }
 
     /** As {@link #work}, for a job after which the disks may be others. */

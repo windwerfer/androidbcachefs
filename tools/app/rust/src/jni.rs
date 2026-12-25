@@ -521,7 +521,7 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_DiskService_notice(
 }
 
 /// `DiskService.front(boolean inFront)`: whether the app's activity is on the screen ([`api::front`]).
-/// Waits for nothing; throws nothing.
+/// Throws nothing.
 ///
 /// # Safety
 /// Called by the JVM only.

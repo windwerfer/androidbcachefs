@@ -5,6 +5,11 @@ They stand until the owner says otherwise. Owner decisions are in [decisions.md]
 this file was split from it on 2026-12-16 (owner decision "decisions and contracts"), the entries
 moved unchanged.
 
+## 2026-12-25: taken by session damage-d9 (the thread of `front`)
+
+- **Whether our app is in front is told by a thread of its own,** `abfs-front`, in order; not from the main thread, as the entry below has it: the rule that no
+  call into Rust runs there has no exception.
+
 ## 2026-12-25: taken by session damage-d9 (after the review of the notifications)
 
 - **Whether our app is in front is told from the main thread,** the one call into Rust that is: it takes two short locks and waits for nothing. On the

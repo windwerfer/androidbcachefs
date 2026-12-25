@@ -62,7 +62,6 @@ public final class DiskService extends Service {
         }
         new Thread(() -> {
             UsbVolumes.load();
-            UsbVolumes.tellFront();
             // What a process that Android ended has left.
             manager.cancelAll();
             try {
