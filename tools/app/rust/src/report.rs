@@ -225,6 +225,7 @@ mod tests {
                 root_id: "id".into(),
                 title: "t".into(),
                 device: "d".into(),
+                size: 0,
                 access: Access::Open,
                 state: DiskState::DamageFound,
                 not_removed_safely: true,

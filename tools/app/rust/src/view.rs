@@ -29,7 +29,7 @@ use crate::api;
 use crate::losses::Part;
 use crate::rescue::Choice;
 use crate::screen::Screen;
-use crate::state::Snapshot;
+use crate::state::{Disk, Snapshot};
 use input::Finger;
 pub use input::Window;
 
@@ -90,6 +90,8 @@ struct View {
     canvas: Option<Canvas>,
     /// What Java has to do for the user, not fetched yet.
     waiting: Option<[String; 3]>,
+    /// The user is or was asked for notifications in this process.
+    asked: bool,
     #[cfg(any(test, feature = "debug-image"))]
     watch: watch::Watch,
 }
@@ -121,6 +123,7 @@ impl Default for View {
             started: Instant::now(),
             canvas: None,
             waiting: None,
+            asked: false,
             #[cfg(any(test, feature = "debug-image"))]
             watch: watch::Watch::default(),
         }
@@ -224,6 +227,10 @@ impl View {
             // A warning takes the place of what the finger was meant for.
             self.events = self.finger.cancel();
         }
+        if self.waiting.is_none() && warned_now.is_none() && !self.asked && asks(&snapshot) {
+            self.asked = true;
+            self.waiting = Some([PERMISSION.into(), String::new(), NOTIFICATIONS.into()]);
+        }
         #[cfg(any(test, feature = "debug-image"))]
         let told = watch::screen(&canvas.ctx, &self.window, size, &snapshot, &output);
         canvas.shown = Some(snapshot);
@@ -298,6 +305,17 @@ impl Canvas {
         let left = Duration::try_from_secs_f64(left).unwrap_or(LOOK_EVERY);
         Next::Ask(left.min(LOOK_EVERY))
     }
+}
+
+/// The kind of [`Ui::action`] for which Java asks the user for a permission, and the one that Android wants for
+/// notifications from version 13 on.
+const PERMISSION: &str = "permission";
+const NOTIFICATIONS: &str = "android.permission.POST_NOTIFICATIONS";
+
+/// Whether to ask for notifications: once, when there is a disk that one would be about.
+fn asks(snapshot: &Snapshot) -> bool {
+    let has_disk = snapshot.disks.iter().any(Disk::is_reached);
+    has_disk && snapshot.stopped.is_none() && !snapshot.settings.notices_asked
 }
 
 /// What Java does for @action, asked for on a screen of @snapshot: its kind, what to tell the user if no
@@ -429,8 +447,12 @@ impl Ui {
             .unwrap_or(Next::Text)
     }
 
-    /// What Java has to do for the user, once ([`for_java`]).
+    /// What Java has to do for the user, once ([`for_java`]), or the question for notifications ([`asks`]).
     pub fn action(&self) -> Option<[String; 3]> {
-        self.with(|view| Ok(view.waiting.take())).flatten()
+        let action = self.with(|view| Ok(view.waiting.take())).flatten();
+        if action.as_ref().is_some_and(|[kind, ..]| kind == PERMISSION) {
+            api::notices_asked();
+        }
+        action
     }
 }

@@ -26,8 +26,8 @@ fn wait_for(dir: &Path, text: &str) {
 fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     let dir = std::env::temp_dir().join(format!("abfs-app-{}-settings", std::process::id()));
     std::fs::create_dir(&dir).expect("a scratch directory");
-    let kept =
-        "androidbcachefs settings, version 1\nopen unverified files too: on\nappearance: dark\n";
+    let kept = "androidbcachefs settings, version 1\nasked for notifications: no\n\
+        open unverified files too: on\nappearance: dark\n";
     std::fs::write(dir.join(FILE), kept).expect("written");
 
     assert_eq!(api::snapshot().settings, Settings::default());
@@ -36,6 +36,7 @@ fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     let settings = Settings {
         unverified_too: true,
         appearance: ThemePreference::Dark,
+        notices_asked: false,
     };
     assert_eq!((snapshot.settings, snapshot.unsaved), (settings, false));
 
@@ -44,6 +45,9 @@ fn the_kept_settings_hold_before_the_first_open_and_a_change_is_kept() {
     wait_for(&dir, "too: off\nappearance: dark\n");
     api::set_appearance(ThemePreference::Light);
     wait_for(&dir, "too: off\nappearance: light\n");
+    api::notices_asked();
+    let asked = "notifications: yes\nopen unverified files too: off\nappearance: light\n";
+    wait_for(&dir, asked);
     // Many in a row: the last one stays.
     for n in 0..=20 {
         api::set_unverified_too(n % 2 == 0);

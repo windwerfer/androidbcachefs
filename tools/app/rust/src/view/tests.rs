@@ -11,6 +11,7 @@ use abfs_ui::{Screens, Shown, texts};
 use abfs_ui_sim::{Device, Frame, samples};
 
 use super::*;
+use crate::settings::Settings;
 use crate::state::{Access, Disk, DiskState};
 
 const FONT: &[u8] = epaint_default_fonts::UBUNTU_LIGHT;
@@ -129,7 +130,7 @@ impl Test {
         Test {
             view,
             told,
-            snapshot: Snapshot::default(),
+            snapshot: asked(),
             now: 1.0,
         }
     }
@@ -198,11 +199,23 @@ fn open_disk() -> Snapshot {
             root_id: "id".into(),
             title: "Backup".into(),
             device: "usb:1".into(),
+            size: 0,
             access: Access::Open,
             state: DiskState::NoDamageRecorded,
             not_removed_safely: false,
             listed: None,
         }],
+        ..asked()
+    }
+}
+
+/// Of a user who was asked for notifications before.
+fn asked() -> Snapshot {
+    Snapshot {
+        settings: Settings {
+            notices_asked: true,
+            ..Settings::default()
+        },
         ..Snapshot::default()
     }
 }
@@ -764,6 +777,32 @@ fn java_gets_what_it_needs_for_each_action() {
     ] {
         assert_eq!(for_java(own, &snapshot), None);
     }
+}
+
+#[test]
+fn the_user_is_asked_for_notifications_once_when_a_disk_is_there() {
+    let question = ["permission", "", "android.permission.POST_NOTIFICATIONS"];
+    let mut test = Test::new();
+    test.snapshot = Snapshot::default();
+    test.settle();
+    assert_eq!(test.view.waiting, None, "no disk");
+    // The warning is to be read first.
+    test.snapshot.disks = open_disk().disks;
+    test.snapshot.refused.unverified = 1;
+    test.settle();
+    assert_eq!(test.view.waiting, None);
+    assert!(test.view.screen.back(), "the warning is open");
+    test.settle();
+    let asked = test.view.waiting.take().expect("the question");
+    assert_eq!(asked, question);
+    test.snapshot.disks[0].title = "Other".into();
+    test.settle();
+    assert_eq!(test.view.waiting, None, "once, also if that is not kept");
+
+    let mut later = Test::new();
+    later.snapshot = open_disk();
+    later.settle();
+    assert_eq!(later.view.waiting, None, "asked before the app started");
 }
 
 #[test]

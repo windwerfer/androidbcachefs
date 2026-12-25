@@ -8,7 +8,7 @@ use std::ffi::CString;
 use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use abfs_android_glue::{Failure as Stopped, Priority, kept, log, poisoned};
 use abfs_block_source::{FileSource, OpenError as FileOpenError};
@@ -19,6 +19,7 @@ use abfs_ui::texts;
 use crate::error::{AppError, Kind, Result};
 use crate::losses::{Lists, Losses, Part, locked};
 use crate::news::News;
+use crate::notices::{Notice, Notices};
 pub use crate::registry::Opened;
 use crate::registry::{Refused, Registry};
 use crate::report::{self, Form};
@@ -36,6 +37,10 @@ static RESCUES: LazyLock<Arc<Switches>> = LazyLock::new(Arc::default);
 /// That a disk is known to be worse than was told, or that a rescue place came, went or shows other files.
 static WORSE: News = News::new();
 
+/// What Android shows of the disks while other apps are in front, and that it may have to be another now.
+static NOTICES: Mutex<Notices> = Mutex::new(Notices::NONE);
+static NOTICES_NEWS: News = News::new();
+
 thread_local! {
     /// The open volumes: used on the engine thread only.
     static REGISTRY: RefCell<Registry> =
@@ -51,15 +56,23 @@ static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     stopped: None,
     settings: Settings::DEFAULT,
     unsaved: false,
-    refused: Refusals {
-        unverified: 0,
-        unchecked: 0,
-        damaged: 0,
-        unchecked_on: None,
-        damaged_on: None,
-    },
+    refused: Refusals::NONE,
     rescues: Vec::new(),
 });
+
+fn notices() -> MutexGuard<'static, Notices> {
+    NOTICES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether @e is a refusal that there is a warning about: counted for that, and for the notification that
+/// leads to it.
+fn refused(e: &AppError) -> bool {
+    let counts = shown().refused.count(e);
+    if counts {
+        NOTICES_NEWS.tell();
+    }
+    counts
+}
 
 fn shown() -> MutexGuard<'static, Snapshot> {
     SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner)
@@ -71,22 +84,31 @@ fn shown() -> MutexGuard<'static, Snapshot> {
 fn on_engine<T: Send + 'static, E: From<AppError> + Send + 'static>(
     f: impl FnOnce(&mut Registry) -> std::result::Result<T, E> + Send + 'static,
 ) -> std::result::Result<T, E> {
-    abfs_android_glue::run(move || {
+    let done = abfs_android_glue::run(move || {
         REGISTRY.with_borrow_mut(|r| {
             let answer = f(r);
             let ((disks, worse), closed) = (r.look(), r.closed());
-            {
+            let offers = r.offers();
+            let others = {
                 let mut shown = shown();
-                (shown.disks, shown.closed) = (disks, closed);
-                shown.rescues = r.offers();
-            }
+                let others = shown.disks != disks || shown.rescues != offers;
+                (shown.disks, shown.closed, shown.rescues) = (disks, closed, offers);
+                others
+            };
             if worse {
                 WORSE.tell();
             }
+            if others {
+                NOTICES_NEWS.tell();
+            }
             answer
         })
-    })
-    .map_err(AppError::from)?
+    });
+    if done.is_err() {
+        // Nothing may be read any more.
+        NOTICES_NEWS.tell();
+    }
+    done.map_err(AppError::from)?
 }
 
 /// @result of a step of an open of @device, its outcome remembered for the screen: see [`noted`].
@@ -277,6 +299,35 @@ pub fn wait_for_worse(limit: Option<Duration>) -> bool {
     WORSE.wait(limit)
 }
 
+/// The next notification that is to be shown, changed or removed: waits until there is one, at most for @limit
+/// without news if there is a limit; None: none within it. For one thread, which has each shown before it asks again; two of
+/// them come at least [`PACE`](crate::notices::PACE) apart. Waits for no engine call.
+pub fn wait_for_notice(limit: Option<Duration>) -> Option<Notice> {
+    let rest = notices().rest(Instant::now());
+    std::thread::sleep(rest);
+    loop {
+        let now = snapshot();
+        let notice = notices().next(&now, Instant::now());
+        if notice.is_some() || !NOTICES_NEWS.wait(limit) {
+            return notice;
+        }
+    }
+}
+
+/// Whether the app's own screen is @in_front: a refused file has its warning there, and no notification. Once
+/// it is, the notification of the disks is given again, as Android may have refused it before. Waits
+/// for no engine call.
+pub fn front(in_front: bool) {
+    let refused = shown().refused;
+    notices().front(in_front, refused);
+    NOTICES_NEWS.tell();
+}
+
+/// The user was asked whether the app may show notifications: never again.
+pub fn notices_asked() {
+    settings::change(|settings| settings.notices_asked = true);
+}
+
 /// A row per open volume, in @projection (null: the default columns). Its summary begins with the damage
 /// known of the disk, that in the data of files among it.
 pub fn roots(projection: Option<Vec<String>>) -> Result<Table> {
@@ -339,6 +390,7 @@ pub fn set_appearance(appearance: ThemePreference) {
 /// [`ABOUT_UNVERIFIED_TOO`](abfs_ui::texts::ABOUT_UNVERIFIED_TOO).
 pub fn set_unverified_too(on: bool) {
     if settings::change(|settings| settings.unverified_too = on) {
+        NOTICES_NEWS.tell();
         let is = if on { "on" } else { "off" };
         log(
             Priority::Info,
@@ -386,7 +438,7 @@ pub fn open(id: String, mode: &str) -> Result<Opened> {
     check_mode(mode)?;
     let opened = on_engine(move |r| r.open_document(&id, settings::now().0.unverified_too));
     opened.map_err(|e| {
-        if shown().refused.count(&e) {
+        if refused(&e) {
             e.and(texts::APP_TELLS_MORE)
         } else {
             e
@@ -409,7 +461,7 @@ pub fn read(handle: u64, offset: u64, len: usize) -> Result<Vec<u8>> {
     let read = on_engine(move |r| r.read(handle, offset, len));
     read.map_err(|e| {
         let e = of_open_file(e, settings::now().0.unverified_too);
-        shown().refused.count(&e);
+        refused(&e);
         e
     })
 }

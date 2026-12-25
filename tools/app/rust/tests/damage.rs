@@ -3564,6 +3564,12 @@ fn warned(refused: impl FnOnce()) -> Vec<String> {
     frame.controls.into_iter().map(|c| c.name).collect()
 }
 
+/// The titles of the notifications that are due.
+fn notified() -> Vec<String> {
+    let due = std::iter::from_fn(|| api::wait_for_notice(Some(Duration::ZERO)));
+    due.filter_map(|notice| Some(notice.note?.title)).collect()
+}
+
 /// The option switched while the file @id of @image, which holds @want, is open and cannot be verified, by
 /// this thread and then by another one.
 fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
@@ -3579,8 +3585,13 @@ fn check_switched(image: &Path, marks: &Marks, id: &str, want: &[u8]) {
     let e = open().unwrap_err();
     assert_eq!(e.kind, Kind::Unverified);
     assert!(e.msg.ends_with(texts::APP_TELLS_MORE), "{e}");
+    // Seen in the app, so that only what comes now has a notification.
+    api::front(true);
+    notified();
+    api::front(false);
     let buttons = warned(|| drop(open().unwrap_err()));
     assert_eq!(buttons, [texts::OPEN_ANYWAY, texts::CANCEL]);
+    assert!(notified().contains(&texts::NOTICE_UNVERIFIED.to_string()));
     read.extend(api::read(handle, half as u64, want.len()).unwrap());
     assert!(read == want, "read on after the option was switched off");
     api::release(handle).unwrap();

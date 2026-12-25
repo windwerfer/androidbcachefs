@@ -23,6 +23,8 @@ pub struct Settings {
     /// The option "Open unverified files too" ([`crate::api::set_unverified_too`]).
     pub unverified_too: bool,
     pub appearance: ThemePreference,
+    /// The user was asked once whether the app may show notifications ([`crate::api::notices_asked`]).
+    pub notices_asked: bool,
 }
 
 impl Settings {
@@ -30,6 +32,7 @@ impl Settings {
     pub const DEFAULT: Settings = Settings {
         unverified_too: false,
         appearance: ThemePreference::System,
+        notices_asked: false,
     };
 
     fn text(self) -> String {
@@ -39,8 +42,10 @@ impl Settings {
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
+        let notices_asked = if self.notices_asked { "yes" } else { "no" };
         format!(
             "androidbcachefs settings, version 1\n\
+             asked for notifications: {notices_asked}\n\
              open unverified files too: {unverified_too}\n\
              appearance: {appearance}\n"
         )
@@ -53,12 +58,16 @@ impl Settings {
             ThemePreference::Light,
             ThemePreference::Dark,
         ];
-        let mut all = [false, true].into_iter().flat_map(|unverified_too| {
-            appearances.map(|appearance| Settings {
-                unverified_too,
-                appearance,
-            })
-        });
+        let switches = [(false, false), (false, true), (true, false), (true, true)];
+        let mut all = switches
+            .into_iter()
+            .flat_map(|(unverified_too, notices_asked)| {
+                appearances.map(|appearance| Settings {
+                    unverified_too,
+                    appearance,
+                    notices_asked,
+                })
+            });
         all.find(|settings| settings.text().as_bytes() == text)
     }
 }
@@ -291,6 +300,7 @@ mod tests {
     const ON: Settings = Settings {
         unverified_too: true,
         appearance: ThemePreference::Dark,
+        notices_asked: true,
     };
 
     /// A directory of its own, removed on drop.
@@ -342,6 +352,7 @@ mod tests {
                 let settings = Settings {
                     unverified_too,
                     appearance,
+                    notices_asked: !unverified_too,
                 };
                 let app = dir.started();
                 assert_eq!(app.set(|s| *s = settings), (true, true), "{settings:?}");
@@ -364,7 +375,8 @@ mod tests {
     fn the_file_can_be_read_by_a_person() {
         assert_eq!(
             ON.text(),
-            "androidbcachefs settings, version 1\nopen unverified files too: on\nappearance: dark\n"
+            "androidbcachefs settings, version 1\nasked for notifications: yes\nopen unverified files too: on\n\
+             appearance: dark\n"
         );
         assert_eq!(Settings::DEFAULT, Settings::default());
         assert!((ON.text().len() as u64) < READ_MAX / 2);
