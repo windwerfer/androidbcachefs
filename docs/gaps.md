@@ -445,6 +445,9 @@ Withdrawn: it concerned tooling outside this repository.
     own notification can say it: D9.
   - The warning above a folder's entries is of what is known when it is listed. If the disk gets worse, open folders are listed again;
     an entry left out of one folder alone, by damage in a file's data, is told in the next listing of that folder.
+  - **A small window:** if the disk gets worse after our provider has answered and before Android has set the address to watch on the
+    answer (`Provider.queryChildDocuments`), or the other app watches it, that folder is not listed again for it. It has the line at its
+    next listing; the line beside the disk's name has the same window. Found by reading, not seen.
   - Of a disk plugged in again, damage known from before is beside its name at once, above its folders only once it is met again or if
     the disk itself says so.
   - Not seen on a device: how the lines look and whether they are cut off, and how soon an open folder shows a new one.

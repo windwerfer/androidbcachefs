@@ -13,7 +13,8 @@ use with the USB OTG MVP (roadmap goal 5).
   notifies the roots URI each time.
 - A root's title is the filesystem's label, or its UUID if it has none.
 - A root's summary is the device's name. Before it stands what is known of the disk's damage, also if only the data of files is
-  concerned and if it was known before a replug: that it is damaged, or that not everything could be read. After it, that it is locked.
+  concerned: that it is damaged, or that not everything could be read. After a replug only that it is damaged is still known. After the name
+  stands that it is locked.
 - Root flags: `FLAG_LOCAL_ONLY | FLAG_SUPPORTS_IS_CHILD` (2 | 16 = 18), no other. Never
   `FLAG_SUPPORTS_CREATE`. Without `FLAG_SUPPORTS_IS_CHILD` the system picker hides the root from
   `ACTION_OPEN_DOCUMENT_TREE` (the request apps such as Total Commander make; owner, 2026-12-20).
@@ -82,7 +83,8 @@ use with the USB OTG MVP (roadmap goal 5).
   logged; the other entries are listed, also those behind a part of the folder that cannot be read. The listing fails only if nothing of the
   folder can be read, or if the whole device fails.
 - A listing carries a warning (`EXTRA_ERROR` in the cursor's extras) if entries of the folder were left out, and in every folder if the
-  disk's metadata is damaged or could not be read whole. It says *damaged* only of damage, else that something could not be read. Damage
+  disk's metadata is damaged or could not be read whole. It says *damaged* only of damage, else that something could not be read. How many
+  entries were left out it says only if each of them would be shown. Damage
   only in the data of files gives no warning in folders; a sound disk gives none anywhere. No other app is told more while it copies a folder.
 - When the disk is known to be worse than was told, the provider notifies the roots URI and, for the open folders, the URI set on each
   listing's cursor. Only then: a few times for each open of a disk, however many reads fail.
