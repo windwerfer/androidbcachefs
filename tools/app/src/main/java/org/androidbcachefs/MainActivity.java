@@ -3,9 +3,13 @@ package org.androidbcachefs;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.util.Log;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -20,6 +24,9 @@ import android.window.OnBackInvokedDispatcher;
 public final class MainActivity extends Activity {
     /** The status text. Throws nothing. */
     private static native String status();
+
+    /** The type of a root's address, as the system's file browser declares it. */
+    private static final String ROOT_TYPE = "vnd.android.document/root";
 
     private TextView text;
     /** The screens; null once they cannot be drawn. */
@@ -108,10 +115,42 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** What the user pressed on a screen that needs Android: its kind and what it is about. */
+    /**
+     * What the user pressed on a screen that needs Android: its kind, what to tell the user if no
+     * app takes it, and what it is about.
+     */
     void act(String[] action) {
-        if ("say".equals(action[0])) {
+        boolean taken = switch (action[0]) {
+            case "files" -> browse(action[2], action[3]);
+            case "share" -> start(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, action[2]), null));
+            default -> false;
+        };
+        if (!taken) {
             Toast.makeText(this, action[1], Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The root in the system's file browser, else its top folder in any app that shows folders. */
+    private boolean browse(String rootId, String documentId) {
+        return show(DocumentsContract.buildRootUri(Provider.AUTHORITY, rootId), ROOT_TYPE)
+                || show(DocumentsContract.buildDocumentUri(Provider.AUTHORITY, documentId),
+                        DocumentsContract.Document.MIME_TYPE_DIR);
+    }
+
+    private boolean show(Uri uri, String type) {
+        return start(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
+    /** Whether an app took intent. */
+    private boolean start(Intent intent) {
+        try {
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w("abfs", "no app for " + intent.getAction(), e);
+            return false;
         }
     }
 

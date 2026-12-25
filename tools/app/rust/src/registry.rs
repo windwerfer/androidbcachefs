@@ -14,23 +14,15 @@ use abfs_fs_read::{
 };
 use abfs_ui::texts::LOCKED;
 use bcachefs_kernel::os::block_source::{BlockSource, SourceError};
-use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
-use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
 use crate::error::{AppError, Kind, Result, source_kind};
 use crate::foreign;
-use crate::id::{DocId, uuid_text};
+use crate::id::{DocId, ROOT, uuid_text};
 use crate::losses::{Entry as Loss, Key, Lists, What, locked as lists_of};
 use crate::mime;
 use crate::resolve::{self, Tree};
 use crate::rows::{DocRow, RootRow, millis};
 use crate::state::{Access, Disk, DiskState};
-
-/// The root directory of the root subvolume: [`Volume::root`], also for a volume not opened.
-const ROOT: SubvolInum = SubvolInum {
-    subvol: BCACHEFS_ROOT_SUBVOL,
-    inum: BCACHEFS_ROOT_INO as u64,
-};
 
 /// Why a disk is gone, for beside the word that it is: without the source's own word for it.
 fn gone_reason(why: &AppError) -> String {
@@ -937,11 +929,7 @@ impl Registry {
                     Some(_) => v.device.clone(),
                     None => format!("{}; {LOCKED}", v.device),
                 },
-                document_id: DocId {
-                    uuid: v.uuid,
-                    inum: ROOT,
-                }
-                .to_string(),
+                document_id: DocId::of_root(v.uuid).to_string(),
             })
             .collect()
     }

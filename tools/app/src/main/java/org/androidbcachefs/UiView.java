@@ -37,7 +37,7 @@ final class UiView extends GLSurfaceView implements GLSurfaceView.Renderer {
     /** Whether a frame is due, answered as by {@link #draw}. */
     private static native long due();
 
-    /** What the user pressed that Java has to do: its kind and what it is about, or null. */
+    /** What the user pressed that Java has to do, for {@link MainActivity#act}, or null. */
     private static native String[] action();
 
     private static final long SECOND_FRAME_MS = 500;

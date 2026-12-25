@@ -6,6 +6,8 @@
 use std::fmt;
 
 use abfs_fs_read::SubvolInum;
+use bcachefs_kernel::posix::inode_format::BCACHEFS_ROOT_INO;
+use bcachefs_kernel::snapshots::format::BCACHEFS_ROOT_SUBVOL;
 
 /// @uuid as `bcachefs show-super` prints it: lower-case hex, 8-4-4-4-12.
 pub fn uuid_text(uuid: &[u8; 16]) -> String {
@@ -41,6 +43,12 @@ pub struct DocId {
     pub inum: SubvolInum,
 }
 
+/// The root directory of the root subvolume, of every filesystem.
+pub const ROOT: SubvolInum = SubvolInum {
+    subvol: BCACHEFS_ROOT_SUBVOL,
+    inum: BCACHEFS_ROOT_INO as u64,
+};
+
 impl fmt::Display for DocId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -54,6 +62,11 @@ impl fmt::Display for DocId {
 }
 
 impl DocId {
+    /// The document that the root of the filesystem @uuid shows.
+    pub fn of_root(uuid: [u8; 16]) -> DocId {
+        DocId { uuid, inum: ROOT }
+    }
+
     /// The document @text names, if it is exactly as [`DocId`]'s `Display` writes one.
     pub fn parse(text: &str) -> Option<DocId> {
         let mut parts = text.split(':');

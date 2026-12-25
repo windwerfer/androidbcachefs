@@ -517,8 +517,8 @@ pub unsafe extern "system" fn Java_org_androidbcachefs_UiView_due(
     UI.due().to_java()
 }
 
-/// `UiView.action(): String[]`: what the user pressed that Java has to do, once: its kind and what
-/// it is about; null if nothing waits.
+/// `UiView.action(): String[]`: what the user pressed that Java has to do, once: its kind, what to
+/// say if no app takes it, and what it is about; null if nothing waits.
 ///
 /// # Safety
 /// As [`Java_org_androidbcachefs_UsbVolumes_close`]'s.

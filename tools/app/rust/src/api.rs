@@ -347,6 +347,11 @@ pub fn report(form: Form) -> String {
     report::text(form, &snapshot(), &kept())
 }
 
+/// As [`report`], but short enough to be handed to another app.
+pub fn report_to_share(form: Form) -> String {
+    report::to_share(form, &snapshot(), &kept())
+}
+
 /// The name of the file [`write_report`] makes.
 pub const REPORT: &str = "report.txt";
 

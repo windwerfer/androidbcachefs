@@ -19,6 +19,12 @@ pub const TEXT_MAX: usize = 256 << 10;
 const HEAD_MAX: usize = 32 << 10;
 const DISKS_MAX: usize = 24 << 10;
 const _: () = assert!(HEAD_MAX + 2 * ROOM_MAX <= TEXT_MAX);
+/// The most bytes of a report that is shared. Android passes about 1 MiB at a time, for all that an app
+/// has under way; the text is in UTF-16 there, and twice in the intent (`migrateExtraStreamToClipData`).
+pub const SHARED_MAX: usize = 96 << 10;
+const _: () = assert!(2 * HEAD_MAX <= SHARED_MAX);
+/// Of the log's part, for the lines that say what it is.
+const ABOUT_LOG_MAX: usize = 512;
 
 /// Which report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +38,15 @@ pub enum Form {
 
 /// The report on @shown and @log.
 pub(crate) fn text(form: Form, shown: &Snapshot, log: &Kept) -> String {
+    of_at_most(TEXT_MAX, form, shown, log)
+}
+
+/// As [`text`], without the oldest lines of the log if it would be longer than [`SHARED_MAX`].
+pub(crate) fn to_share(form: Form, shown: &Snapshot, log: &Kept) -> String {
+    of_at_most(SHARED_MAX, form, shown, log)
+}
+
+fn of_at_most(most: usize, form: Form, shown: &Snapshot, log: &Kept) -> String {
     let title = match form {
         Form::Default => "androidbcachefs: report",
         Form::Full => "androidbcachefs: full report",
@@ -44,7 +59,8 @@ pub(crate) fn text(form: Form, shown: &Snapshot, log: &Kept) -> String {
     lines.extend([String::new(), "Disks".to_string()]);
     lines.extend(disks(shown));
     lines.extend([String::new(), "Log".to_string()]);
-    lines.extend(log_lines(form, log));
+    let before: usize = lines.iter().map(|line| line.len() + 1).sum();
+    lines.extend(log_lines(form, log, most.saturating_sub(before)));
     lines.push(String::new());
     lines.join("\n")
 }
@@ -101,12 +117,21 @@ fn disks(shown: &Snapshot) -> Vec<String> {
     lines
 }
 
-/// The lines of @log that @form has, after what they are and how many are missing.
-fn log_lines(form: Form, log: &Kept) -> Vec<String> {
-    let shown: Vec<String> = match form {
+/// The newest lines of @log that @form has and that fit in @room bytes, after what they are and how many are
+/// missing.
+fn log_lines(form: Form, log: &Kept, room: usize) -> Vec<String> {
+    let mut shown: Vec<String> = match form {
         Form::Default => log.of(Source::App).map(ToString::to_string).collect(),
         Form::Full => log.lines().map(ToString::to_string).collect(),
     };
+    let mut left = room.saturating_sub(ABOUT_LOG_MAX);
+    let fit = shown.iter().rev().take_while(|line| {
+        let rest = left.checked_sub(line.len() + 1);
+        left = rest.unwrap_or(0);
+        rest.is_some()
+    });
+    let cut = shown.len() - fit.count();
+    shown.drain(..cut);
     let mut lines = vec![format!(
         "{} lines, times in UTC, I: information, W: warning, E: error",
         shown.len()
@@ -118,6 +143,11 @@ fn log_lines(form: Form, log: &Kept) -> Vec<String> {
     lines.extend(dropped(Source::App, "lines of the app"));
     if form == Form::Full {
         lines.extend(dropped(Source::Engine, "messages of the engine"));
+    }
+    if cut > 0 {
+        lines.push(format!(
+            "{cut} older lines are left out: only so much text can be shared"
+        ));
     }
     lines.extend(shown);
     lines
@@ -317,6 +347,55 @@ mod tests {
         let about = about(|_| Some(long.clone())).join("\n");
         let empty = text(Form::Full, &shown, &Kept::new());
         assert!(empty.len() + about.len() <= HEAD_MAX, "{}", empty.len());
+    }
+
+    #[test]
+    fn a_shared_report_has_the_newest_lines_and_says_how_many_are_left_out() {
+        let shown = Snapshot::default();
+        let short = log(&[(Source::App, "first"), (Source::Engine, "second")]);
+        for form in FORMS {
+            let without_time = |report: String| {
+                let lines = report.lines().filter(|l| !l.starts_with("Made: "));
+                lines.map(String::from).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                without_time(to_share(form, &shown, &short)),
+                without_time(text(form, &shown, &short)),
+                "a short one is whole"
+            );
+        }
+        let long = Snapshot {
+            opening: vec!["\u{202e}".repeat(LINE_MAX); 1000],
+            ..Snapshot::default()
+        };
+        for text_of_log in [
+            &"x".repeat(100),
+            &"y".repeat(LINE_MAX),
+            &"\u{202e}".repeat(LINE_MAX),
+        ] {
+            let mut log = full_log(text_of_log);
+            log.push(Line::new(Source::App, Priority::Error, "the newest"));
+            for (form, shown) in FORMS.into_iter().flat_map(|f| [(f, &shown), (f, &long)]) {
+                let report = to_share(form, shown, &log);
+                assert!(report.len() <= SHARED_MAX, "{} bytes", report.len());
+                assert!(report.len() > SHARED_MAX - 4 * LINE_MAX, "room is left");
+                let all = match form {
+                    Form::Default => log.of(Source::App).len(),
+                    Form::Full => log.lines().len(),
+                };
+                let lines = section(&report, "Log");
+                let is_line = |l: &&&str| l.contains("Z W ") || l.contains("Z E ");
+                let has = lines.iter().filter(is_line).count();
+                assert!(
+                    lines[0].starts_with(&format!("{has} lines, ")),
+                    "{}",
+                    lines[0]
+                );
+                let cut = format!("{} older lines are left out", all - has);
+                assert!(lines.iter().any(|l| l.starts_with(&cut)), "{cut}");
+                assert!(lines.last().is_some_and(|l| l.ends_with("Z E the newest")));
+            }
+        }
     }
 
     #[test]

@@ -110,8 +110,13 @@ pub fn missing(what: &str, bytes: u64) -> String {
     format!("{what}, {bytes} {unit} missing")
 }
 
-/// Of a button whose work is not built yet.
-pub const NOT_YET: &str = "This version of the app cannot do that yet.";
+/// If no app opens the disk @name.
+pub fn open_yourself(name: &str) -> String {
+    format!("Open the Files app and choose {name} in its side menu.")
+}
+
+/// If no app is there for a report.
+pub const NOT_SHARED: &str = "No app took the report.";
 
 pub const SETTINGS: &str = "Settings";
 pub const BACK: &str = "Back";

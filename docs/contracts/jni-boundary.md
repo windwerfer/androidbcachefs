@@ -2,12 +2,10 @@
 
 > **Status:** draft · **Last updated:** 2026-12-25
 
-Rust holds the engine, the block sources and mass storage, and the app's logic and screens (egui);
-minimal Java glue holds only what Android requires (the Activity, the view and its touches, USB
-permission, the DocumentsProvider's entry points). There is no Kotlin (owner decision 2026-12-17). They meet
-at one boundary of hand-written JNI calls over jni-sys (decision E2, 2026-12-19: uniffi's Android
-bindings are Kotlin with JNA). Each call is one Java `static native` method, one call into Rust
-and back.
+Rust holds the engine, the block sources and mass storage, and the app's logic and screens (egui); minimal Java glue holds only what
+Android requires (the Activity, the view and its touches, USB permission, the DocumentsProvider's entry points). There is no Kotlin
+(owner decision 2026-12-17). They meet at one boundary of hand-written JNI calls over jni-sys (decision E2, 2026-12-19: uniffi's Android
+bindings are Kotlin with JNA). Each call is one Java `static native` method, one call into Rust and back.
 
 ## What crosses
 
@@ -34,7 +32,7 @@ From Rust to Java:
 | File data | bytes copied into a buffer Java owns |
 | Whether a document is below another | a boolean |
 | When the screen is drawn next | a `long`: 0 at once, above 0 ask again in so many milliseconds, below 0 never: show the text instead |
-| What the user pressed that needs Android | two texts: the kind (`say`: show the second as a short message) and what it is about |
+| What the user pressed that needs Android | texts: the kind, what to tell the user if no app takes it, and what it is about (`files`: a root id and its document id, for the file browser; `share`: the report; `say`: nothing) |
 | An error | see *Errors* |
 
 Nothing else crosses: no raw pointers, no callbacks into Java from engine threads, no shared
@@ -135,6 +133,7 @@ in `tools/app/rust/src/view/` check the screen's calls below JNI, without OpenGL
 
 | Date | Decision | Summary |
 |---|---|---|
+| 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3" (owner, 2026-12-22, Q2 = a) | *What crosses*: what a press gives to Java, for the file browser and the share sheet |
 | 2026-12-25 | "the Java-Rust contract and the Java grow as in the plan's section 3; a crash of only the drawing code does not stop other apps from reading" (owner, 2026-12-22, Q2 = a) | the screen: *What crosses*, *The calls* (`UiView`, `UsbVolumes.notOpened`), *Threading*, *Errors*, *Checks* |
 | 2026-12-24 | "tests must be able to fetch the log without the owner, from logcat or from a file in the app's own folder" (owner, 2026-12-22, Q4) | *The calls*: `DebugImageActivity.openImage`, debug builds only, also writes `report.txt`; no new call, nothing on the disk |
 | 2026-12-24 | factual correction | *Errors*: a read can fail as `Damaged`, `Unverified` or `Unread` too |

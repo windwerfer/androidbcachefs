@@ -129,10 +129,12 @@ impl Test {
     }
 }
 
+const ROOT: &str = "8a3c1e52-6b0d-4c3f-9f1e-0123456789ab";
+
 fn open_disk() -> Snapshot {
     Snapshot {
         disks: vec![Disk {
-            root_id: "id".into(),
+            root_id: ROOT.into(),
             title: "Backup".into(),
             device: "usb:1".into(),
             access: Access::Open,
@@ -516,7 +518,7 @@ fn a_frame_that_failed_is_drawn_again_with_all_letters_and_three_are_the_end() {
 }
 
 #[test]
-fn a_button_whose_work_is_not_built_yet_says_so_once() {
+fn a_pressed_button_is_told_to_java_once() {
     let mut test = Test::new();
     test.snapshot = open_disk();
     test.settle();
@@ -525,10 +527,43 @@ fn a_button_whose_work_is_not_built_yet_says_so_once() {
         test.view.screen.back();
         test.tap(pos2(180.0, 37.0 * y as f32));
     }
-    let say = ["say".to_string(), texts::NOT_YET.to_string()];
-    assert_eq!(test.view.waiting.take(), Some(say));
-    assert_eq!(for_java(Action::CloseWarning), None);
-    assert_eq!(for_java(Action::SetUnverifiedToo(true)), None);
+    let files = [
+        "files".to_string(),
+        "Open the Files app and choose Backup in its side menu.".into(),
+        ROOT.into(),
+        format!("{ROOT}:1:4096"),
+    ];
+    assert_eq!(test.view.waiting.take().as_deref(), Some(&files[..]));
+    test.settle();
+    assert_eq!(test.view.waiting, None, "once");
+}
+
+#[test]
+fn java_gets_what_it_needs_for_each_action() {
+    use abfs_ui::Form;
+    let mut snapshot = open_disk();
+    snapshot.disks[0].title = "a\u{202e}b".into();
+    let open = |root: &str| for_java(Action::OpenFiles(root.into()), &snapshot).expect("for Java");
+    let otherwise = texts::open_yourself("a\u{fffd}b");
+    assert_eq!(open(ROOT)[1], otherwise, "no control character");
+    // No root of ours: nothing is opened.
+    assert_eq!(open("id"), ["say", &texts::open_yourself("id")]);
+    for (form, title) in [
+        (Form::Default, "androidbcachefs: report\n"),
+        (Form::Full, "androidbcachefs: full report\n"),
+    ] {
+        let share = for_java(Action::Share(form), &snapshot).expect("for Java");
+        assert_eq!(share[..2], ["share", texts::NOT_SHARED]);
+        assert!(share[2].starts_with(title), "{}", share[2]);
+        assert_eq!(share.len(), 3);
+    }
+    for own in [
+        Action::CloseWarning,
+        Action::SetUnverifiedToo(true),
+        Action::SetAppearance(abfs_ui::egui::ThemePreference::Dark),
+    ] {
+        assert_eq!(for_java(own, &snapshot), None);
+    }
 }
 
 #[test]
