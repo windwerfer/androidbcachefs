@@ -22,11 +22,16 @@ struct Test {
     copies: usize,
 }
 
+/// One whose clock begins at 0.
+fn device() -> Device {
+    let font = epaint_default_fonts::UBUNTU_LIGHT;
+    Device::new(font, vec2(400.0, 20_000.0), 1.0, Theme::Light)
+}
+
 impl Test {
     fn new(snapshot: Snapshot) -> Test {
-        let font = epaint_default_fonts::UBUNTU_LIGHT;
         Test {
-            device: Device::new(font, vec2(400.0, 20_000.0), 1.0, Theme::Light),
+            device: device(),
             screen: Screen::default(),
             snapshot,
             losses: None,
@@ -216,6 +221,20 @@ fn what_is_known_beside_the_open_disks_is_told() {
 }
 
 #[test]
+fn a_usb_device_that_was_not_opened_is_the_last_failure() {
+    for (allowed, why) in [
+        (false, "access to the device was not allowed"),
+        (true, "Android gave no connection to the device"),
+    ] {
+        api::not_opened("/dev/bus/usb/001/002", allowed);
+        let frame = Test::new(api::snapshot()).settle();
+        for text in [texts::LAST_FAILURE, why, "usb:/dev/bus/usb/001/002"] {
+            assert!(frame.has_text(text), "{text}: {}", frame.text());
+        }
+    }
+}
+
+#[test]
 fn a_list_says_what_is_wrong_with_each_file_and_folder() {
     let mut test = Test::new(open_with(counts(1, 1)));
     let mut torn = entry(2, What::File, Kind::Damaged, Some("/a/b/torn\n.jpg"));
@@ -261,6 +280,14 @@ fn a_list_says_what_is_wrong_with_each_file_and_folder() {
         texts::OPEN,
     ] {
         assert!(frame.has_text(text), "{text}: {}", frame.text());
+    }
+    // Each below its own name.
+    for (name, wrong) in [
+        ("top.txt", texts::IS_UNVERIFIED),
+        ("holes", texts::IS_UNCHECKED),
+    ] {
+        let mut below = frame.texts.iter().skip_while(|t| t.text != name).skip(1);
+        assert_eq!(below.next().map(|t| t.text.as_str()), Some(wrong), "{name}");
     }
 }
 
@@ -316,6 +343,22 @@ fn a_list_that_changes_all_the_time_is_copied_once_a_second() {
         "{}",
         frame.text()
     );
+}
+
+#[test]
+fn a_clock_that_went_back_does_not_keep_an_old_list() {
+    let mut test = Test::new(open_with(counts(1, 0)));
+    test.losses = list_of(1);
+    test.wait(10.0);
+    test.press(texts::SHOW_LIST);
+    test.settle();
+    assert_eq!(test.copies, 1);
+    test.snapshot = open_with(counts(2, 0));
+    test.losses = list_of(2);
+    test.device = device();
+    let frame = test.settle();
+    assert_eq!(test.copies, 2);
+    assert!(frame.has_text(&texts::part_of(1, 2, 2)), "{}", frame.text());
 }
 
 #[test]
