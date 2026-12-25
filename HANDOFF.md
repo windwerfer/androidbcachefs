@@ -6,20 +6,20 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project runs with a manager and workers ([manager.md](docs/agents/manager.md)).
-GitHub's `main`: code of b2b97db, all 9 gates, GitHub's own checks and SonarCloud's gate passed (98.0% of new code).
+GitHub's `main`: code of f709bd8, all 9 gates passed (at 68fd84e, the same but for documents). GitHub's own checks and SonarCloud's gate
+(98.0% of new code) passed at b2b97db; look at those of the newest push.
 
 - **On `main`, reviewed and tested:** D1 to D4, D6 (the rescue read, used by nobody yet), D12 ("Open unverified files too", a Rust call), S1 to S3.
   What the app cannot notice is in G38. The run with the real stick (2026-12-24) had D1 to D4 and S1.
-- **S4** (the first two screens, egui, drawn on the host): branch `s4c`, GitHub `test/s4c`, 68fd84e, worktree `/var/tmp/abfs/wt-s4`; with a small
-  fix of the rescue's sums (`d12-missing`). Reviewed, the findings fixed. Its 9 gates run on the first cloud computer. The owner has pictures.
+- **S4** (the first two screens, egui, drawn on the host; the option has its switch there) is on `main`. No Android code shows them yet; the owner has pictures.
 - **S5** (the screens in the Android app, `UiView.java`): branch `s5`, GitHub `test/s5-b`, 1e626e3, on S4, worktree `/var/tmp/abfs/wt-s5`. Android build,
   lint and unit tests passed, its 9 gates run on the second cloud computer. **Not reviewed yet, never seen on a device.**
 - **Two cloud computers** (cloud-jobs.md) compile and test; the queue of heavy jobs here is mostly taken by other projects.
 - **The debug app is installed** on the tablet (the APK of 990f602).
 
 ## Exact next step
-1. Read the cloud computers' reports. `s4c` passed: rebase it over the documents on `main`, push. Then a review of S5 by a fresh worker, fixes, gates, push.
-   Remove the worktrees (`wt-s4`, `wt-s5`, `wt-d12m`) and the `test/` branches that are done.
+1. Read the second cloud computer's report on S5. A review of S5 by a fresh worker, fixes, gates, push.
+   Remove the worktree (`wt-s5`) and the `test/` branches that are done.
 2. S6 (open the file browser, share, the settings file; jni-boundary.md is at its line limit), then S7, the first look on the tablet.
    Then D5 of [plan-damage](docs/agents/plan-damage.md), and D8, which gives the rescue to the user.
 3. Small, open: the title breaks inside the word at text size 2.0; a disk that cannot be opened is told "Copy your files first."; a made-up id with
