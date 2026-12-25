@@ -98,8 +98,9 @@ image_tests() {
 image_tests '^test result: ok\. 1 passed' 1 --lib -- --ignored --exact \
   tests::damage_nobody_saw_before_the_close_is_told_by_it
 # Two of them are called image: tools/fs-read's and the app's.
-image_tests '^(image|errors|state|damage): passed$' 5 \
-  --test image --test errors --test state --test damage -- --ignored --nocapture
+image_tests '^(image|errors|state|report|damage): passed$' 6 \
+  --test image --test errors --test state --test report --test damage -- --ignored --nocapture
+image_tests '^test result: ok\. 1 passed' 1 --test foreign -- --ignored
 
 cargo llvm-cov report --locked --release --lcov --output-path "$OUT/lcov.info"
 awk -F: -v root="$ROOT/" '
