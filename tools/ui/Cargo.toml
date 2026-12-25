@@ -1,0 +1,14 @@
+[package]
+name = "abfs-ui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "The app's screens, drawn with egui from plain data: no engine, no lock, no JNI"
+
+[dependencies]
+egui = { version = "0.38.1", default-features = false }
+
+[dev-dependencies]
+# A font for the tests and the pictures; the app takes the device's (docs/licences.md).
+epaint_default_fonts = "0.38.1"

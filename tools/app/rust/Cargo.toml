@@ -18,6 +18,7 @@ debug-image = []
 abfs-android-glue = { path = "../../android-glue" }
 abfs-block-source = { path = "../../block-source" }
 abfs-fs-read = { path = "../../fs-read" }
+abfs-ui = { path = "../../ui" }
 bcachefs-kernel = { path = "../../../bcachefs-tools/fs" }
 jni-sys = "0.4.1"
 
