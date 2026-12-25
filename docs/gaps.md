@@ -524,7 +524,7 @@ Withdrawn: it concerned tooling outside this repository.
   the error, and the words in a report. TalkBack cannot reach the buttons (plan-goal6 1.4); it reads the
   status text for the whole view, as it was when a disk was last opened, refused or closed or the app came to the front.
 - **The licences' own texts** are not in the app, only the names of the parts and their licences.
-- **The report on a page** (decision of 2026-12-25, `tools/ui/src/report.rs`): written, not yet compiled or run. No search in it, by the
+- **The report on a page** (decision of 2026-12-25, `tools/ui/src/report.rs`): tested on the host, not yet on a device. No search in it, by the
   decision. If the width changes while it is read, by turning the device, its lines are measured anew and the place is lost: it begins
   near its top. The button "Share the report" in the settings is still there and shares a new report that nobody has read.
 - **News** of a disk is seen within half a second, not at once: the screen at rest looks for it, as Rust does not call Java.
