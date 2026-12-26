@@ -1721,7 +1721,7 @@ fn kinds_ended(name: &str, total: &Total) {
 }
 
 /// The unclean image with the newest flush of its journal saying that the entries before it are to be replayed too, as
-/// a writer in the middle of its work leaves them. All right: nothing is damaged. One of them with a wrong byte: damage
+/// a writer in the middle of its work leaves them. All right: nothing is damaged. One of them with a wrong checksum: damage
 /// is found from the open on, and any file may be concerned, so each is held back as not verified.
 fn check_journal_wrong(image: &Path, journal: &[Entry]) {
     const BEFORE: usize = 2;
@@ -1736,8 +1736,8 @@ fn check_journal_wrong(image: &Path, journal: &[Entry]) {
     jset.last_seq = first.into();
     jset.csum = csum_vstruct(None, jset.csum_type(), jset.nonce(), jset);
     let more = (newest.at as u64, made[..newest.len].to_vec());
-    let at = wrong.at + wrong.len / 2;
-    let flipped = (at as u64, vec![bytes[at] ^ 1]);
+    // Its checksum, with which it begins: a key that makes no sense could keep the disk from opening.
+    let flipped = (wrong.at as u64, vec![bytes[wrong.at] ^ 1]);
     for (patches, kind) in [
         (vec![more.clone()], None),
         (vec![more, flipped], Some(DoubtKind::Unverified)),
