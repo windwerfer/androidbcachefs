@@ -845,9 +845,12 @@ mod tests {
         damage.merge(&set(&[]), set(&[blacklisted, failed]), true);
         assert_eq!(damage.state(), State::Unread);
         // Bytes the device did deliver, that are not what was written.
-        damage.merge(&set(&[]), set(&[missing.clone(), io.clone()]), true);
-        assert_eq!(damage.state(), State::Damaged);
-        assert_eq!(damage.signs(Origin::Found).collect::<Vec<_>>(), [&missing]);
+        for wrong in [&missing, &Sign::Error("bset_bad_csum")] {
+            let mut damage = damage.clone();
+            damage.merge(&set(&[]), set(&[wrong.clone(), io.clone()]), true);
+            assert_eq!(damage.state(), State::Damaged, "{wrong}");
+            assert_eq!(damage.signs(Origin::Found).collect::<Vec<_>>(), [wrong]);
+        }
         assert!(
             damage.line(Origin::Unread).ends_with(
                 "error blk_sts_removed, error bset_blacklisted_journal_seq, a read failed"
