@@ -1713,8 +1713,8 @@ fn check_kinds(
 }
 
 /// The unclean image with the newest flush of its journal saying that the entries before it are to be replayed too, as
-/// a writer in the middle of its work leaves them. All right: nothing is damaged. One of them with a wrong byte: any
-/// file may be concerned, so each is held back as not verified.
+/// a writer in the middle of its work leaves them. All right: nothing is damaged. One of them with a wrong byte: damage
+/// is found from the open on, and any file may be concerned, so each is held back as not verified.
 fn check_journal_wrong(image: &Path, journal: &[Entry]) {
     const BEFORE: usize = 2;
     let bytes = std::fs::read(image).unwrap();
@@ -1735,6 +1735,8 @@ fn check_journal_wrong(image: &Path, journal: &[Entry]) {
         (vec![more, flipped], Some(DoubtKind::Unverified)),
     ] {
         let shown = open_own(image, patches, Vec::new());
+        let state = kind.map_or(DiskState::NoDamageRecorded, |_| DiskState::DamageFound);
+        assert_eq!(shown.state(), state, "at the open");
         let top = shown.top();
         let rows = shown.list(&top).unwrap();
         let (_, folder, _) = rows
@@ -1747,9 +1749,12 @@ fn check_journal_wrong(image: &Path, journal: &[Entry]) {
         let read = shown.read(file).map(|_| ()).map_err(|e| e.kind);
         let held_back = kind.map_or(Ok(()), |_| Err(Kind::Unverified));
         assert_eq!(read, held_back, "{name}");
+        assert_eq!(shown.state(), state, "after a read");
         shown.close();
     }
-    println!("damage: unclean, an entry to be replayed wrong: ok: a file not verified");
+    println!(
+        "damage: unclean, an entry to be replayed wrong: ok: damage found, a file not verified"
+    );
 }
 
 /// The entry of a file of the smoke image leads to the symlink to another, whose nodes are marked: that the

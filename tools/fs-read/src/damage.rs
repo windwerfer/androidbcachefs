@@ -55,6 +55,8 @@ pub enum Sign {
     WrongData,
     /// A key of the index is of a snapshot that there is not.
     Stray,
+    /// A part of the journal that the open replayed failed its checks: the engine counts no error for it.
+    Journal,
 }
 
 impl Sign {
@@ -63,7 +65,9 @@ impl Sign {
     /// ([`Sign::LostBtree`]).
     fn is_of_index(&self) -> bool {
         match self {
-            Sign::LostBtree(_) | Sign::Flag(_) | Sign::Refused | Sign::Stray => true,
+            Sign::LostBtree(_) | Sign::Flag(_) | Sign::Refused | Sign::Stray | Sign::Journal => {
+                true
+            }
             Sign::Error(name) => !is_data_error(name),
             Sign::ReadFailed | Sign::WrongData => false,
         }
@@ -80,6 +84,7 @@ impl fmt::Display for Sign {
             Sign::Refused => f.write_str("a file or folder refused as damaged"),
             Sign::WrongData => f.write_str("the data of a file is wrong"),
             Sign::Stray => f.write_str("a key of a snapshot that there is not"),
+            Sign::Journal => f.write_str("a part of the journal failed its checks"),
         }
     }
 }
@@ -753,6 +758,10 @@ impl Watch {
         self.damage.add(Sign::Stray, Origin::Found);
     }
 
+    pub(crate) fn journal_wrong(&mut self) {
+        self.damage.add(Sign::Journal, Origin::Found);
+    }
+
     pub(crate) fn failed(&self) -> Option<&FailedReads> {
         self.failed.as_deref()
     }
@@ -906,6 +915,7 @@ mod tests {
             &Sign::Flag("error"),
             &Sign::Refused,
             &Sign::Stray,
+            &Sign::Journal,
         ] {
             let both = (State::Damaged, State::Damaged);
             assert_eq!(of(sign, false), both, "{sign}");
