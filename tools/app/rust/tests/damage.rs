@@ -78,6 +78,7 @@ use std::ffi::{CString, OsStr};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::mem::offset_of;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -106,6 +107,7 @@ use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::{BkeyI, spos};
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags, CommitFlags, UpdateTriggerFlags};
 use bcachefs_kernel::btree_trans;
+use bcachefs_kernel::data::checksum::csum_vstruct;
 use bcachefs_kernel::data::extents_format::ExtentFlag;
 use bcachefs_kernel::data::io_misc;
 use bcachefs_kernel::data::ptrs::PtrsMut;
@@ -117,6 +119,7 @@ use bcachefs_kernel::format::{
 use bcachefs_kernel::fs::OpenFs;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::block_source::{BlockSource, IoCause, SourceError};
+use bcachefs_kernel::os::shrinker::run_shrinkers;
 use bcachefs_kernel::posix::inode::Owner;
 use bcachefs_kernel::posix::inode_format::InodeV3;
 use bcachefs_kernel::posix::logged_ops_format::LoggedOpTruncate;
@@ -124,7 +127,8 @@ use bcachefs_kernel::posix::mode::umode_t;
 use bcachefs_kernel::posix::{dirent, inode, logged_ops, namei, str_hash};
 use bcachefs_kernel::sb::errors_format::SbErrorId;
 use bcachefs_kernel::snapshots::format::Subvolume;
-use bcachefs_kernel::util::vstructs::{Head, Unvalidated, cast_plain};
+use bcachefs_kernel::util::alloc::Flags;
+use bcachefs_kernel::util::vstructs::{Head, Unvalidated, cast_plain, plain_bytes_mut};
 
 mod nodes;
 
@@ -1708,6 +1712,181 @@ fn check_kinds(
     );
 }
 
+/// The unclean image with the newest flush of its journal saying that the entries before it are to be replayed too, as
+/// a writer in the middle of its work leaves them. All right: nothing is damaged. One of them with a wrong byte: any
+/// file may be concerned, so each is held back as not verified.
+fn check_journal_wrong(image: &Path, journal: &[Entry]) {
+    const BEFORE: usize = 2;
+    let bytes = std::fs::read(image).unwrap();
+    let newest = journal.iter().rposition(|e| e.flush).unwrap();
+    let (first, wrong) = (journal[newest - BEFORE].seq, &journal[newest - 1]);
+    let newest = &journal[newest];
+    let mut room = vec![0u64; newest.len.div_ceil(size_of::<u64>())];
+    let made = plain_bytes_mut(&mut room[..]);
+    made[..newest.len].copy_from_slice(&bytes[newest.at..][..newest.len]);
+    let jset = Jset::<Unvalidated>::from_bytes_mut(made).unwrap();
+    jset.last_seq = first.into();
+    jset.csum = csum_vstruct(None, jset.csum_type(), jset.nonce(), jset);
+    let more = (newest.at as u64, made[..newest.len].to_vec());
+    let at = wrong.at + wrong.len / 2;
+    let flipped = (at as u64, vec![bytes[at] ^ 1]);
+    for (patches, kind) in [
+        (vec![more.clone()], None),
+        (vec![more, flipped], Some(DoubtKind::Unverified)),
+    ] {
+        let shown = open_own(image, patches, Vec::new());
+        let top = shown.top();
+        let rows = shown.list(&top).unwrap();
+        let (_, folder, _) = rows
+            .iter()
+            .find(|row| row.0 != "lost+found")
+            .expect("a folder");
+        let files = shown.list(folder).unwrap();
+        let (name, file, _) = files.iter().find(|row| !row.2).expect("a file");
+        assert_eq!(shown.doubt(file), kind, "{name}");
+        let read = shown.read(file).map(|_| ()).map_err(|e| e.kind);
+        let held_back = kind.map_or(Ok(()), |_| Err(Kind::Unverified));
+        assert_eq!(read, held_back, "{name}");
+        shown.close();
+    }
+    println!("damage: unclean, an entry to be replayed wrong: ok: a file not verified");
+}
+
+/// The entry of a file of the smoke image leads to the symlink to another, whose nodes are marked: that the
+/// name leads to the wrong one is told of the symlink, not of the file at its end, which is only not verified.
+fn check_whose_loss(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const NAME: &str = "large-5m.bin";
+    const DT_LNK: u8 = 10;
+    let shown = Shown::open(image, Faults::default());
+    let link = shown.inum(&LINK[1..]);
+    shown.close();
+    let entries = entries_of(bytes, nodes, ROOT);
+    let of = entries.values().find(|at| entry_name(bytes, **at) == NAME);
+    let &(node, (from, to), value) = of.expect("its entry");
+    let mut bset = bytes[from..to].to_vec();
+    let value = value - from;
+    bset[value..value + TARGET].copy_from_slice(&link.to_le_bytes());
+    bset[value + TARGET] = DT_LNK;
+    let made = summed(&bset, from == node.at, from - node.at).unwrap();
+    let marks = Marks::all(bytes, nodes, Btree::extents);
+    let shown = marks.open(image, vec![(from as u64, made)], Vec::new());
+    let id = shown.id(NAME);
+    assert_eq!(id, shown.id(&LINK[1..]), "one inode");
+    let e = shown.read(&id).unwrap_err();
+    assert_eq!(e.kind, Kind::Damaged, "{e}");
+    let list = || listed_of(api::snapshot().disks[0].listed);
+    let of_link = (What::File, Kind::Damaged, Some(LINK.to_string()));
+    let listed = list();
+    assert_eq!(listed, std::slice::from_ref(&of_link));
+    let e = shown.read(&shown.id(&LINKED[1..])).unwrap_err();
+    assert_eq!(e.kind, Kind::Unverified, "{e}");
+    let of_file = (What::File, Kind::Unverified, Some(LINKED.to_string()));
+    let listed = list();
+    assert_eq!(listed, [of_link, of_file]);
+    shown.close();
+    println!("damage: a symlink's loss and its file's: ok: each told of its own");
+}
+
+/// Symlinks of a folder lead through an entry that is gone from a node with a wrong checksum, which is on the way to
+/// nothing else: they are left out, and their folder says that it misses some.
+fn check_link_ends_in_a_marked_folder(image: &Path, bytes: &[u8], nodes: &[Node]) {
+    const FOLDER: &str = "many";
+    let shown = Shown::open(image, Faults::default());
+    let nested = shown.inum("nested");
+    let (folder, folder_inum) = (shown.id(FOLDER), shown.inum(FOLDER));
+    shown.close();
+    let entries = entries_of(bytes, nodes, nested);
+    let of = entries
+        .iter()
+        .find(|(_, at)| entry_name(bytes, **at) == "level1");
+    let (&place, &(node, ..)) = of.expect("the entry nested/level1");
+    let of_root = entries_of(bytes, nodes, ROOT);
+    assert!(
+        of_root.values().all(|(of, ..)| of.at != node.at),
+        "on the way to the symlinks"
+    );
+    let in_folder = entries_of(bytes, nodes, folder_inum);
+    let number = |at: &EntryAt<'_>| {
+        let name = entry_name(bytes, *at);
+        name.strip_prefix("to-folder-")?.parse::<u32>().ok()
+    };
+    // Odd ones lead to /nested/level1.
+    let links: Vec<u64> = in_folder
+        .values()
+        .filter(|at| at.0.at != node.at && number(at).is_some_and(|n| n % 2 == 1))
+        .map(|(.., value)| u64::from_le_bytes(bytes[*value..][..TARGET].try_into().unwrap()))
+        .collect();
+    assert!(
+        !links.is_empty(),
+        "each symlink is in the node of its target"
+    );
+    // Even ones lead to /nested, which is judged by their entries too: those of the node are gone as well.
+    let beside: BTreeSet<u64> = in_folder
+        .iter()
+        .filter(|(_, at)| at.0.at == node.at && number(at).is_some())
+        .map(|(&place, _)| place)
+        .collect();
+    let of = |key: &Bkey| {
+        let (dir, at) = (key.p.inode, key.p.offset);
+        (dir, at) == (nested, place) || dir == folder_inum && beside.contains(&at)
+    };
+    let mut patches = retyped(bytes, nodes, Btree::dirents, of, BkeyType::deleted);
+    patches.iter_mut().for_each(|(_, made)| made[0] ^= 1);
+    let shown = open_own(image, patches, Vec::new());
+    shown.list(&folder).unwrap();
+    for link in &links {
+        let id = format!("{}:1:{link}", shown.root);
+        assert_eq!(shown.doubt(&id), Some(DoubtKind::Unverified), "{id}");
+    }
+    let warning = shown.warning(&folder).expect("a warning");
+    assert!(
+        warning.starts_with(&texts::left_out(None, true)),
+        "{warning}"
+    );
+    shown.close();
+    println!(
+        "damage: symlinks that end in a folder with a marked node: ok: {} of {FOLDER} not verified",
+        links.len()
+    );
+}
+
+/// A file of a copy of @image is open when the node with its extents gets a wrong checksum, which the engine meets
+/// when it reads the node again, having freed the memory: from then on the file is refused.
+fn check_open_and_read_again(image: &Path, bytes: &[u8], nodes: &[Node], copy: &Path) {
+    const FILE: &str = "large-5m.bin";
+    const PIECE: usize = 4096;
+    // A round frees an eighth of the nodes, and none read since the one before.
+    const ROUNDS: usize = 100;
+    std::fs::copy(image, copy).unwrap();
+    let shown = Shown::open(copy, Faults::default());
+    let (id, inum) = (shown.id(FILE), shown.inum(FILE));
+    let has = |node: &&Node| {
+        let mut keys = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+        keys.any(|(_, key)| key.p.inode == inum)
+    };
+    let of_file = leaves(nodes, Btree::extents).find(has);
+    let at = of_file.expect("a node with its extents").at;
+    let opened = api::open(id, "r").unwrap();
+    api::read(opened.handle, 0, PIECE).unwrap();
+    let file = std::fs::File::options().write(true).open(copy).unwrap();
+    file.write_all_at(&[bytes[at] ^ 1], at as u64).unwrap();
+    let before = shown.reads.lock().unwrap().len();
+    for _ in 0..ROUNDS {
+        run_shrinkers(Flags::empty(), true);
+    }
+    let read = api::read(opened.handle, 0, PIECE);
+    let again = shown.reads.lock().unwrap()[before..].contains(&(at as u64));
+    assert!(again, "the node was not read again");
+    let e = read
+        .map(|b| b.len())
+        .expect_err("read after the node failed");
+    assert_eq!(e.kind, Kind::Unverified, "{e}");
+    api::release(opened.handle).unwrap();
+    shown.close();
+    std::fs::remove_file(copy).unwrap();
+    println!("damage: a node wrong when it is read again: ok: the open file is refused: {e}");
+}
+
 /// An image with faults opened here, not in a child, and asked call by call.
 struct Shown {
     root: String,
@@ -3037,6 +3216,9 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let shown = open_own(image, Vec::new(), Vec::new());
     news();
     made_up_is_nothing(&shown, "sound");
+    // Something is known by then, and it is nothing of that.
+    shown.list(&root_id).unwrap();
+    made_up_is_nothing(&shown, "sound, after a listing");
     let deleted = made_up.replace(":1:", ":77:");
     let e = api::doubt(deleted.clone()).unwrap_err();
     assert_eq!(e.kind, Kind::NotFound, "{e}");
@@ -3052,6 +3234,8 @@ fn check_missing(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let marks = Marks::all(bytes, nodes, Btree::inodes);
     let shown = marks.open(image, Vec::new(), Vec::new());
     made_up_is_nothing(&shown, "a marked node");
+    shown.list(&root_id).unwrap();
+    made_up_is_nothing(&shown, "a marked node, after a listing");
     assert_eq!(list(), []);
     marks.assert_met(&shown);
     shown.close();
@@ -4469,6 +4653,7 @@ fn main() -> ExitCode {
     check_bad_entry(&smoke, &smoke_bytes, &smoke_nodes);
     check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
     check_missing(&smoke, &smoke_bytes, &smoke_nodes);
+    check_whose_loss(&smoke, &smoke_bytes, &smoke_nodes);
     check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
     check_unverified_too(&small);
     check_rescue(&small);
@@ -4520,12 +4705,15 @@ fn main() -> ExitCode {
         &small,
     );
     check_folder_link(&many, &many_bytes, &many_nodes);
+    check_link_ends_in_a_marked_folder(&many, &many_bytes, &many_nodes);
     check_kept_id(&many, &many_bytes, &many_nodes);
     check_gap(&many, &many_bytes, &many_nodes);
     let folders = last_ones_folders(&many_bytes, &many_nodes);
     check_neighbours(&many, Ino::Dir, &folders, &many_bytes, &many_nodes);
     check_stray_in_a_later_leaf(&many, &many_bytes, &many_nodes);
     check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
+    let copy = dir.join("read-again.img");
+    check_open_and_read_again(&many, &many_bytes, &many_nodes, &copy);
     check_rescue_many(&many, &many_bytes, &many_nodes);
     check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
     drop(smoke_bytes);
@@ -4561,6 +4749,7 @@ fn main() -> ExitCode {
     let unclean_bytes = std::fs::read(&unclean).unwrap();
     let entries = journal(&unclean_bytes);
     check_torn(&unclean, &entries);
+    check_journal_wrong(&unclean, &entries);
     let newest = entries.iter().rfind(|e| e.flush).unwrap();
     check_older_state(&unclean, newest.at);
     check_stray_in_an_older_state(&unclean, &unclean_reads, newest.at);
