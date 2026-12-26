@@ -14,8 +14,10 @@
 # that cannot be read, which must not be read wrong without that known; damaged files rescued, zeroes
 # only for what is lost. Disks without bcachefs, which the app must name. Exits non-zero on any failure.
 # Log: $ABFS/logs/host-smoke.log (ABFS defaults to /var/tmp/abfs), or $LOG.
-# usage: scripts/host-smoke.sh [--expect MANIFEST]   (compare against MANIFEST instead of the
-#        image's own; for showing that a mismatch fails)
+# usage: scripts/host-smoke.sh [--expect MANIFEST] [--damage-short] [--damage-jobs N]
+#        (--expect: compare against MANIFEST instead of the image's own, to show that a mismatch
+#        fails; --damage-short: of the damage test only a set that takes seconds; --damage-jobs: how
+#        many of its parts run at a time, default 4)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
@@ -25,13 +27,28 @@ LOG=${LOG:-$ABFS/logs/host-smoke.log}
 TIMEOUT_S=300
 EXPECT=
 
-USAGE="usage: scripts/host-smoke.sh [--expect MANIFEST]"
-if [[ "${1-}" = --expect ]]; then
-  [[ $# -ge 2 ]] || { echo "host-smoke: --expect needs a MANIFEST; $USAGE" >&2; exit 2; }
-  EXPECT=$(realpath "$2")
-  shift 2
-fi
-[[ $# -eq 0 ]] || { echo "host-smoke: unexpected argument $1; $USAGE" >&2; exit 2; }
+# What the damage test is told: all its parts, unless --damage-short is given.
+DAMAGE_ARGS=()
+
+USAGE="usage: scripts/host-smoke.sh [--expect MANIFEST] [--damage-short] [--damage-jobs N]"
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --expect)
+      [[ $# -ge 2 ]] || { echo "host-smoke: --expect needs a MANIFEST; $USAGE" >&2; exit 2; }
+      EXPECT=$(realpath "$2")
+      shift 2 ;;
+    --damage-short)
+      DAMAGE_ARGS+=(--short)
+      shift ;;
+    --damage-jobs)
+      [[ "${2-}" =~ ^[1-9][0-9]*$ ]] || { echo "host-smoke: --damage-jobs needs a number; $USAGE" >&2; exit 2; }
+      DAMAGE_ARGS+=(--jobs "$2")
+      shift 2 ;;
+    *)
+      echo "host-smoke: unexpected argument $1; $USAGE" >&2
+      exit 2 ;;
+  esac
+done
 
 mkdir -p "$(dirname "$LOG")"
 exec > >(tee "$LOG") 2>&1
@@ -367,15 +384,27 @@ fi
 # when it is given, nor does such a node that cannot be read without that known, and a sound disk is
 # not called damaged (tools/app/rust/tests/damage.rs). Timeouts are counted. With the
 # checksum made again an answer may be wrong and silent only within a named limit, each printed;
-# every case is a line in the log.
+# every case is a line in the log. The test has named parts, four at a time (--damage-jobs N); how many
+# are through is compared with how many there are. --damage-short runs a set of them only, and says so.
 "$ROOT/scripts/make-test-image.sh" --kind unclean "$ABFS/images/unclean" | tail -n 1
 DAMAGE_LOG=$ABFS/images/damage.log
+# Whether the log says that each part asked is through, and, unless the short set was asked, that this is all.
+damage_whole() {
+  local line pattern='^damage: parts: ([0-9]+) of ([0-9]+) asked are through, of ([0-9]+) in all'
+  line=$(grep -aE "$pattern" "$DAMAGE_LOG") || return 1
+  [[ "$line" =~ $pattern && "${BASH_REMATCH[1]}" -eq "${BASH_REMATCH[2]}" ]] || return 1
+  if [[ " ${DAMAGE_ARGS[*]} " == *" --short "* ]]; then
+    grep -qa '^damage: passed, but only ' "$DAMAGE_LOG"
+  else
+    [[ "${BASH_REMATCH[1]}" -eq "${BASH_REMATCH[3]}" ]] && grep -qa '^damage: passed$' "$DAMAGE_LOG"
+  fi
+}
 if (cd "$ROOT/tools" && ABFS_APP_IMAGES=$ABFS/images RUSTC_BOOTSTRAP=$ENGINE_RUSTC_BOOTSTRAP \
-    cargo test --locked --release --quiet -p abfs-app --test damage -- --ignored) \
-    > "$DAMAGE_LOG" 2>&1 && grep -qa '^damage: passed$' "$DAMAGE_LOG"; then
-  grep -aE '^damage: [^:]*: (ok|counted): ' "$DAMAGE_LOG" | sed 's/^damage: /host-smoke: damage: /'
+    cargo test --locked --release --quiet -p abfs-app --test damage -- --ignored "${DAMAGE_ARGS[@]}") \
+    > "$DAMAGE_LOG" 2>&1 && damage_whole; then
+  grep -aE '^damage: [^:]*: (ok|counted): |^damage: (parts: |passed)' "$DAMAGE_LOG" | sed 's/^damage: /host-smoke: damage: /'
 else
-  grep -aE '^damage: [^:]*: counted: |^damage: FAIL|SILENT|SOUND, CALLED|CRASH' "$DAMAGE_LOG" | sed 's/^/  /' || true
+  grep -aE '^damage: [^:]*: counted: |^damage: FAIL|SILENT|SOUND, CALLED|CRASH|^damage: part [^:]*: FAILED' "$DAMAGE_LOG" | sed 's/^/  /' || true
   tail -n 20 "$DAMAGE_LOG" | sed 's/^/  damage: /'
   problem "damage: a damaged image read without a word, or a crash (log $DAMAGE_LOG)"
 fi
