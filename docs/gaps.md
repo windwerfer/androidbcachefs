@@ -444,6 +444,8 @@ Withdrawn: it concerned tooling outside this repository.
     damage by itself; nor in the extended attributes. A lookup that finds no entry, as for a symlink's target, looks for such a key only at
     the place that the name's hash gives: if another name has that place, the key is noticed when its folder is listed. Then the disk
     counts as damaged; the folder of the symlink, which is left out, does not say that it misses one.
+    A lookup that does find an entry does not look for such a key: if the newest version of the entry is one and an older version is seen,
+    a symlink that passes there leads to the older file, until that folder is listed. Found by reading, not seen.
   - **A key of a snapshot that is marked as deleted** is not noticed: the snapshot is still there. Not tested: a disk on which an older
     version left keys behind when it deleted a snapshot. By reading, such keys count as damage of the disk here, though nothing that a
     subvolume sees is missing.
