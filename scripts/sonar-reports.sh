@@ -8,7 +8,7 @@
 # the images of scripts/make-test-image.sh, made here below $ABFS/images/sonar, as host-smoke.sh
 # runs them. A failing test fails the script; clippy gates on nothing here, lint.sh does.
 # A child process that is killed or aborts writes no profile: what only the cases of
-# tools/app/rust/tests/damage.rs run is not counted, the checks in the test's own process are.
+# tools/app/rust/tests/damage.rs run is not counted, the checks in the processes of its parts are.
 # The coverage of each file is printed. Log of the tests on images: $ABFS/logs/sonar-images.log.
 # OUTDIR is in the repository (the workflow uses its root; .gitignore lists the two files), or
 # below $ABFS or /tmp.

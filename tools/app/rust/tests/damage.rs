@@ -65,6 +65,10 @@
 //! disk says, and only keys that make no sense are refused. Each is printed with the limit it falls
 //! under (`LIMITS`); one that falls under none fails the test.
 //!
+//! The test is made of named parts ([`parts`]), each in a process of its own, four at a time (`--jobs N`). Names of
+//! parts after `--ignored` run only those, `--short` a set of them that takes seconds. A part that fails is named at
+//! the end; one that did not run to its end counts as failed, and how many ran is compared with how many were asked.
+//!
 //! Each case runs in a child process, with a time limit. A case that reaches it is
 //! counted apart, never as passed.
 //! The flips are pseudo-random from a fixed seed: the same for the same image.
@@ -146,6 +150,9 @@ const OPTION_ENV: &str = "ABFS_DAMAGE_OPTION_CHILD";
 /// Set for the child that writes: the image, a copy made for it, and the place in [`CUTS`].
 const WRITER_ENV: &str = "ABFS_DAMAGE_WRITER";
 const CUT_ENV: &str = "ABFS_DAMAGE_CUT";
+/// Set for the child that runs one part: its name, and the directory of the run ([`Dir`]).
+const PART_ENV: &str = "ABFS_DAMAGE_PART";
+const DIR_ENV: &str = "ABFS_DAMAGE_DIR";
 /// Directories of further undamaged images, separated by colons: NAME/NAME.img, made from NAME/tree.
 const SOUND_ENV: &str = "ABFS_SOUND_IMAGES";
 /// What a child's lines for the parent start with; the engine writes to stdout too.
@@ -1045,6 +1052,20 @@ impl Rule {
     }
 }
 
+/// Every [`End`].
+const ENDS: [End; 10] = [
+    End::Right,
+    End::RightKnown,
+    End::Failed,
+    End::Refused,
+    End::WrongKnown,
+    End::WrongSilent,
+    End::WrongFile,
+    End::FalseAlarm,
+    End::Timeout,
+    End::Crash,
+];
+
 /// How a case ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum End {
@@ -1620,94 +1641,81 @@ fn run_with_option(name: &str, image: &Path, cases: &[Case], total: &mut Total) 
     );
 }
 
-/// Files held back for a reason that is made, each kind by itself:
-/// - cannot be verified: the checksum alone of a node is wrong, in each btree on the way to a file
-///   and at every level. Every file held back is right, and that is all that is known;
-/// - damaged: an extent is gone and no checksum says it. The file's inode does.
-fn check_kinds(
-    smoke: &Path,
-    smoke_bytes: &[u8],
-    smoke_nodes: &[Node],
-    many: &Path,
-    many_bytes: &[u8],
-    many_nodes: &[Node],
-    small: &[(PathBuf, Vec<u64>)],
-) {
-    const ON_THE_WAY: [Btree; 5] = [
-        Btree::dirents,
-        Btree::inodes,
-        Btree::extents,
-        Btree::subvolumes,
-        Btree::snapshots,
-    ];
+/// The nodes of the btrees on the way to a file: all are in the smoke image, inner ones only in the many image.
+const ON_THE_WAY: [Btree; 5] = [
+    Btree::dirents,
+    Btree::inodes,
+    Btree::extents,
+    Btree::subvolumes,
+    Btree::snapshots,
+];
+
+/// The checksum alone wrong, of each node of @btree of the image @kind; of the many image the inner nodes only: what
+/// is on the way of is held back as not verified. How many cases.
+fn check_kind(kind: &str, btree: Btree) -> usize {
+    let image = Image::of(kind);
     let [damaged, unverified, unread] = [0, 1, 2];
+    let is_asked = |n: &&Node| n.btree == btree && (n.level > 0 || kind != "many");
+    let nodes = image.nodes.iter().filter(is_asked);
+    let cases: Vec<Case> = nodes.map(|n| csum_only(&image.bytes, n)).collect();
+    let name = format!("{kind} {}, a checksum alone wrong", btree.name().unwrap());
+    let nr = cases.len();
     let mut total = Total::default();
-    let mut inner = 0;
-    for btree in ON_THE_WAY {
-        let of = |nodes: &[Node], bytes: &[u8], inner: bool| -> Vec<Case> {
-            nodes
-                .iter()
-                .filter(|n| n.btree == btree && (n.level > 0 || !inner))
-                .map(|n| csum_only(bytes, n))
-                .collect()
-        };
-        let of_smoke = of(smoke_nodes, smoke_bytes, false);
-        assert!(!of_smoke.is_empty(), "no node of {:?} read", btree.name());
-        let of_many = of(many_nodes, many_bytes, true);
-        inner += of_many.len();
-        for (image, name, cases) in [(smoke, "smoke", of_smoke), (many, "many", of_many)] {
-            let name = format!("{name} {}, a checksum alone wrong", btree.name().unwrap());
-            for case in cases {
-                let what = case.what.clone();
-                let (held, _) = run(&name, image, Rule::Damaged, &[case], &mut total);
-                let Tally {
-                    wrong,
-                    failed,
-                    right,
-                    ..
-                } = held[unverified];
-                assert!(
-                    wrong == 0 && failed == 0 && right > 0,
-                    "{name}: {what}: {held:?}"
-                );
-                assert_eq!(held[damaged], Tally::default(), "{name}: {what}");
-                assert_eq!(held[unread], Tally::default(), "{name}: {what}");
-            }
-        }
+    for case in cases {
+        let what = case.what.clone();
+        let (held, _) = run(&name, &image.path, Rule::Damaged, &[case], &mut total);
+        let Tally {
+            wrong,
+            failed,
+            right,
+            ..
+        } = held[unverified];
+        assert!(
+            wrong == 0 && failed == 0 && right > 0,
+            "{name}: {what}: {held:?}"
+        );
+        assert_eq!(held[damaged], Tally::default(), "{name}: {what}");
+        assert_eq!(held[unread], Tally::default(), "{name}: {what}");
     }
-    assert!(inner > 0, "many: no node above the leaves");
-    // How an image is laid out decides of which file a key can be taken out.
-    let name = "extents, a key gone and the checksum right";
-    for (image, reads) in small {
-        let bytes = std::fs::read(image).unwrap();
-        let nodes = nodes(&bytes, reads);
-        let shown = Shown::open(image, Faults::default());
-        let gone: Vec<Case> = ["random-1m.bin", "large-5m.bin"]
-            .into_iter()
-            .filter_map(|file| {
-                let patches = extent_gone(&bytes, &nodes, shown.inum(file))?;
-                let what = format!("an extent of {file} gone, checksum right");
-                Some(Case::patched(what, patches))
-            })
-            .collect();
-        shown.close();
-        let file = image.file_name().unwrap().to_str().unwrap();
-        let name = format!("{file} {name}");
-        assert!(!gone.is_empty(), "{name}: of no file");
-        let (held, _) = run(&name, image, Rule::Damaged, &gone, &mut total);
-        let one_each = Tally {
-            wrong: gone.len(),
-            ..Tally::default()
-        };
-        assert_eq!(held[damaged], one_each, "{name}");
-        assert_eq!(held[unverified], Tally::default(), "{name}");
-    }
+    kinds_ended(&name, &total);
+    nr
+}
+
+/// A key of a file's extents gone from the image @kind, the checksum right: the file is held back as damaged. How the
+/// image is laid out decides of which file a key can be taken out.
+fn check_kind_gone(kind: &str) {
+    let [damaged, unverified] = [0, 1];
+    let image = Image::of(kind);
+    let shown = Shown::open(&image.path, Faults::default());
+    let gone: Vec<Case> = ["random-1m.bin", "large-5m.bin"]
+        .into_iter()
+        .filter_map(|file| {
+            let patches = extent_gone(&image.bytes, &image.nodes, shown.inum(file))?;
+            let what = format!("an extent of {file} gone, checksum right");
+            Some(Case::patched(what, patches))
+        })
+        .collect();
+    shown.close();
+    let file = image.path.file_name().unwrap().to_str().unwrap();
+    let name = format!("{file} extents, a key gone and the checksum right");
+    assert!(!gone.is_empty(), "{name}: of no file");
+    let mut total = Total::default();
+    let (held, _) = run(&name, &image.path, Rule::Damaged, &gone, &mut total);
+    let one_each = Tally {
+        wrong: gone.len(),
+        ..Tally::default()
+    };
+    assert_eq!(held[damaged], one_each, "{name}");
+    assert_eq!(held[unverified], Tally::default(), "{name}");
+    kinds_ended(&name, &total);
+}
+
+fn kinds_ended(name: &str, total: &Total) {
     for end in [End::WrongFile, End::WrongSilent, End::Crash] {
-        let n = total.ends.get(&end).copied().unwrap_or(0);
-        assert_eq!(n, 0, "{}", end_text(end));
+        assert_eq!(total.of(end), 0, "{name}: {}", end_text(end));
     }
     println!(
-        "damage: kinds: ok: files held back: {}",
+        "damage: kinds: ok: {name}: files held back: {}",
         tallies_text(&total.held)
     );
 }
@@ -4529,6 +4537,847 @@ fn images() -> PathBuf {
     Path::new(&abfs).join("images")
 }
 
+/// The images: the name of each, which is that of its directory, and its file.
+const IMAGES: [(&str, &str); 6] = [
+    ("smoke", "smoke.img"),
+    ("compressed", "compressed.img"),
+    ("links", "links.img"),
+    ("encrypted", "clear-key.img"),
+    ("many", "many.img"),
+    ("unclean", "unclean.img"),
+];
+/// The small ones of them, each of the same files.
+const SMALL: [&str; 4] = ["smoke", "compressed", "links", "encrypted"];
+/// Into how many parts the unreadable nodes of the unclean image go.
+const UNREAD_PARTS: usize = 8;
+/// How many parts there are, without those of [`SOUND_ENV`]: one that gets lost is noticed.
+const NR_PARTS: usize = 83;
+/// How many parts run at a time unless `--jobs` says otherwise.
+const JOBS: usize = 4;
+
+/// The directory of a run, where its parts leave what others need: where an undamaged walk read each image
+/// ("reads-IMAGE"), and of each part its output ("NAME.log") and, once it is through, its numbers ("NAME.done").
+struct Dir(PathBuf);
+
+impl Dir {
+    fn of_run() -> Dir {
+        Dir(std::env::var_os(DIR_ENV)
+            .expect("the run's directory")
+            .into())
+    }
+
+    fn keep_reads(&self, kind: &str, reads: &[u64]) {
+        let lines: Vec<String> = reads.iter().map(u64::to_string).collect();
+        std::fs::write(self.0.join(format!("reads-{kind}")), lines.join("\n")).unwrap();
+    }
+
+    fn reads(&self, kind: &str) -> Vec<u64> {
+        let text = std::fs::read_to_string(self.0.join(format!("reads-{kind}"))).unwrap();
+        text.lines().map(|at| at.parse().unwrap()).collect()
+    }
+
+    fn log(&self, part: &str) -> PathBuf {
+        self.0.join(format!("{part}.log"))
+    }
+
+    fn done(&self, part: &str) -> PathBuf {
+        self.0.join(format!("{part}.done"))
+    }
+}
+
+/// Where the image @kind is, and the files it was made of.
+fn place(kind: &str) -> (PathBuf, PathBuf) {
+    let (_, file) = IMAGES.iter().find(|(of, _)| *of == kind).expect("an image");
+    let dir = images().join(kind);
+    (dir.join(file), dir.join("tree"))
+}
+
+/// An image, and what the undamaged walk of it read.
+struct Image {
+    path: PathBuf,
+    tree: PathBuf,
+    bytes: Vec<u8>,
+    reads: Vec<u64>,
+    nodes: Vec<Node>,
+}
+
+impl Image {
+    fn of(kind: &str) -> Image {
+        let (path, tree) = place(kind);
+        let bytes = std::fs::read(&path).unwrap();
+        let reads = Dir::of_run().reads(kind);
+        let nodes = nodes(&bytes, &reads);
+        Image {
+            path,
+            tree,
+            bytes,
+            reads,
+            nodes,
+        }
+    }
+}
+
+impl Total {
+    fn of(&self, end: End) -> usize {
+        self.ends.get(&end).copied().unwrap_or(0)
+    }
+
+    fn add(&mut self, other: &Total) {
+        for (&end, n) in &other.ends {
+            *self.ends.entry(end).or_default() += n;
+        }
+        for (sum, more) in self.held.iter_mut().zip(&other.held) {
+            sum.wrong += more.wrong;
+            sum.failed += more.failed;
+            sum.right += more.right;
+            sum.unknown += more.unknown;
+        }
+    }
+
+    /// The files held back as @kind.
+    fn held_back(&self, kind: Kind) -> usize {
+        let t = self.held[HELD.iter().position(|k| *k == kind).unwrap()];
+        t.wrong + t.failed + t.right + t.unknown
+    }
+}
+
+/// What the cases of the parts came to, those of each rule apart.
+#[derive(Default)]
+struct Totals {
+    /// In the smoke image; the same flips are in `allowed`.
+    flips: Total,
+    /// In the many image.
+    late: Total,
+    unread: Total,
+    allowed: Total,
+    sums: Total,
+}
+
+impl Totals {
+    /// Each with its name, and how a case of it must not end.
+    fn all(&mut self) -> [(&'static str, &mut Total, &'static [End]); 5] {
+        const NEVER: &[End] = &[
+            End::WrongFile,
+            End::WrongSilent,
+            End::FalseAlarm,
+            End::Crash,
+        ];
+        [
+            ("damaged", &mut self.flips, NEVER),
+            ("damaged, many", &mut self.late, NEVER),
+            ("sound, a read failed", &mut self.unread, NEVER),
+            (
+                "unverified files too",
+                &mut self.allowed,
+                &[End::WrongSilent, End::Crash],
+            ),
+            ("checksum made again", &mut self.sums, &[End::Crash]),
+        ]
+    }
+
+    /// The numbers as lines, "NAME, tab, end or held, tab, numbers"; [`Totals::add_lines`] reads them.
+    fn lines(&mut self) -> String {
+        let mut text = String::new();
+        for (name, total, _) in self.all() {
+            for (end, n) in &total.ends {
+                writeln!(text, "{name}\tend\t{}\t{n}", end_text(*end)).unwrap();
+            }
+            for (kind, t) in HELD.iter().zip(&total.held) {
+                let Tally {
+                    wrong,
+                    failed,
+                    right,
+                    unknown,
+                } = t;
+                writeln!(
+                    text,
+                    "{name}\theld\t{kind:?}\t{wrong}\t{failed}\t{right}\t{unknown}"
+                )
+                .unwrap();
+            }
+        }
+        text
+    }
+
+    fn add_lines(&mut self, text: &str) {
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let mut more = Total::default();
+            let n = |at: usize| fields[at].parse::<usize>().unwrap();
+            if fields[1] == "end" {
+                let of = ENDS.iter().find(|end| end_text(**end) == fields[2]);
+                more.ends.insert(*of.expect("an end"), n(3));
+            } else {
+                let of = HELD.iter().position(|k| format!("{k:?}") == fields[2]);
+                more.held[of.expect("a kind")] = Tally {
+                    wrong: n(3),
+                    failed: n(4),
+                    right: n(5),
+                    unknown: n(6),
+                };
+            }
+            let mut all = self.all();
+            let (_, total, _) = all
+                .iter_mut()
+                .find(|of| of.0 == fields[0])
+                .expect("a total");
+            total.add(&more);
+        }
+    }
+
+    /// Whether no case ended as none of its rule may; each that did is printed.
+    fn allowed(&mut self) -> bool {
+        let mut good = true;
+        for (what, total, never) in self.all() {
+            for &end in never.iter().filter(|end| total.of(**end) > 0) {
+                println!(
+                    "damage: FAIL: {what}: {} times {}",
+                    total.of(end),
+                    end_text(end)
+                );
+                good = false;
+            }
+        }
+        good
+    }
+}
+
+/// A part of the test: @run in a process of its own, after the undamaged walks of the images in @needs.
+struct Part {
+    name: String,
+    /// Whether it is of the short set.
+    short: bool,
+    needs: Vec<&'static str>,
+    run: Box<dyn Fn(&mut Totals) + Sync>,
+}
+
+/// Every part, in the order in which they are started: first the walks others need, then the long ones.
+fn parts() -> Vec<Part> {
+    const SHORT: bool = true;
+    const LONG: bool = false;
+    fn part(
+        name: impl Into<String>,
+        short: bool,
+        needs: &[&'static str],
+        run: impl Fn(&mut Totals) + Sync + 'static,
+    ) -> Part {
+        Part {
+            name: name.into(),
+            short,
+            needs: needs.to_vec(),
+            run: Box::new(run),
+        }
+    }
+    // A check of one image.
+    let on = |name: &str, short, kind: &'static str, check: fn(&Path, &[u8], &[Node])| {
+        part(name, short, &[kind], move |_| {
+            let image = Image::of(kind);
+            check(&image.path, &image.bytes, &image.nodes);
+        })
+    };
+    // One of the small images, which each may find something else.
+    let each = |name: &str, short: &'static [&str], check: fn(&[(PathBuf, Vec<u64>)])| {
+        let of = |&kind: &&'static str| {
+            let name = format!("{name}-{kind}");
+            part(name, short.contains(&kind), &[kind], move |_| {
+                check(&[(place(kind).0, Dir::of_run().reads(kind))]);
+            })
+        };
+        SMALL.iter().map(of).collect::<Vec<_>>()
+    };
+    let of_btree = |btree: Btree| btree.name().unwrap();
+
+    let mut parts = Vec::new();
+    for (kind, file) in IMAGES {
+        parts.push(part(whole(kind), SHORT, &[], move |_| {
+            let (image, tree) = place(kind);
+            let reads = match kind {
+                "unclean" => check_unclean(&image, &tree),
+                "smoke" | "many" => undamaged(kind, &image, Vec::new(), &tree).1,
+                _ => undamaged(file, &image, Vec::new(), &tree).1,
+            };
+            Dir::of_run().keep_reads(kind, &reads);
+        }));
+    }
+    for piece in 0..UNREAD_PARTS {
+        parts.push(part(
+            format!("unread-{piece}"),
+            LONG,
+            &["unclean"],
+            move |totals| {
+                check_unread(piece, &mut totals.unread);
+            },
+        ));
+    }
+    for (at, btree) in BTREES.into_iter().enumerate() {
+        let name = of_btree(btree);
+        parts.push(part(
+            format!("late-{name}"),
+            LONG,
+            &["smoke", "many"],
+            move |totals| {
+                check_late(btree, &mut totals.late);
+            },
+        ));
+        parts.push(part(
+            format!("flips-{name}"),
+            LONG,
+            &["smoke"],
+            move |totals| {
+                let (path, flips) = (place("smoke").0, &smoke_flips(&mut Rng(0))[at]);
+                run(
+                    &flips.name,
+                    &path,
+                    Rule::Damaged,
+                    &flips.flips,
+                    &mut totals.flips,
+                );
+            },
+        ));
+        parts.push(part(
+            format!("option-{name}"),
+            LONG,
+            &["smoke"],
+            move |totals| {
+                let (path, flips) = (place("smoke").0, &smoke_flips(&mut Rng(0))[at]);
+                run_with_option(&flips.name, &path, &flips.flips, &mut totals.allowed);
+            },
+        ));
+        parts.push(part(
+            format!("remade-{name}"),
+            LONG,
+            &["smoke"],
+            move |totals| {
+                let (path, flips) = (place("smoke").0, &smoke_flips(&mut Rng(0))[at]);
+                let name = format!("{}, checksum made again", flips.name);
+                let sums = &mut totals.sums;
+                let (_, silent) = run(&name, &path, Rule::Damaged, &flips.remade, sums);
+                assert!(within_limits(btree, &silent), "{name}: no limit named");
+            },
+        ));
+    }
+    parts.push(part("lost-bsets", LONG, &["many"], |totals| {
+        check_lost_bsets(&mut totals.late);
+    }));
+    for btree in ON_THE_WAY {
+        let name = of_btree(btree);
+        parts.push(part(
+            format!("kinds-smoke-{name}"),
+            SHORT,
+            &["smoke"],
+            move |_| {
+                assert!(check_kind("smoke", btree) > 0, "no node of {name} read");
+            },
+        ));
+    }
+    for btree in BTREES {
+        let name = of_btree(btree);
+        let short = btree == Btree::dirents;
+        parts.push(part(
+            format!("kinds-many-{name}"),
+            short,
+            &["many"],
+            move |_| {
+                assert!(
+                    check_kind("many", btree) > 0,
+                    "no node above the leaves of {name}"
+                );
+                // The others on the way are one node each there: a part each if that changes.
+                let nodes = Image::of("many").nodes;
+                let mut inner = nodes.iter().filter(|n| n.level > 0);
+                assert!(inner.all(|n| BTREES.contains(&n.btree) || !ON_THE_WAY.contains(&n.btree)));
+            },
+        ));
+    }
+    for kind in SMALL {
+        let short = kind == "smoke";
+        parts.push(part(
+            format!("kinds-gone-{kind}"),
+            short,
+            &[kind],
+            move |_| {
+                check_kind_gone(kind);
+            },
+        ));
+    }
+    parts.extend(each("unverified-too", &["smoke"], check_unverified_too));
+    parts.extend(each("rescue", &["smoke", "links"], check_rescue));
+    // These two want something that not each of the small images has, only one of them.
+    for (name, check) in [
+        (
+            "state-follows",
+            check_state_follows as fn(&[(PathBuf, Vec<u64>)]),
+        ),
+        ("strays", check_strays),
+    ] {
+        parts.push(part(name, SHORT, &SMALL, move |_| {
+            let reads = |kind: &str| (place(kind).0, Dir::of_run().reads(kind));
+            check(&SMALL.map(reads));
+        }));
+    }
+    parts.push(part("neighbours-many", LONG, &["many"], |_| {
+        let many = Image::of("many");
+        let folders = last_ones_folders(&many.bytes, &many.nodes);
+        check_neighbours(&many.path, Ino::Dir, &folders, &many.bytes, &many.nodes);
+    }));
+    parts.push(on(
+        "neighbours-unclean",
+        LONG,
+        "unclean",
+        |image, bytes, nodes| {
+            check_neighbours(image, Ino::File, &[], bytes, nodes);
+        },
+    ));
+
+    parts.push(part("zstd-not-named", SHORT, &[], |_| {
+        check_zstd_not_named()
+    }));
+    parts.push(part("history", SHORT, &[], |_| {
+        // Errors of long ago are no damage, and do not hide a new one of the same kind: the flips in the
+        // smoke image are made on this too.
+        let (image, tree) = place("smoke");
+        let with = "smoke, with a history of every kind of error";
+        undamaged(
+            with,
+            &image,
+            history(&std::fs::read(&image).unwrap()),
+            &tree,
+        );
+    }));
+    parts.push(part("recorded", SHORT, &[], |_| check_recorded()));
+    parts.push(part("unplugged", SHORT, &["smoke"], |_| check_unplugged()));
+    parts.push(part("never-shown", SHORT, &["links"], |_| {
+        check_never_shown(&place("links").0, &Dir::of_run().reads("links"));
+    }));
+    parts.push(part("locked", SHORT, &[], |_| {
+        check_locked(&images().join("encrypted/encrypted.img"));
+    }));
+    parts.push(part("errors-option", SHORT, &["smoke"], |_| {
+        let smoke = Image::of("smoke");
+        let (base, _) = undamaged("smoke", &smoke.path, Vec::new(), &smoke.tree);
+        check_errors_option(&smoke.path, &smoke.bytes, &smoke.nodes, &base);
+    }));
+    parts.push(on("relabelled", SHORT, "smoke", |image, bytes, _| {
+        check_relabelled(image, bytes);
+    }));
+    parts.push(on("left-out", SHORT, "smoke", check_left_out));
+    parts.push(on("data-alone", SHORT, "smoke", check_data_alone));
+    parts.push(on("bad-entry", SHORT, "smoke", check_bad_entry));
+    parts.push(on("whose-list", SHORT, "smoke", |image, bytes, _| {
+        check_whose_list(image, bytes, &place("links").0);
+    }));
+    parts.push(on("missing", SHORT, "smoke", check_missing));
+    parts.push(on("whose-loss", SHORT, "smoke", check_whose_loss));
+    parts.push(on("by-id", SHORT, "smoke", check_by_id));
+    parts.push(on("sum-not-kept", SHORT, "smoke", |image, bytes, nodes| {
+        check_sum_not_kept(image, bytes, nodes, &place("smoke").1);
+    }));
+    parts.push(on("unwritten", SHORT, "smoke", |image, bytes, nodes| {
+        check_unwritten(image, bytes, nodes, &place("smoke").1);
+    }));
+    parts.push(on("stray-extent", SHORT, "smoke", check_stray_extent));
+    parts.push(part("stray-looked-up", SHORT, &["links"], |_| {
+        check_stray_looked_up(&place("links").0, &Dir::of_run().reads("links"));
+    }));
+    parts.push(on("folder-link", SHORT, "many", check_folder_link));
+    parts.push(on(
+        "link-ends",
+        SHORT,
+        "many",
+        check_link_ends_in_a_marked_folder,
+    ));
+    parts.push(on("kept-id", SHORT, "many", check_kept_id));
+    parts.push(on("gap", SHORT, "many", check_gap));
+    parts.push(on(
+        "stray-later",
+        SHORT,
+        "many",
+        check_stray_in_a_later_leaf,
+    ));
+    parts.push(on(
+        "marked-and-unread",
+        SHORT,
+        "many",
+        |image, bytes, nodes| {
+            check_marked_and_unread(image, bytes, nodes, &place("many").1);
+        },
+    ));
+    parts.push(on("read-again", SHORT, "many", |image, bytes, nodes| {
+        check_open_and_read_again(image, bytes, nodes, &Dir::of_run().0.join("again.img"));
+    }));
+    parts.push(on("rescue-many", SHORT, "many", check_rescue_many));
+    parts.push(part("cut-off", SHORT, &[], |_| {
+        let (image, tree) = place("smoke");
+        check_cut_off(&image, &tree, &images().join("cut-off"));
+    }));
+    parts.push(on("torn", SHORT, "unclean", |image, bytes, _| {
+        check_torn(image, &journal(bytes));
+    }));
+    parts.push(on("journal-wrong", SHORT, "unclean", |image, bytes, _| {
+        check_journal_wrong(image, &journal(bytes));
+    }));
+    parts.push(on("older-state", SHORT, "unclean", |image, bytes, _| {
+        check_older_state(image, newest_flush(bytes));
+    }));
+    parts.push(part("stray-older", SHORT, &["unclean"], |_| {
+        let Image {
+            path, bytes, reads, ..
+        } = Image::of("unclean");
+        check_stray_in_an_older_state(&path, &reads, newest_flush(&bytes));
+    }));
+    assert_eq!(parts.len(), NR_PARTS, "how many parts there are");
+
+    let sound = std::env::var_os(SOUND_ENV).unwrap_or_default();
+    for dir in std::env::split_paths(&sound).filter(|d| !d.as_os_str().is_empty()) {
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+        parts.push(part(format!("sound-{name}"), LONG, &[], move |_| {
+            let image = dir.join(format!("{name}.img"));
+            undamaged(&name, &image, Vec::new(), &dir.join("tree"));
+        }));
+    }
+    let names: BTreeSet<&str> = parts.iter().map(|part| part.name.as_str()).collect();
+    assert_eq!(names.len(), parts.len(), "two parts of one name");
+    parts
+}
+
+/// The name of the part with the undamaged walk of the image @kind.
+fn whole(kind: &str) -> String {
+    format!("whole-{kind}")
+}
+
+fn newest_flush(bytes: &[u8]) -> usize {
+    let entries = journal(bytes);
+    entries.iter().rfind(|e| e.flush).unwrap().at
+}
+
+fn history(bytes: &[u8]) -> Vec<Patch> {
+    superblocks_with(bytes, with_history, |_| ())
+}
+
+/// Compressed extents of a type the superblock does not name: nothing is damaged.
+fn check_zstd_not_named() {
+    let (image, tree) = place("compressed");
+    let unnamed = superblocks(&std::fs::read(&image).unwrap(), |sb| {
+        sb.features -= SbFeatures::zstd;
+        sb.set_compression_type_lo(0);
+        sb.set_compression_type_hi(0);
+    });
+    let name = "compressed.img, zstd not named in the superblock";
+    undamaged(name, &image, unnamed, &tree);
+}
+
+fn check_recorded() {
+    let (smoke, _) = place("smoke");
+    let bytes = std::fs::read(&smoke).unwrap();
+    let recorded = Faults {
+        patches: superblocks(&bytes, |sb| sb.set_has_errors(true)),
+        ..Faults::default()
+    };
+    let seen = walk(&smoke, recorded, None, &Arc::default(), None).unwrap();
+    assert!(seen.errors.is_empty(), "{:?}", seen.errors);
+    assert!(
+        seen.damage.has(Origin::Recorded) && !seen.damage.has(Origin::Found),
+        "{:?}",
+        seen.damage
+    );
+    println!(
+        "damage: recorded: ok: {}",
+        seen.damage.line(Origin::Recorded)
+    );
+}
+
+fn check_unplugged() {
+    let half = Dir::of_run().reads("smoke").len() / 2;
+    let (smoke, _) = place("smoke");
+    let seen = walk(&smoke, Faults::default(), Some(half), &Arc::default(), None).unwrap();
+    assert!(!seen.errors.is_empty(), "unplugged and nothing failed");
+    assert_eq!(seen.damage.state(), State::Unread, "{:?}", seen.damage);
+    println!("damage: unplugged at read {half}: ok: reads failed, no damage shown");
+}
+
+/// The cases in the smoke image's nodes of a btree: bits flipped, and the same with the checksum made again.
+struct Flips {
+    name: String,
+    flips: Vec<Case>,
+    remade: Vec<Case>,
+}
+
+/// Those of each of [`BTREES`]. All are made by whoever needs some, so that each is the same in every part.
+fn smoke_flips(rng: &mut Rng) -> Vec<Flips> {
+    let smoke = Image::of("smoke");
+    let history = history(&smoke.bytes);
+    let of_btree = |btree| {
+        let of: Vec<&Node> = smoke.nodes.iter().filter(|n| n.btree == btree).collect();
+        assert!(!of.is_empty(), "no node of {:?} read", btree.name());
+        let mut pick = |n: usize, make: fn(&mut Rng, &[u8], &Node) -> Case| -> Vec<Case> {
+            (0..n)
+                .map(|i| make(rng, &smoke.bytes, of[i % of.len()]))
+                .collect()
+        };
+        let mut flips = pick(SMOKE_FLIPS, flip);
+        for case in &mut flips {
+            case.faults.patches.extend(history.iter().cloned());
+        }
+        Flips {
+            name: format!("smoke {}", name(of[0])),
+            flips,
+            remade: pick(SMOKE_REMADE, remade),
+        }
+    };
+    BTREES.into_iter().map(of_btree).collect()
+}
+
+/// Flips in the leaves of @wanted that the walk of the many image reads last.
+fn check_late(wanted: Btree, total: &mut Total) {
+    let mut rng = Rng(0);
+    smoke_flips(&mut rng);
+    let many = Image::of("many");
+    for btree in BTREES {
+        let is_leaf = |n: &&Node| n.btree == btree && n.level == 0;
+        let mut of: Vec<&Node> = many.nodes.iter().filter(is_leaf).collect();
+        of.sort_by_key(|n| std::cmp::Reverse(n.read));
+        of.truncate(LATE_NODES);
+        let at: Vec<String> = of.iter().map(|n| n.read.to_string()).collect();
+        let name = format!(
+            "many {}, nodes met at read {} of {}",
+            name(of[0]),
+            at.join(", "),
+            many.reads.len()
+        );
+        let cases: Vec<Case> = (0..of.len() * LATE_FLIPS)
+            .map(|i| flip(&mut rng, &many.bytes, of[i % of.len()]))
+            .collect();
+        if btree == wanted {
+            run(&name, &many.path, Rule::Damaged, &cases, total);
+        }
+    }
+}
+
+fn check_lost_bsets(total: &mut Total) {
+    let many = Image::of("many");
+    let leaves = leaves(&many.nodes, Btree::dirents);
+    let cases: Vec<Case> = leaves
+        .filter_map(|n| bset_lost(&many.bytes, &many.reads, &many.nodes, n))
+        .take(LOST_BSETS)
+        .collect();
+    let name = "many dirents, a read of data failed before";
+    run(name, &many.path, Rule::Damaged, &cases, total);
+}
+
+/// The @piece of [`UNREAD_PARTS`] of the unreadable nodes of the unclean image.
+fn check_unread(piece: usize, total: &mut Total) {
+    let unclean = Image::of("unclean");
+    let newest = newest_flush(&unclean.bytes);
+    let flush = format!("newest flush of the journal at {newest}");
+    let cases: Vec<Case> = unclean
+        .nodes
+        .iter()
+        .filter(|n| BTREES.contains(&n.btree))
+        .flat_map(unreadable_node)
+        .chain(unreadable(&flush, newest))
+        .skip(piece)
+        .step_by(UNREAD_PARTS)
+        .collect();
+    let name = "unclean, nodes or the newest flush unreadable";
+    run(name, &unclean.path, Rule::Sound, &cases, total);
+}
+
+/// Of the @parts those that @names names, with what they need; all or the short set if it names none. Err for a name
+/// that there is not.
+fn chosen<'a>(parts: &'a [Part], names: &[String], short: bool) -> Result<Vec<&'a Part>, String> {
+    if let Some(name) = names
+        .iter()
+        .find(|name| !parts.iter().any(|p| p.name == **name))
+    {
+        let all: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+        return Err(format!("no part {name}, only {}", all.join(", ")));
+    }
+    let asked = |part: &&Part| match names {
+        [] => !short || part.short,
+        names => names.contains(&part.name),
+    };
+    let needed: BTreeSet<String> = parts
+        .iter()
+        .filter(asked)
+        .flat_map(|p| &p.needs)
+        .map(|kind| whole(kind))
+        .collect();
+    let is_chosen = |part: &&Part| asked(part) || needed.contains(&part.name);
+    Ok(parts.iter().filter(is_chosen).collect())
+}
+
+/// Runs @part in a process of its own and prints what that wrote: whether it is through and all was right.
+fn run_part(part: &Part, dir: &Dir) -> bool {
+    let start = Instant::now();
+    let missing = part
+        .needs
+        .iter()
+        .map(|kind| whole(kind))
+        .find(|name| !dir.done(name).exists());
+    let ended = match missing {
+        Some(needed) => Err(format!("not run, as {needed} failed")),
+        None => {
+            let log = std::fs::File::create(dir.log(&part.name)).unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .env(PART_ENV, &part.name)
+                .env(DIR_ENV, &dir.0)
+                .stdin(Stdio::null())
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .status()
+                .unwrap();
+            match (status.success(), dir.done(&part.name).exists()) {
+                (true, true) => Ok(()),
+                (true, false) => Err("ended before it was through".to_string()),
+                (false, _) => Err(status.to_string()),
+            }
+        }
+    };
+    // Whole, not mixed with that of another.
+    let mut out = std::io::stdout().lock();
+    if let Ok(log) = std::fs::read(dir.log(&part.name)) {
+        out.write_all(&log).unwrap();
+        if !log.ends_with(b"\n") {
+            writeln!(out).unwrap();
+        }
+    }
+    let (name, took) = (&part.name, start.elapsed().as_secs_f32());
+    match &ended {
+        Ok(()) => writeln!(out, "damage: part {name}: through, {took:.1} s").unwrap(),
+        Err(why) => writeln!(out, "damage: part {name}: FAILED: {why}").unwrap(),
+    }
+    ended.is_ok()
+}
+
+/// Runs @chosen, @jobs at a time, those that others need first: the names of the ones that failed.
+fn run_parts(chosen: &[&Part], jobs: usize, dir: &Dir) -> Vec<String> {
+    let failed = Mutex::new(Vec::new());
+    let (first, then): (Vec<&Part>, Vec<&Part>) = chosen
+        .iter()
+        .partition(|part| IMAGES.iter().any(|(kind, _)| part.name == whole(kind)));
+    for round in [first, then] {
+        let next = Mutex::new(round.into_iter());
+        let work = || {
+            loop {
+                let Some(part) = next.lock().unwrap().next() else {
+                    return;
+                };
+                if !run_part(part, dir) {
+                    failed.lock().unwrap().push(part.name.clone());
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..jobs {
+                scope.spawn(work);
+            }
+        });
+    }
+    failed.into_inner().unwrap()
+}
+
+/// What only all parts together can say, once each ran: that the cases tested something.
+fn check_together(totals: &mut Totals) -> bool {
+    let Totals {
+        flips,
+        late,
+        unread,
+        allowed,
+        sums,
+    } = totals;
+    let mut good = true;
+    let mut fail = |what: String| {
+        println!("damage: FAIL: {what}");
+        good = false;
+    };
+    // The same flips with the option and without it.
+    let [off, on] = [&*flips, &*allowed].map(|total| total.held_back(Kind::Unverified));
+    flips.add(late);
+    if on >= off {
+        fail(format!(
+            "held back as unverified: {on} with the option, {off} without"
+        ));
+    }
+    if unread.held_back(Kind::Unread) == 0 {
+        fail("no file held back as unread".to_string());
+    }
+    for (what, total) in [("damaged", &*flips), ("sound, a read failed", &*unread)] {
+        if total.of(End::WrongKnown) == 0 {
+            fail(format!("{what}: no answer was wrong: nothing tested"));
+        }
+    }
+    let held_wrong = |total: &Total| total.held.iter().any(|t| t.wrong > 0);
+    if !held_wrong(flips) && !held_wrong(unread) {
+        fail("no file held back was wrong: nothing tested".to_string());
+    }
+    if !good {
+        return false;
+    }
+    println!("damage: unverified too: files held back as unverified: {off}, with the option {on}");
+    for (what, total) in [
+        ("damaged", &*flips),
+        ("sound, a read failed", &*unread),
+        ("checksum made again, not judged", &*sums),
+    ] {
+        println!(
+            "damage: files held back, {what}: ok: {}; wrong ones given out in {} cases",
+            tallies_text(&total.held),
+            total.of(End::WrongFile)
+        );
+    }
+    println!(
+        "damage: rule: ok: {} cases of damage, {} with wrong answers, the damage known at each; \
+         {} of a sound disk with failed reads, {} with wrong answers, the failure known at each, \
+         none called damaged; {} timeouts; checksum made again (not judged): {} cases, {} wrong \
+         and silent, {} with a wrong file, {} timeouts",
+        flips.ends.values().sum::<usize>(),
+        flips.of(End::WrongKnown),
+        unread.ends.values().sum::<usize>(),
+        unread.of(End::WrongKnown),
+        flips.of(End::Timeout) + unread.of(End::Timeout),
+        sums.ends.values().sum::<usize>(),
+        sums.of(End::WrongSilent),
+        sums.of(End::WrongFile),
+        sums.of(End::Timeout)
+    );
+    true
+}
+
+/// What follows `--ignored`: names of parts, whether the short set is asked, and how many run at a time.
+fn arguments() -> Result<(Vec<String>, bool, usize), String> {
+    let (mut names, mut short, mut jobs) = (Vec::new(), false, JOBS);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--short" => short = true,
+            "--jobs" => {
+                let n = args.next().and_then(|n| n.parse().ok());
+                jobs = n.filter(|n| *n > 0).ok_or("--jobs needs a number")?;
+            }
+            "--ignored" | "--include-ignored" | "--nocapture" => (),
+            arg if arg.starts_with('-') => return Err(format!("unknown: {arg}")),
+            name => names.push(name.to_string()),
+        }
+    }
+    if short && !names.is_empty() {
+        return Err("either --short or names of parts".to_string());
+    }
+    Ok((names, short, jobs))
+}
+
+/// The part @name, in the process made for it.
+fn child_part(name: &str) -> ExitCode {
+    let parts = parts();
+    let part = parts.iter().find(|part| part.name == name).expect("a part");
+    let mut totals = Totals::default();
+    (part.run)(&mut totals);
+    if !totals.allowed() {
+        return ExitCode::FAILURE;
+    }
+    std::fs::write(Dir::of_run().done(name), totals.lines()).unwrap();
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     if let Some(image) = std::env::var_os(WRITER_ENV) {
         let cut: usize = std::env::var(CUT_ENV).unwrap().parse().unwrap();
@@ -4547,6 +5396,9 @@ fn main() -> ExitCode {
         child(Path::new(&image));
         return ExitCode::SUCCESS;
     }
+    if let Ok(name) = std::env::var(PART_ENV) {
+        return child_part(&name);
+    }
     if !std::env::args().any(|a| a == "--ignored" || a == "--include-ignored") {
         println!(
             "damage: ignored: needs the images of scripts/make-test-image.sh \
@@ -4554,290 +5406,49 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    let dir = images();
-    let at = |kind: &str, file: &str| (dir.join(kind).join(file), dir.join(kind).join("tree"));
-    let (smoke, smoke_tree) = at("smoke", "smoke.img");
-    let (many, many_tree) = at("many", "many.img");
-
-    let (smoke_base, smoke_reads) = undamaged("smoke", &smoke, Vec::new(), &smoke_tree);
-    let (_, many_reads) = undamaged("many", &many, Vec::new(), &many_tree);
-    let mut small = vec![(smoke.clone(), smoke_reads.clone())];
-    for (kind, file) in [
-        ("compressed", "compressed.img"),
-        ("links", "links.img"),
-        ("encrypted", "clear-key.img"),
-    ] {
-        let (image, tree) = at(kind, file);
-        let (_, reads) = undamaged(file, &image, Vec::new(), &tree);
-        small.push((image, reads));
-    }
-    // Compressed extents of a type the superblock does not name: nothing is damaged.
-    let (compressed, tree) = at("compressed", "compressed.img");
-    let unnamed = superblocks(&std::fs::read(&compressed).unwrap(), |sb| {
-        sb.features -= SbFeatures::zstd;
-        sb.set_compression_type_lo(0);
-        sb.set_compression_type_hi(0);
+    let parts = parts();
+    let asked = arguments().and_then(|(names, short, jobs)| {
+        let chosen = chosen(&parts, &names, short)?;
+        Ok((chosen, jobs))
     });
-    undamaged(
-        "compressed.img, zstd not named in the superblock",
-        &compressed,
-        unnamed,
-        &tree,
-    );
-    let sound = std::env::var_os(SOUND_ENV).unwrap_or_default();
-    for dir in std::env::split_paths(&sound).filter(|d| !d.as_os_str().is_empty()) {
-        let name = dir.file_name().unwrap().to_str().unwrap();
-        let image = dir.join(format!("{name}.img"));
-        undamaged(name, &image, Vec::new(), &dir.join("tree"));
-    }
-    let smoke_bytes = std::fs::read(&smoke).unwrap();
-    let (unclean, unclean_tree) = at("unclean", "unclean.img");
-    let unclean_reads = check_unclean(&unclean, &unclean_tree);
-
-    // Errors of long ago are no damage, and do not hide a new one of the same kind: the flips in the
-    // smoke image are made on this too.
-    let history = superblocks_with(&smoke_bytes, with_history, |_| ());
-    let with = "smoke, with a history of every kind of error";
-    undamaged(with, &smoke, history.clone(), &smoke_tree);
-
-    let recorded = superblocks(&smoke_bytes, |sb| sb.set_has_errors(true));
-    let recorded = Faults {
-        patches: recorded,
-        ..Faults::default()
+    let (chosen, jobs) = match asked {
+        Ok(asked) => asked,
+        Err(why) => {
+            println!("damage: {why}");
+            return ExitCode::FAILURE;
+        }
     };
-    let seen = walk(&smoke, recorded, None, &Arc::default(), None).unwrap();
-    assert!(seen.errors.is_empty(), "{:?}", seen.errors);
-    assert!(
-        seen.damage.has(Origin::Recorded) && !seen.damage.has(Origin::Found),
-        "{:?}",
-        seen.damage
-    );
+    let dir = Dir(images().join(format!("damage-parts.{}", std::process::id())));
+    std::fs::create_dir(&dir.0).unwrap();
+    let mut failed = run_parts(&chosen, jobs, &dir);
+
+    // Counted by what each left at its end, not by what was started.
+    let mut totals = Totals::default();
+    let mut through = 0;
+    for part in &chosen {
+        if let Ok(numbers) = std::fs::read_to_string(dir.done(&part.name)) {
+            totals.add_lines(&numbers);
+            through += 1;
+        } else if !failed.contains(&part.name) {
+            failed.push(part.name.clone());
+        }
+    }
+    std::fs::remove_dir_all(&dir.0).unwrap();
+    let (asked, all) = (chosen.len(), parts.len());
     println!(
-        "damage: recorded: ok: {}",
-        seen.damage.line(Origin::Recorded)
+        "damage: parts: {through} of {asked} asked are through, of {all} in all, {jobs} at a time"
     );
-
-    let half = smoke_reads.len() / 2;
-    let seen = walk(&smoke, Faults::default(), Some(half), &Arc::default(), None).unwrap();
-    assert!(!seen.errors.is_empty(), "unplugged and nothing failed");
-    assert_eq!(seen.damage.state(), State::Unread, "{:?}", seen.damage);
-    println!("damage: unplugged at read {half}: ok: reads failed, no damage shown");
-
-    let mut rng = Rng(0);
-    let (mut flips, mut sums) = (Total::default(), Total::default());
-    let mut allowed = Total::default();
-    let mut fail = false;
-    let smoke_nodes = nodes(&smoke_bytes, &smoke_reads);
-    check_state_follows(&small);
-    let (links, links_reads) = small
-        .iter()
-        .find(|(p, _)| p.ends_with("links.img"))
-        .unwrap();
-    check_never_shown(links, links_reads);
-    check_locked(&dir.join("encrypted/encrypted.img"));
-    check_errors_option(&smoke, &smoke_bytes, &smoke_nodes, &smoke_base);
-    check_relabelled(&smoke, &smoke_bytes);
-    check_left_out(&smoke, &smoke_bytes, &smoke_nodes);
-    check_data_alone(&smoke, &smoke_bytes, &smoke_nodes);
-    check_bad_entry(&smoke, &smoke_bytes, &smoke_nodes);
-    check_whose_list(&smoke, &smoke_bytes, &at("links", "links.img").0);
-    check_missing(&smoke, &smoke_bytes, &smoke_nodes);
-    check_whose_loss(&smoke, &smoke_bytes, &smoke_nodes);
-    check_by_id(&smoke, &smoke_bytes, &smoke_nodes);
-    check_unverified_too(&small);
-    check_rescue(&small);
-    check_sum_not_kept(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
-    check_unwritten(&smoke, &smoke_bytes, &smoke_nodes, &smoke_tree);
-    check_strays(&small);
-    check_stray_extent(&smoke, &smoke_bytes, &smoke_nodes);
-    check_stray_looked_up(links, links_reads);
-    for btree in BTREES {
-        let of: Vec<&Node> = smoke_nodes.iter().filter(|n| n.btree == btree).collect();
-        assert!(!of.is_empty(), "no node of {:?} read", btree.name());
-        let mut pick = |n: usize, make: fn(&mut Rng, &[u8], &Node) -> Case| -> Vec<Case> {
-            (0..n)
-                .map(|i| make(&mut rng, &smoke_bytes, of[i % of.len()]))
-                .collect()
-        };
-        let name = format!("smoke {}", name(of[0]));
-        let mut cases = pick(SMOKE_FLIPS, flip);
-        for case in &mut cases {
-            case.faults.patches.extend(history.iter().cloned());
-        }
-        run(&name, &smoke, Rule::Damaged, &cases, &mut flips);
-        run_with_option(&name, &smoke, &cases, &mut allowed);
-        let name = format!("{name}, checksum made again");
-        let cases = pick(SMOKE_REMADE, remade);
-        let (_, silent) = run(&name, &smoke, Rule::Damaged, &cases, &mut sums);
-        fail |= !within_limits(btree, &silent);
+    if asked == all && failed.is_empty() && !check_together(&mut totals) {
+        failed.push("all together".to_string());
     }
-    let unverified = |total: &Total| {
-        let t = total.held[HELD.iter().position(|k| *k == Kind::Unverified).unwrap()];
-        t.wrong + t.failed + t.right + t.unknown
-    };
-    // The same flips with the option and without it.
-    let [off, on] = [&flips, &allowed].map(unverified);
-    assert!(
-        on < off,
-        "held back as unverified: {on} with the option, {off} without"
-    );
-    println!("damage: unverified too: files held back as unverified: {off}, with the option {on}");
-    let many_bytes = std::fs::read(&many).unwrap();
-    let many_nodes = nodes(&many_bytes, &many_reads);
-    check_kinds(
-        &smoke,
-        &smoke_bytes,
-        &smoke_nodes,
-        &many,
-        &many_bytes,
-        &many_nodes,
-        &small,
-    );
-    check_folder_link(&many, &many_bytes, &many_nodes);
-    check_link_ends_in_a_marked_folder(&many, &many_bytes, &many_nodes);
-    check_kept_id(&many, &many_bytes, &many_nodes);
-    check_gap(&many, &many_bytes, &many_nodes);
-    let folders = last_ones_folders(&many_bytes, &many_nodes);
-    check_neighbours(&many, Ino::Dir, &folders, &many_bytes, &many_nodes);
-    check_stray_in_a_later_leaf(&many, &many_bytes, &many_nodes);
-    check_marked_and_unread(&many, &many_bytes, &many_nodes, &many_tree);
-    let copy = dir.join("read-again.img");
-    check_open_and_read_again(&many, &many_bytes, &many_nodes, &copy);
-    check_rescue_many(&many, &many_bytes, &many_nodes);
-    check_cut_off(&smoke, &smoke_tree, &dir.join("cut-off"));
-    drop(smoke_bytes);
-    for btree in BTREES {
-        let mut of: Vec<&Node> = many_nodes
-            .iter()
-            .filter(|n| n.btree == btree && n.level == 0)
-            .collect();
-        of.sort_by_key(|n| std::cmp::Reverse(n.read));
-        of.truncate(LATE_NODES);
-        let at: Vec<String> = of.iter().map(|n| n.read.to_string()).collect();
-        let name = format!(
-            "many {}, nodes met at read {} of {}",
-            name(of[0]),
-            at.join(", "),
-            many_reads.len()
-        );
-        let cases: Vec<Case> = (0..of.len() * LATE_FLIPS)
-            .map(|i| flip(&mut rng, &many_bytes, of[i % of.len()]))
-            .collect();
-        run(&name, &many, Rule::Damaged, &cases, &mut flips);
-    }
-    let cases: Vec<Case> = many_nodes
-        .iter()
-        .filter(|n| n.btree == Btree::dirents && n.level == 0)
-        .filter_map(|n| bset_lost(&many_bytes, &many_reads, &many_nodes, n))
-        .take(LOST_BSETS)
-        .collect();
-    let name = "many dirents, a read of data failed before";
-    run(name, &many, Rule::Damaged, &cases, &mut flips);
-    drop(many_bytes);
-
-    let unclean_bytes = std::fs::read(&unclean).unwrap();
-    let entries = journal(&unclean_bytes);
-    check_torn(&unclean, &entries);
-    check_journal_wrong(&unclean, &entries);
-    let newest = entries.iter().rfind(|e| e.flush).unwrap();
-    check_older_state(&unclean, newest.at);
-    check_stray_in_an_older_state(&unclean, &unclean_reads, newest.at);
-    let unclean_nodes = nodes(&unclean_bytes, &unclean_reads);
-    check_neighbours(&unclean, Ino::File, &[], &unclean_bytes, &unclean_nodes);
-    let flush = format!("newest flush of the journal at {}", newest.at);
-    let cases: Vec<Case> = unclean_nodes
-        .iter()
-        .filter(|n| BTREES.contains(&n.btree))
-        .flat_map(unreadable_node)
-        .chain(unreadable(&flush, newest.at))
-        .collect();
-    drop(unclean_bytes);
-    let mut unread = Total::default();
-    let name = "unclean, nodes or the newest flush unreadable";
-    run(name, &unclean, Rule::Sound, &cases, &mut unread);
-    let held = unread.held[HELD.iter().position(|k| *k == Kind::Unread).unwrap()];
-    assert_ne!(held, Tally::default(), "no file held back as unread");
-
-    let n = |total: &Total, end| total.ends.get(&end).copied().unwrap_or(0);
-    for (what, counts, bad) in [
-        (
-            "damaged",
-            &flips,
-            &[
-                End::WrongFile,
-                End::WrongSilent,
-                End::FalseAlarm,
-                End::Crash,
-            ][..],
-        ),
-        (
-            "sound, a read failed",
-            &unread,
-            &[
-                End::WrongFile,
-                End::WrongSilent,
-                End::FalseAlarm,
-                End::Crash,
-            ],
-        ),
-        (
-            "unverified files too",
-            &allowed,
-            &[End::WrongSilent, End::Crash],
-        ),
-        ("checksum made again", &sums, &[End::Crash]),
-    ] {
-        for &end in bad.iter().filter(|end| n(counts, **end) > 0) {
-            println!(
-                "damage: FAIL: {what}: {} times {}",
-                n(counts, end),
-                end_text(end)
-            );
-            fail = true;
-        }
-    }
-    for (what, counts) in [("damaged", &flips), ("sound, a read failed", &unread)] {
-        if n(counts, End::WrongKnown) == 0 {
-            println!("damage: FAIL: {what}: no answer was wrong: nothing tested");
-            fail = true;
-        }
-    }
-    if [&flips, &unread]
-        .iter()
-        .all(|t| t.held.iter().all(|t| t.wrong == 0))
-    {
-        println!("damage: FAIL: no file held back was wrong: nothing tested");
-        fail = true;
-    }
-    for (what, total) in [
-        ("damaged", &flips),
-        ("sound, a read failed", &unread),
-        ("checksum made again, not judged", &sums),
-    ] {
-        println!(
-            "damage: files held back, {what}: ok: {}; wrong ones given out in {} cases",
-            tallies_text(&total.held),
-            n(total, End::WrongFile)
-        );
-    }
-    if fail {
+    if !failed.is_empty() || through != asked {
+        println!("damage: FAILED: {}", failed.join(", "));
         return ExitCode::FAILURE;
     }
-    println!(
-        "damage: rule: ok: {} cases of damage, {} with wrong answers, the damage known at each; \
-         {} of a sound disk with failed reads, {} with wrong answers, the failure known at each, \
-         none called damaged; {} timeouts; checksum made again (not judged): {} cases, {} wrong \
-         and silent, {} with a wrong file, {} timeouts",
-        flips.ends.values().sum::<usize>(),
-        n(&flips, End::WrongKnown),
-        unread.ends.values().sum::<usize>(),
-        n(&unread, End::WrongKnown),
-        n(&flips, End::Timeout) + n(&unread, End::Timeout),
-        sums.ends.values().sum::<usize>(),
-        n(&sums, End::WrongSilent),
-        n(&sums, End::WrongFile),
-        n(&sums, End::Timeout)
-    );
-    println!("damage: passed");
+    if asked == all {
+        println!("damage: passed");
+    } else {
+        println!("damage: passed, but only {asked} of {all} parts");
+    }
     ExitCode::SUCCESS
 }
