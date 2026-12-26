@@ -29,7 +29,7 @@ use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use abfs_block_source::FileSource;
-use abfs_fs_read::{Cause, DoubtKind, Gaps, SubvolInum, Volume, init, open_engine};
+use abfs_fs_read::{Cause, DoubtKind, Gaps, Origin, Sign, SubvolInum, Volume, init, open_engine};
 use abfs_usb_sim::MEDIUM_ERROR;
 use bcachefs_kernel::btree::bkey::prelude::*;
 use bcachefs_kernel::btree::bkey::spos;
@@ -857,6 +857,10 @@ fn check_second(w: &Written) {
         assert!(steps == whole && step_gaps == gaps, "{near:?}");
     }
     open.close();
+    // Its checksum alone wrong: that speaks against the file, though the node before it is right.
+    let open = Open::patched(path, vec![(at, vec![bytes[at as usize] ^ 1])]);
+    assert_eq!(open.doubt(CUT), Some(DoubtKind::Unverified));
+    open.close();
     let of = parts.len();
     println!("rescue: the second of {of} nodes of a file: ok: {lost:?} unknown");
 }
@@ -889,6 +893,10 @@ fn check_doubted(w: &Written) {
     let gaps = open.check("shared data marked", EMPTY, want);
     assert_eq!(gaps.unknown.bytes(), ODD_SIZE, "{gaps:?}");
     assert!(gaps.lost.as_slice().is_empty(), "{gaps:?}");
+    // Nobody asked for a doubt of it: the rescue itself says that data is wrong.
+    let damage = open.vol.damage();
+    let mut found = damage.signs(Origin::Found);
+    assert!(found.any(|sign| *sign == Sign::WrongData), "{damage:?}");
     assert!(open.check("beside it", ODD, want).is_empty());
     open.close();
     println!("rescue: shared data marked as not found: ok: {ODD_SIZE} bytes unknown");
@@ -1023,6 +1031,7 @@ fn check_shared_gone(w: &Written) {
     for file in [ODD, EMPTY] {
         let gaps = open.check("shared data gone", file, &w.odd());
         assert_eq!(gaps.lost.bytes(), ODD_SIZE, "{file}: {gaps:?}");
+        assert_eq!(open.doubt(file), Some(DoubtKind::Damaged), "{file}");
     }
     assert!(open.check("beside it", LARGE, &w.sparse()).is_empty());
     // A set of keys may have none now, which the engine puts right in memory.
