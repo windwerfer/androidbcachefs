@@ -3546,7 +3546,8 @@ fn check_rescue(small: &[(PathBuf, Vec<u64>)]) {
         let nodes = nodes(&bytes, reads);
         let tree = image.parent().unwrap().join("tree");
         let [want, hello_want] = [FILE, HELLO].map(|f| std::fs::read(tree.join(f)).unwrap());
-        let shown = Shown::open(image, Faults::default());
+        // A list of its own: that of an earlier open of the image may have damage, which offers a rescue.
+        let shown = Shown::open(image, with_own_list(image, Faults::default()));
         let [file, hello] = [FILE, HELLO].map(|path| shown.id(path));
         let inum = shown.inum(FILE);
         let before = shown.reads.lock().unwrap().len();
