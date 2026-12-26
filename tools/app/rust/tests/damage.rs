@@ -2563,69 +2563,49 @@ fn check_stray_looked_up(image: &Path, reads: &[u64]) {
     );
 }
 
-/// A key of a snapshot that there is not in the last leaf of those with keys of a folder or a file of the many
-/// image that has several: found there too.
+/// A key of a snapshot that there is not in the last leaf of those with keys of a folder of the many image that has
+/// several: found there too. None of its files has extents in several leaves.
 fn check_stray_in_a_later_leaf(image: &Path, bytes: &[u8], nodes: &[Node]) {
     let vol = volume(image, Faults::default());
     let base = asked_of(&vol);
     vol.close();
-    for (btree, kind) in [(Btree::dirents, Ino::Dir), (Btree::extents, Ino::File)] {
-        // Of each inode the last key, and in how many leaves it has one.
-        let mut last: BTreeMap<u64, (Bpos, usize)> = BTreeMap::new();
-        for node in leaves(nodes, btree) {
-            let bsets = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
-            let mut of: BTreeMap<u64, Bpos> = BTreeMap::new();
-            for (_, key) in bsets {
-                let at = of.entry({ key.p.inode }).or_insert(key.p);
-                *at = key.p.max(*at);
-            }
-            for (inum, at) in of {
-                let (found, leaves) = last.entry(inum).or_insert((at, 0));
-                (*found, *leaves) = (at.max(*found), *leaves + 1);
-            }
+    // Of each folder the last key, and in how many leaves it has one.
+    let mut last: BTreeMap<u64, (Bpos, usize)> = BTreeMap::new();
+    for node in leaves(nodes, Btree::dirents) {
+        let bsets = node.bsets.iter().flat_map(|bset| keys(bytes, node, *bset));
+        let mut of: BTreeMap<u64, Bpos> = BTreeMap::new();
+        for (_, key) in bsets {
+            let at = of.entry({ key.p.inode }).or_insert(key.p);
+            *at = key.p.max(*at);
         }
-        let several = base.iter().filter(|asked| asked.stat.kind == kind);
-        let several = several.filter_map(|asked| Some((asked.inum, last.get(&asked.inum.inum)?)));
-        let several: Vec<_> = several.filter(|(_, (_, leaves))| *leaves > 1).collect();
-        let mut found = 0;
-        for (inum, (at, _)) in &several {
-            let Some(patches) = strayed(bytes, nodes, btree, |key| key.p == *at) else {
-                continue;
-            };
-            let vol = volume(
-                image,
-                Faults {
-                    patches,
-                    ..Faults::default()
-                },
-            );
-            if kind == Ino::Dir {
-                assert_eq!(vol.list_dir(*inum).unwrap().gaps.len(), 1, "{inum:?}");
-            } else {
-                assert!(vol.doubt(*inum).unwrap().is_some(), "{inum:?}");
-            }
-            assert!(
-                vol.damage()
-                    .signs(Origin::Found)
-                    .any(|sign| *sign == Sign::Stray)
-            );
-            vol.close();
-            found += 1;
+        for (inum, at) in of {
+            let (found, leaves) = last.entry(inum).or_insert((at, 0));
+            (*found, *leaves) = (at.max(*found), *leaves + 1);
         }
-        assert!(
-            found > 0 || several.is_empty(),
-            "{:?}: no key to change",
-            btree.name()
-        );
-        assert!(
-            found > 0 || kind == Ino::File,
-            "no folder over several leaves"
-        );
-        println!(
-            "damage: keys of no snapshot in a later leaf: ok: {}: {found} found",
-            btree.name().unwrap()
-        );
     }
+    let mut found = 0;
+    for folder in base.iter().filter(|asked| asked.stat.kind == Ino::Dir) {
+        let inum = folder.inum;
+        let Some((at, 2..)) = last.get(&inum.inum) else {
+            continue;
+        };
+        let Some(patches) = strayed(bytes, nodes, Btree::dirents, |key| key.p == *at) else {
+            continue;
+        };
+        let faults = Faults {
+            patches,
+            ..Faults::default()
+        };
+        let vol = volume(image, faults);
+        assert_eq!(vol.list_dir(inum).unwrap().gaps.len(), 1, "{inum:?}");
+        let damage = vol.damage();
+        let mut signs = damage.signs(Origin::Found);
+        assert!(signs.any(|sign| *sign == Sign::Stray), "{damage:?}");
+        vol.close();
+        found += 1;
+    }
+    assert!(found > 0, "no folder over several leaves");
+    println!("damage: keys of no snapshot in a later leaf: ok: {found} folders");
 }
 
 /// An extent of a file of the smoke image of a snapshot that there is not, the checksum right, and the sum of
@@ -2741,8 +2721,11 @@ fn last_ones_folders(image: &[u8], nodes: &[Node]) -> Vec<Patch> {
 /// One leaf of the inodes, the dirents or the extents unreadable, or zeroes: held back is what has a key in it, or
 /// could have one by the keys between which the leaf is, and nothing else. Of an inode that is the same. The entries
 /// of a folder and the extents of a file have no last place, so the one before the leaf's first key is held back too,
-/// as is one that has none anywhere and would have them there. @image with @patches; inodes of @kind are the last ones of its leaves, some at least. Three leaves of each
-/// btree, chosen by the inodes in them: the second, a middle one and the last.
+/// as is one that has none anywhere and would have them there. This holds for an image without snapshots only: with
+/// them an inode has keys of several, and one leaf may end and the next begin within the same place.
+///
+/// @image with @patches; inodes of @kind are the last ones of its leaves, some at least. Three leaves of each btree,
+/// chosen by the inodes in them: the second, a middle one and the last.
 fn check_neighbours(image: &Path, kind: Ino, patches: &[Patch], bytes: &[u8], nodes: &[Node]) {
     let what = format!("one leaf bad, a {kind:?} before it");
     let begin = Instant::now();
