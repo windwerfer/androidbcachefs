@@ -6,7 +6,7 @@ Current state only, at most 60 lines (AGENTS.md section 10). History is in
 ## State
 Goals 1 to 5 are met: a normal app reads a bcachefs USB stick on the owner's tablet and shows it to
 other apps, read-only. The project runs with a manager and workers ([manager.md](docs/agents/manager.md)).
-`main` has D9, check A and tests for the faults that nothing noticed, since 2026-12-26: all 9 gates and the licences passed here on dceda68.
+`main` has D9, check A and tests for the faults that nothing noticed, since 2026-12-26: all 9 gates and the licences passed here on 3f6d5ef.
 Look at GitHub's own checks and SonarCloud for the newest push.
 
 - **On `main`, reviewed and tested:** D1 to D6, D8 and D9 (the notifications; D5: damage told in other apps' lists; D6 and D8: the rescue, a place of its own in the Files app), D12 ("Open unverified files too"), S1 to S6: the app's own
@@ -18,15 +18,15 @@ Look at GitHub's own checks and SonarCloud for the newest push.
 - **D9** has not run on a device. Java: 842 lines before it, 1059 now.
 - **Check A** (a key that names a snapshot which does not exist makes a folder damaged and a file unverified) is on `main`, reviewed twice; its limits are in
   G38.
-- **The damage test, measured in the cloud** with 52 deliberate faults (main 8d029ef): 40 of its 75 parts notice the same 28 faults as all of it, in 15 s with four
-  processes instead of 156 s. The quick tests and the other image tests notice 14 more; of the last 10, nine have a test now and one changes nothing. The parts must run one process each
-  first, as `check_rescue` depends on the parts before it. The full set stays for a release and for a change of the engine.
+- **The damage test runs in 83 named parts**, a process each, four at a time (`scripts/host-smoke.sh`, `--damage-jobs N`); `--damage-short` runs 50 of them.
+  In the cloud host-smoke took 318 s instead of 1032 s; here, at the lowest priority, 1079 s. Measured before the split: a short set noticed the same 28 of 52
+  deliberate faults as the whole test; not measured again since. The full set stays the gate; whether a short one is used anywhere is the manager's decision.
+- **The disk's state** says damaged now also when a part of the journal to be replayed failed its checks (`Sign::Journal`).
 - **Two cloud computers** (cloud-jobs.md) compile and test. The queue of heavy jobs here is mostly taken by other projects.
 - **No app of ours is on the tablet:** the script removed it.
 
 ## Exact next step
-1. Being done by the first cloud computer on dceda68: a cure (a failed journal entry that is to be replayed is told of folder and file, but the disk's state
-   stays `NoDamageRecorded`), then the damage test split into parts. Patches in the exchange artifact, folder `parts/`; review the cure, all gates, `main`.
+1. Nothing is under way: both cloud computers are idle, no worktree, no branch. A next job for them: cloud-jobs.md; mind the weekly quota.
 2. The tablet again (not reached on 2026-12-25: connection refused; the owner was asked for wireless debugging and for a yes to the run), `scripts/ui-smoke.sh` (tablet unlocked, no stick; it has to be unlocked once near the end). Then with the owner: D5, D8 and
    D9 in the Files app with a damaged image or a stick, light and dark (G38).
 3. Small, open: the engine's own messages with file paths may reach logcat in release
